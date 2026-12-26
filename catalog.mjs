@@ -241,7 +241,7 @@ export async function buildWave(refs,artists,seed=0){
    if(meta.genre)t.genre=meta.genre;t.plays=meta.plays;t.access=meta.access
   }))
  }
- return {items:items.filter(x=>!['BLOCK','SNIP'].includes(x.access)&&(!x.d||x.d>=35&&x.d<=900))}
+ return {items:shortlist.filter(x=>x.access&&!['BLOCK','SNIP'].includes(x.access)&&(!x.d||x.d>=35&&x.d<=900))}
 }
 
 async function deezerSearch(q){
@@ -317,23 +317,37 @@ export async function autoResolve(url,engine=async()=>null){
  const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
  const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
  if(!t.name||!t.artist)return {items:[]}
- const key=JSON.stringify([t.artist,t.name,t.d])
+ const key=JSON.stringify(['full-v3',t.artist,t.name,t.d,get('clips')])
  if(!get('refresh')){
   const hit=await engine({key})
   if(hit)return hit
  }
  const q=(t.artist+' '+t.name).slice(0,180)
- const [sc,dz]=await Promise.allSettled([cached('sc:q:'+q,()=>soundcloud(q)),cached('dz:q:'+q,()=>deezerSearch(q))])
- if(!sc.value&&!dz.value)return {items:[],offline:true}
- const pool=sc.value?.items||[]
- const ranked=pool.map(x=>({...x,rank:matchQuality(t,x)})).sort((a,b)=>b.rank-a.rank)
- const records=await Promise.all(ranked.slice(0,3).map(async x=>{
+ const [sc,music,video,dz]=await Promise.allSettled([
+  cached('sc:q:'+q,()=>soundcloud(q)),cached('yt:q:'+q,()=>youtube(q)),
+  cached('video:q:'+q,()=>youtube(q,false,true)),
+  get('clips')==='1'?cached('dz:q:'+q,()=>deezerSearch(q)):Promise.resolve({items:[]})
+ ])
+ if(!sc.value&&!music.value&&!video.value&&!dz.value?.items?.length)return {items:[],offline:true}
+ const ranked=pool=>pool.map(x=>({...x,rank:matchQuality(t,x)})).sort((a,b)=>b.rank-a.rank)
+ const records=await Promise.all(ranked(sc.value?.items||[]).slice(0,3).map(async x=>{
   const meta=await trackDetail(x.ref).catch(()=>null)
   return meta?{...x,...meta,artist:meta.by||x.artist}:x
  }))
- const items=[...records,...(dz.value?.items||[]).filter(x=>x.clip)].filter(x=>x.access!=='BLOCK')
- .map(x=>({...x,rank:matchQuality(t,x)})).filter(x=>x.rank>=.86)
- const priority=x=>x.rank+(x.source==='dz'?0:x.access==='SNIP'?1:x.access==='ALLOW'?3:2)
- items.sort((a,b)=>priority(b)-priority(a))
- return (sc.value&&dz.value&&await engine({key,items}))||{items}
+ const yt=unique([music,video].flatMap(r=>ranked(r.value?.items||[]).filter(x=>x.rank>=.86).slice(0,3)))
+ const checked=await Promise.all(yt.map(async x=>{
+  const ok=await cached('embed:'+x.ref,async()=>{
+   const r=await fetch('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+x.ref),{signal:AbortSignal.timeout(3000)})
+   return ![401,403,404,410].includes(r.status)
+  }).catch(()=>true)
+  return ok?x:null
+ }))
+ const items=ranked([...records,...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
+ .filter(x=>x.rank>=.86&&x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
+ items.sort((a,b)=>recordPriority(b)-recordPriority(a))
+ return (sc.value&&music.value&&video.value&&dz.value&&await engine({key,items}))||{items}
+}
+export function recordPriority(x){
+ const bonus=x.source==='dz'?0:x.access==='SNIP'?1:x.source==='yt'?(x.video?2:3):['ALLOW','MONETIZE'].includes(x.access)?5:4
+ return x.rank+bonus
 }

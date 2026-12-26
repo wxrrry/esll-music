@@ -48,7 +48,7 @@ test('Профили, заявки между двумя пользовател�
 
 function playerHarness(callApi){
  const ctx={callApi,tracks:[{source:'ya',artist:'Ashe',name:'Stop The Wedding!',key:'ya:1'}],id:0,
-  queue:[0],mix:false,playNote:{},resolveJob:0,state:{},draw(){},save(){},start(i){ctx.started=ctx.tracks[i].match.key},
+  queue:[0],mix:false,playNote:{},resolveJob:0,state:{noClips:false},draw(){},save(){},start(i){ctx.started=ctx.tracks[i].match.key},
   notice(msg){ctx.message=msg},setTimeout:f=>f()}
  runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
  return ctx
@@ -99,7 +99,7 @@ test('SoundCloud без движения таймера переключаетс
 test('Плеер различает отмену загрузки, запуск и продолжение фрагмента',()=>{
  const app=readFileSync('web/app.js','utf8')
  const ctx={id:1,tracks:[{}, {source:'ya'}],queue:[1],mix:false,starting:true,resolveJob:2,loadedAudio:0,
-  playNote:{},audio:{pause(){}},draw(){},closeOnline(){},isClip:()=>true,start(){ctx.started=true},playAudio(){ctx.resumed=true}}
+  playNote:{},audio:{pause(){}},draw(){},closeOnline(){},usingAudio:()=>true,start(){ctx.started=true},playAudio(){ctx.resumed=true}}
  runInNewContext(app.slice(app.indexOf('function toggle(){'),app.indexOf('function step(')),ctx)
  ctx.toggle()
  assert.equal(ctx.resolveJob,3)
@@ -134,4 +134,48 @@ test('Управление YouTube, окончание записи и отме�
  events.onStateChange({data:0});assert.equal(ended,1)
  events.onError({data:150});events.onError({data:150});assert.equal(failures,1)
  events.onStateChange({data:1});assert.equal(playing,false)
+})
+
+import {recordPriority} from './catalog.mjs'
+test('Полная запись выше любого отрывка, YouTube Music выше видео',()=>{
+ const items=[{source:'dz',clip:1},{source:'yt',video:true},{source:'sc',access:'SNIP'},{source:'yt',video:false},{source:'sc',access:'ALLOW'}]
+ const sorted=items.map((t,i)=>({...t,rank:i===0?1:.87,i})).sort((a,b)=>recordPriority(b)-recordPriority(a))
+ assert.deepEqual(sorted.map(t=>t.i),[4,3,1,2,0])
+})
+test('Локальный файл должен совпасть по исполнителю, названию и длительности',()=>{
+ const ctx=playerHarness(async()=>({items:[]}))
+ const t=ctx.tracks[0];t.d=199
+ ctx.tracks.push({url:'blob:1',artist:'Ashe',name:t.name,d:59},{url:'blob:2',artist:'Other',name:t.name,d:199})
+ assert.equal(ctx.localVersion(t),null)
+ ctx.tracks.push({url:'blob:3',artist:'ASHE',name:'Stop The Wedding',d:200})
+ assert.equal(ctx.localVersion(t).url,'blob:3')
+})
+test('При недоступности пропускает трек без повтора очереди',async()=>{
+ const ctx=playerHarness(async()=>({items:[{source:'dz',clip:1,key:'dz:1'}]}))
+ ctx.state.noClips=true
+ ctx.start=i=>{ctx.next=i}
+ await ctx.resolveBeforePlay(0,[0,1,2],false)
+ assert.equal(ctx.next,1)
+ ctx.next=null;ctx.state.noAutoplay=true
+ ctx.skipUnavailable(1,[0,1,2],false)
+ assert.equal(ctx.next,null)
+})
+test('Волна не воспроизводит отрывки даже при включённой настройке',async()=>{
+ const ctx=playerHarness(async()=>({items:[{source:'dz',clip:1,key:'dz:1'}]}))
+ ctx.unavailable=()=>{ctx.skipped=true}
+ await ctx.resolveBeforePlay(0,[0],true)
+ assert.equal(ctx.started,undefined)
+ assert.equal(ctx.skipped,true)
+})
+test('Рабочая версия сохраняется, неудачная временно исключается',()=>{
+ const ctx=playerHarness(async()=>({items:[]}))
+ ctx.tracks[0].match={source:'yt',ref:'DY7XljLkjJ4',key:'yt:DY7XljLkjJ4'}
+ ctx.resolved=i=>ctx.tracks[i].match;ctx.activeFile=null;ctx.playable=()=>true;ctx.localStorage={}
+ ctx.rememberSuccess(0)
+ const copy={key:'ya:1'}
+ ctx.restoreSuccess(copy)
+ assert.equal(copy.match.confirmed,true)
+ assert.equal(copy.match.key,'yt:DY7XljLkjJ4')
+ runInNewContext("failures.set('yt:DY7XljLkjJ4',Date.now()+10000)",ctx)
+ const second={key:'ya:1'};ctx.restoreSuccess(second);assert.equal(second.match,undefined)
 })

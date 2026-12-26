@@ -27,7 +27,7 @@ function rateWave(ids){
   if(t.genre)genres.set(t.genre,(genres.get(t.genre)||0)+s)
   heard.add(resolved(i)?.key||t.key)
  }
- let choices=Array.from(new Set(ids)).filter(i=>tracks[i]?.source==='sc'&&!badTracks.has(i))
+ let choices=Array.from(new Set(ids)).filter(i=>tracks[i]?.source==='sc'&&!badTracks.has(i)&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
  if(state.waveMode==='new'&&choices.some(i=>!heard.has(tracks[i].key)))choices=choices.filter(i=>!heard.has(tracks[i].key))
  const ranked=choices.map((i,k)=>{
   const t=tracks[i],affinity=Math.log2(1+(artists.get(artistOf(t))||0))
@@ -46,12 +46,12 @@ function rateWave(ids){
 async function loadWave(refresh=false){
  const token=++waveSeq
  const {chosen}=seeds()
- if(refresh){waveSalt++;badTracks.clear()}
+ if(refresh)waveSalt++
  const params=new URLSearchParams({q:waveSalt.toString()})
  const authors=new Set()
  for(const i of chosen){
   const t=tracks[i],sc=resolved(i)
-  if(sc?.ref&&!sc.ref.startsWith('/tracks/'))params.append('ref',sc.ref)
+  if(sc?.source==='sc'&&sc.ref&&!sc.ref.startsWith('/tracks/'))params.append('ref',sc.ref)
   else if(t.artist)authors.add(t.artist.split(',')[0])
  }
  for(const a of Array.from(authors).slice(0,2))params.append('artist',a)
@@ -62,7 +62,7 @@ async function loadWave(refresh=false){
   const result=await waveRequest
   if(token!==waveSeq)return
   const rated=rateWave(result.items.map(remember))
-  if(rated.length){waveIds=rated;offset=0}
+  waveIds=rated;offset=0
   if(!waveIds.length)waveError='Не удалось подобрать треки. Попробуйте обновить волну.'
  }catch(e){if(token===waveSeq)waveError='Каталог временно недоступен. Попробуйте обновить волну.'}
  if(token!==waveSeq)return
@@ -84,11 +84,9 @@ function advanceQueue(){
 function unavailable(i){
  if(i!==id)return
  badTracks.add(i)
- if(mix&&badTracks.size<=4){
- const rest=queue.filter(x=>!badTracks.has(x))
- if(rest.length){start(rest[0],rest,true);return}
- }
- notice('Запись не запустилась')
+ waveIds=waveIds.filter(n=>n!==i)
+ draw()
+ skipUnavailable(i,queue,true)
 }
 function tune(){
  modal('Моя волна','<p>Как подбирать музыку</p><br>'+[['balance','Баланс','audio-lines'],['new','Новое для меня','sparkles'],['familiar','Любимые исполнители','heart']].map(([key,title,icon])=>'<button class="nav '+((state.waveMode||'balance')===key?'active':'')+'" onclick="setWaveMode(&quot;'+key+'&quot;)">'+ic(icon)+title+'</button>').join('')+'<br><button class="cta" onclick="pop.close();loadWave(true)">Обновить подборку</button>')

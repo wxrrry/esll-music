@@ -8,9 +8,11 @@ fn priority(x:&Value)->Option<f64>{
     let rank=x["rank"].as_f64()?;
     if rank<0.86 || x["access"]=="BLOCK" {return None}
     let bonus=match (x["source"].as_str()?,x["access"].as_str()){
-        ("sc",Some("ALLOW"))=>3.,
+        ("sc",Some("ALLOW"|"MONETIZE"))=>5.,
+        ("yt",_) if x["video"]==true=>2.,
+        ("yt",_)=>3.,
         ("sc",Some("SNIP"))=>1.,
-        ("sc",_)=>2.,
+        ("sc",_)=>4.,
         ("dz",_) if x["clip"].is_number()=>0.,
         _=>return None,
     };
@@ -81,10 +83,12 @@ fn main(){
 #[test]
 fn cache_orders_records_and_expires(){
     let db=database(":memory:").unwrap();
-    let v=json!({"key":"test","items":[{"source":"dz","clip":42,"rank":1.0},{"source":"sc","rank":0.92,"access":"ALLOW"},{"source":"sc","rank":0.71},{"source":"sc","rank":1.0,"access":"BLOCK"}]});
+    let v=json!({"key":"test","items":[{"source":"yt","video":true,"rank":1.0},{"source":"yt","video":false,"rank":0.9},{"source":"dz","clip":42,"rank":1.0},{"source":"sc","rank":0.92,"access":"ALLOW"},{"source":"sc","rank":0.71},{"source":"sc","rank":1.0,"access":"BLOCK"}]});
     let result=lookup(&db,v,1).unwrap();
     assert_eq!(result["items"][0]["source"],"sc");
-    assert_eq!(result["items"].as_array().unwrap().len(),2);
+    assert_eq!(result["items"].as_array().unwrap().len(),4);
+    assert_eq!(result["items"][1]["video"],false);
+    assert_eq!(result["items"][2]["video"],true);
     assert_eq!(result,lookup(&db,json!({"key":"test"}),2).unwrap());
     assert!(lookup(&db,json!({"key":"test"}),86401).unwrap().is_null());
 }

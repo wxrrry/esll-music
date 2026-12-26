@@ -86,7 +86,7 @@ function renderWords(){
  activeLine=-1
 }
 function jump(t){
- if(!tracks[id])return;if(!tracks[id].source||isClip())audio.currentTime=t
+ if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
  else if(remote&&tracks[id].d)remote.seekTo(remote.toggle?t*1000:t,true)
 }
 function syncWords(seconds){

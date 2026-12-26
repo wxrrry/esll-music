@@ -1,5 +1,6 @@
 const tracks=[]
 let state=JSON.parse(localStorage.esll1||'null')||{version:2,user:'Слушатель',fav:[],recent:[],lists:[],remote:[]}
+state.noClips??=true
 if(state.version!==2){
  const migrate=ids=>ids.filter(i=>i>=6).map(i=>i-6)
  state.fav=migrate(state.fav);state.recent=migrate(state.recent)
@@ -10,6 +11,7 @@ if(state.version!==2){
 let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 tracks.push(...(state.remote||[]))
+if(state.noClips)for(const t of tracks)if(t.match&&isFragment(t.match))delete t.match
 const save=()=>{
  const useful=new Set([...state.fav,...state.recent,...state.lists.flatMap(l=>l.slice(1))])
  const remote=[],map=new Map()
@@ -52,12 +54,24 @@ function start(i,ids,w=false,retry=false,automatic=false){
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
  if(!retry){attempts=new Set();youtubeBackup=null}
+ activeFile=null
  resolveJob++;playNote.hidden=true
  audio.pause();closeOnline()
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
+ const track=tracks[i]
+ if(!retry&&track.source&&!track.match?.manual){
+  activeFile=localVersion(track)
+  if(activeFile){
+   starting=false;loadedAudio=i
+   audio.onerror=()=>{if(id===i&&activeFile){activeFile=null;start(i,ids,w,true)}}
+   audio.src=activeFile.url;playAudio();draw();return
+  }
+  restoreSuccess(track)
+ }
  const t=resolved(i)
- if(tracks[i].source&&(!t||(!t.manual&&isFragment(t)&&(state.noClips||!tracks[i].match))))return resolveBeforePlay(i,queue,w)
+ if(track.source&&(!t||(!retry&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
+    (isFragment(t)&&(state.noClips||mix))||failedRecently(t.key)))return resolveBeforePlay(i,queue,w)
  if(tracks[i].source){
   attempts.add(t.key)
   if(isFragment(t))notice('Доступен фрагмент · '+provider(t))
@@ -72,7 +86,7 @@ function toggle(){
   closeOnline();audio.pause();loadedAudio=-1;draw();return
  }
  if(id<0)return wave()
- if(tracks[id].source&&!isClip()){
+ if(tracks[id].source&&!usingAudio()){
   if(!remote)return start(id,queue,mix)
   return remoteToggle()
  }
@@ -91,10 +105,10 @@ files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
 query.onfocus=showFinder;query.onclick=showFinder;query.oninput=typeSearch;query.onkeydown=finderKey
 document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.classList.remove('open')})
 document.onkeydown=shortcuts
-audio.onplaying=()=>{if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!isClip())return;starting=false;clearTimeout(clockTimer);recordListen();prepareNext();draw()}
+audio.onplaying=()=>{if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return;starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();draw()}
 audio.onpause=draw;audio.onended=()=>repeat?playAudio():advanceQueue()
-audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!isClip())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%')}
-seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!isClip())return remoteSeek();if(audio.duration)audio.currentTime=audio.duration*seek.value/1000}
+audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%')}
+seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())return remoteSeek();if(audio.duration)audio.currentTime=audio.duration*seek.value/1000}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();initFeatures();draw();loadWave()

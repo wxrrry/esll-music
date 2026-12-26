@@ -3,12 +3,40 @@ let starting=false,loadedAudio=-1
 let autoSkipped=new Set(),attempts=new Set(),workers=0
 const inflight=new Map(),preparing=new Set(),answers=new Map()
 const isFragment=x=>!!x.clip||x.access==='SNIP'
+const failures=new Map()
+const failedRecently=key=>failures.get(key)>Date.now()
+const successful=new Map()
+try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions||'[]'))successful.set(k,v)}catch{}
+function localVersion(t){
+ const normal=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
+ const title=normal(t.name),artist=normal(t.artist)
+ if(!title||!artist)return null
+ return tracks.find(x=>!x.source&&x.url&&!x.reading&&normal(x.name)===title&&normal(x.artist)===artist&&
+   (!x.d||!t.d||Math.abs(x.d-t.d)<=6))||null
+}
+function rememberSuccess(i){
+ const t=tracks[i],version=resolved(i)
+ if(!t?.key||activeFile||!version||isFragment(version))return
+ failures.delete(version.key)
+ if(t.match===version)t.match.confirmed=true
+ const {match,manual,...record}=version
+ successful.delete(t.key)
+ successful.set(t.key,{record,at:Date.now()})
+ if(successful.size>400)successful.delete(successful.keys().next().value)
+ try{localStorage.esllPlayedVersions=JSON.stringify([...successful])}catch{}
+ if(t.match===version)save()
+}
+function restoreSuccess(t){
+ const hit=successful.get(t.key)
+ if(!hit||Date.now()-hit.at>7*86400000||failedRecently(hit.record.key))return
+ if(playable(hit.record)&&!isFragment(hit.record))t.match={...hit.record,confirmed:true}
+}
 function recordings(i,refresh=false){
- const t=tracks[i],key=JSON.stringify([t.name,t.artist,t.d,t.video])
+ const t=tracks[i],key=JSON.stringify([t.name,t.artist,t.d,t.video,state.noClips])
  if(inflight.has(key))return inflight.get(key)
  const hit=answers.get(key)
  if(!refresh&&hit?.expires>Date.now())return Promise.resolve(hit.items)
- const request=callApi('resolve',{q:t.name,artist:t.artist,d:t.d||0,video:+!!t.video,refresh:refresh?'1':''})
+ const request=callApi('resolve',{q:t.name,artist:t.artist,d:t.d||0,video:+!!t.video,refresh:refresh?'1':'',clips:state.noClips?'0':'1'})
  .then(({items,offline})=>{
   if(offline)throw Error('Площадки недоступны')
   if(answers.size>=250)answers.delete(answers.keys().next().value)
@@ -19,7 +47,10 @@ function recordings(i,refresh=false){
  return request
 }
 function prepare(ids,priority=false){
- const missing=ids.filter(i=>tracks[i]?.source&&!resolved(i)&&!tracks[i].match)
+ const missing=ids.filter(i=>{
+  const t=tracks[i]
+  return t?.source&&!t.match?.manual&&!t.match?.confirmed&&(!resolved(i)||youtubeTrack(t)||isFragment(resolved(i)))&&!localVersion(t)
+ })
  const ordered=priority?[...missing,...preparing]:[...preparing,...missing]
  preparing.clear()
  for(const i of ordered)preparing.add(i)
@@ -31,7 +62,7 @@ async function prepareOne(){
  const t=tracks[i]
  try{
   const list=await recordings(i)
-  const best=list.find(x=>!isFragment(x)||!state.noClips)
+  const best=list.find(x=>!failedRecently(x.key)&&(!isFragment(x)||!state.noClips))
   if(best&&i!==id&&tracks[i]===t&&!t.match){
    t.match=best;save()
    if(best.clip&&queue.slice(queue.indexOf(id)+1,queue.indexOf(id)+3).includes(i))loadClip(best.clip).catch(()=>{})
@@ -70,29 +101,45 @@ async function resolveBeforePlay(i,ids,w){
  let list=[],offline=false
  try{list=await recordings(i)}catch{offline=true}
  if(job!==resolveJob||i!==id||tracks[i]!==t)return
- const choices=list.filter(x=>x.key!==t.key&&!attempts.has(x.key)&&(!state.noClips||!isFragment(x)))
- if(t.source==='sc'&&t.access==='SNIP'&&!state.noClips&&!attempts.has(t.key)){
+ const choices=list.filter(x=>x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
+ if(t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
+  const {match,...own}=t
+  const k=choices.findIndex(x=>isFragment(x)||x.source==='yt'&&(!t.video||x.video))
+  choices.splice(k<0?choices.length:k,0,own)
+ }
+ if(t.source==='sc'&&t.access==='SNIP'&&!failedRecently(t.key)&&!w&&!state.noClips&&!attempts.has(t.key)){
   const {match,...own}=t
   choices.push(own)
  }
  const next=choices.find(x=>!isFragment(x))||choices[0]
- if(next&&attempts.size<3){
-  if(t.source==='yt')youtubeBackup=next
-  t.match=next;save()
+ if(next&&attempts.size<7){
+  t.match={...next};if(t.source==='yt')youtubeBackup=t.match
   return start(i,ids,w,true)
  }
  playNote.hidden=true;starting=false;draw()
  if(w)return unavailable(i)
- if(autoSkipped.size&&autoSkipped.size<5){
-  const next=ids.slice(ids.indexOf(i)+1).find(n=>!autoSkipped.has(n))
-  if(next!==undefined){autoSkipped.add(i);return start(next,ids,w,false,true)}
- }
- if(t.source==='yt')return playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
- notice(offline?'Площадки не ответили. Попробуйте позже.':'Запись недоступна · '+t.name)
+ if(t.source==='ya'&&t.link){
+  const box=document.createElement('div')
+  box.className='toast'
+  const link=document.createElement('a')
+  link.textContent='Открыть в Яндекс Музыке ↗'
+  link.href=t.link;link.target='_blank';link.rel='noopener noreferrer'
+  box.append('Нет полной версии · '+t.name+' ',link);document.body.append(box)
+  setTimeout(()=>box.remove(),8500)
+ }else if(t.source==='yt')playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
+ else notice(offline?'Площадки не ответили. Попробуйте позже.':'Запись недоступна · '+t.name)
+ if(!offline)skipUnavailable(i,ids,w)
+}
+function skipUnavailable(i,ids,w){
+ autoSkipped.add(i)
+ if(state.noAutoplay||autoSkipped.size>=ids.length)return
+ const next=ids.slice(ids.indexOf(i)+1).find(n=>!autoSkipped.has(n)&&(!w||!badTracks.has(n)))
+ if(next!==undefined)return start(next,ids,w,false,true)
 }
 function retryRecording(i,t){
  if(i!==id)return
  attempts.add(t.key)
+ failures.set(t.key,Date.now()+10*60000)
  if(tracks[i].match===t){delete tracks[i].match;save()}
  return resolveBeforePlay(i,queue,mix)
 }

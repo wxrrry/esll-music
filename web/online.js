@@ -3,11 +3,12 @@ const services={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Mu
 const youtubeTrack=t=>t?.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')
 function resolved(i){
  const t=tracks[i]
- if(playable(t?.match)&&(t.match.manual||!youtubeTrack(t)||t.match===youtubeBackup))return t.match
+ if(playable(t?.match)&&(t.match.manual||t.match.confirmed||!youtubeTrack(t)||t.match===youtubeBackup))return t.match
  return playable(t)?t:null
 }
-let youtubeBackup=null
-const isPlaying=()=>id>=0&&(tracks[id]?.source&&!isClip()?remotePlaying:!audio.paused)
+let youtubeBackup=null,activeFile=null
+const usingAudio=()=>!!activeFile||isClip()
+const isPlaying=()=>id>=0&&(tracks[id]?.source&&!usingAudio()?remotePlaying:!audio.paused)
 const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https://soundcloud.com')+t.ref
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
 function sourceLabel(i){const t=tracks[i];return t.source?(t.video?'YouTube':services[t.source]):'Мои файлы'}
@@ -199,6 +200,7 @@ async function searchVersions(custom){
 function choose(k){
  const t=tracks[chosenId],version=proposals[k]
  if(!version)return
+ if(isFragment(version)&&state.noClips)return notice('Фрагменты отключены в настройках воспроизведения')
  t.match={...version,manual:true};save();pop.close();draw()
  if(playable(version))start(chosenId,matchIds)
  else playbackNote(chosenId,'Версия сохранена. Доступна на сайте площадки.')
@@ -262,7 +264,7 @@ function closeOnline(){
 function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
- if(value){starting=false;playNote.hidden=true;prepareNext();
+ if(value){rememberSuccess(id);starting=false;playNote.hidden=true;prepareNext();
  recordListen()
  }
  draw()
@@ -270,7 +272,7 @@ function onlineState(value){
 function updateTime(position,length){
  if(!length||!Number.isFinite(length))return
  pos.textContent=time(position);end.textContent=time(length);seek.value=1000*position/length;seek.style.setProperty('--v',seek.value/10+'%')
- tracks[id].d=Math.round(length);syncWords(position)
+ if(!tracks[id].d)tracks[id].d=Math.round(length);syncWords(position)
 }
 function remoteToggle(){if(remote)remote.toggle();else playOnline(id)}
 function remoteSeek(){
@@ -279,6 +281,7 @@ function remoteSeek(){
 }
 function syncVolume(){remote?.setVolume?.(audio.muted?0:audio.volume*100)}
 function sourceCredit(i){
+ if(i===id&&activeFile)return '<small class="sourceCredit">Мои файлы</small>'
  const t=resolved(i)
  if(t?.clip)return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">Deezer · Фрагмент</a>'
  if(!t||t.source!=='sc')return ''
@@ -295,7 +298,7 @@ async function playOnline(i){
  try{
  clockTimer=setTimeout(fail,6000)
  if(typeof recordings==='function')recordings(i).then(items=>{
-  if(!valid()||began||state.noClips)return
+  if(!valid()||began||state.noClips||mix)return
   const alt=items.find(x=>x.clip)
   if(alt)loadClip(alt.clip).catch(()=>{})
  }).catch(()=>{})
@@ -308,13 +311,17 @@ async function playOnline(i){
  const w=remote=SC.Widget(frame),ev=SC.Widget.Events
  w.bind(ev.READY,()=>{if(!valid()||began)return
  syncVolume()
- w.getDuration(d=>{if(valid())updateTime(0,d/1000)})
+ w.getDuration(d=>{
+  if(!valid())return
+  if(d>0&&d<=35000&&tracks[i].d>65&&(state.noClips||mix))return fail()
+  updateTime(0,d/1000)
+ })
  w.getCurrentSound(item=>{
  if(!valid()||!item)return
  if(item.artwork_url)t.cover=item.artwork_url.replace('-large.','-t500x500.')
  if(item.user?.username)t.artist=item.user.username
  if(item.policy)t.access=item.policy
- if(t.access==="BLOCK"||t.access==="SNIP"&&!t.manual&&state.noClips)return fail()
+ if(t.access==="BLOCK"||t.access==="SNIP"&&(state.noClips||mix))return fail()
  if(item.permalink_url?.startsWith('https://soundcloud.com/'))t.ref=new URL(item.permalink_url).pathname
  draw();save()
  })

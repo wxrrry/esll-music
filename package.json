@@ -1,1 +1,9 @@
-{"type":"module","scripts":{"start":"node local.mjs","test":"node --test test.mjs","build":"node build.mjs"}}
+{
+  "type": "module",
+  "scripts": {
+    "start": "node local.mjs",
+    "test": "node --test test.mjs",
+    "build": "node build.mjs"
+  },
+  "version": "0.3.0"
+}
