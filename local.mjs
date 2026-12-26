@@ -1,3 +1,6 @@
+import {account} from './social.mjs'
+import {openDB} from './db.mjs'
+const database=openDB()
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {api} from './catalog.mjs'
@@ -5,10 +8,17 @@ const port=Number(process.env.PORT||5195),host='127.0.0.1:'+port
 const types={html:'text/html; charset=utf-8',js:'application/javascript',css:'text/css',mp3:'audio/mpeg',png:'image/png',woff2:'font/woff2',txt:'text/plain'}
 createServer(async(req,res)=>{
  try{
- if(req.headers.host!==host||req.method!=='GET'||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
+ if(req.headers.host!==host||!['GET','POST'].includes(req.method)||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
  const url=new URL(req.url,'http://'+host)
  if(url.pathname.startsWith('/api/')){
-  const result=await api(new Request(url))
+  let result
+  if(url.pathname==='/api/account'){
+   let body=''
+   req.setEncoding('utf8')
+   for await(const part of req){body+=part;if(body.length>900000){res.writeHead(413);return res.end()}}
+   const key=req.headers['x-local-profile']
+   result=await account(new Request(url,{method:req.method,headers:req.headers,body:body||undefined}),database,/^[a-f0-9-]{36}$/.test(key)?key:null)
+  }else result=await api(new Request(url,{method:req.method}))
   res.writeHead(result.status,{'Content-Type':'application/json','Cache-Control':'no-store'})
   return res.end(await result.text())
  }

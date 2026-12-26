@@ -11,11 +11,37 @@ test('Отклоняет неподдерживаемые ссылки',async()=
  assert.equal((await api(new Request('https://example.com/api/search?q=a'))).status,422)
 })
 test('Различает исполнителей и версии одной композиции',()=>{
- const ctx={}
+ const ctx={localStorage:{}}
  runInNewContext(readFileSync('web/online.js','utf8'),ctx)
  const t={name:'Stop The Wedding!',artist:'Ashe',d:199}
  assert.ok(ctx.score(t,{...t,artist:'ashe',d:0})>.91)
  assert.ok(ctx.score(t,{...t,artist:'Other'})<.91)
  assert.ok(ctx.score(t,{...t,d:380})<.91)
  assert.ok(ctx.score(t,{...t,name:'Stop The Wedding (Remix)'})<.91)
+})
+
+import {parseYandex,mergeResults} from './catalog.mjs'
+import {openDB} from './db.mjs'
+import {account} from './social.mjs'
+test('Яндекс Музыка — метаданные и ссылка на песню',()=>{
+ const {items}=parseYandex({result:{tracks:{results:[{id:'102',title:'Трек',artists:[{name:'Автор'}],durationMs:157000,albums:[{id:7,title:'Альбом'}]}]}}})
+ assert.equal(items[0].artist,'Автор');assert.equal(items[0].d,157)
+ assert.equal(items[0].link,'https://music.yandex.ru/album/7/track/102')
+ assert.equal(mergeResults([items,[{key:'sc:x',name:'Трек',artist:'Автор'}],items],'трек').length,2)
+})
+test('Профили, заявки между двумя пользователями и изоляция копий',async()=>{
+ const db=openDB(true)
+ const send=async(uid,body,params='')=>(await account(new Request('https://localhost/api/account'+params,{headers:{'Content-Type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined}),db,uid)).json()
+ const a=(await send('a',{action:'register',name:'А'})).profile
+ const b=(await send('b',{action:'register',name:'Б'})).profile
+ await send('a',{action:'invite',code:b.code})
+ assert.equal((await send('b')).links[0].accepted,0)
+ await send('b',{action:'accept',code:a.code})
+ assert.equal((await send('a')).links[0].accepted,1)
+ const snapshot=JSON.stringify({lists:[['Рок']],remote:[]})
+ await send('a',{action:'backup',snapshot})
+ assert.equal((await send('a',null,'?restore=1')).snapshot,snapshot)
+ assert.equal((await send('b',null,'?restore=1')).snapshot,null)
+ await send('b',{action:'remove',code:a.code})
+ assert.equal((await send('a')).links.length,0)
 })

@@ -1,0 +1,94 @@
+const artworkCache=new Map(JSON.parse(localStorage.esllArtwork||'[]'))
+const requestedArt=new Set(),waitingArt=new Map(),badImages=new Set()
+let runningArt=0,artTimer
+function artKey(t){return t.key||'file:'+t.artist+':'+t.name}
+function eligible(url){
+ if(!url||badImages.has(url))return false
+ if(url.startsWith('blob:'))return true
+ return /^https:\/\/(?:i\.ytimg\.com|i\d+\.sndcdn\.com|avatars(?:\.mds)?\.yandex\.net|[\w-]+\.dzcdn\.net|[\w-]+\.mzstatic\.com|[\w-]+\.spotifycdn\.com|i\.scdn\.co|image\.spotifycdn\.com|[\w-]+\.yandex\.net)\//.test(url)
+}
+function artUrl(t){
+ if(!t)return ''
+ return [t.cover,artworkCache.get(artKey(t)),t.match?.cover].find(eligible)||''
+}
+function trackArt(t,i){
+ const url=artUrl(t)
+ const data=Number.isInteger(i)?' data-cover="'+i+'"':''
+ if(url)return '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="art" '+data+' src="'+esc(url)+'">'
+ return '<span class="art badge neutral"'+data+'>'+ic('disc-3')+'</span>'
+}
+function updateArt(i){
+ const t=tracks[i];if(!t)return
+ document.querySelectorAll('[data-cover="'+i+'"]').forEach(el=>{
+ if(el.getAttribute('src')===artUrl(t))return
+ el.outerHTML=trackArt(t,i)
+ })
+}
+function observeCover(el){
+ if(el.matches('span[data-cover]'))artObserver.observe(el)
+}
+const artObserver=new IntersectionObserver(entries=>{
+ for(const item of entries){
+  if(!item.isIntersecting)continue
+  artObserver.unobserve(item.target)
+  const i=+item.target.dataset.cover,t=tracks[i]
+  if(t&&!artUrl(t)&&!t.reading&&(!t.source?!state.disableFileCovers:true))waitingArt.set(i,true)
+ }
+ processArt()
+},{rootMargin:'140px'})
+new MutationObserver(changes=>{
+ for(const change of changes){
+  for(const node of change.addedNodes)if(node.nodeType===1){
+   observeCover(node);node.querySelectorAll('span[data-cover]').forEach(observeCover)
+  }
+  for(const node of change.removedNodes)if(node.nodeType===1){
+   artObserver.unobserve(node);node.querySelectorAll('span[data-cover]').forEach(el=>artObserver.unobserve(el))
+  }
+ }
+}).observe(document.body,{subtree:true,childList:true})
+document.addEventListener('error',e=>{
+ const el=e.target
+ if(el.tagName!=='IMG'||!el.hasAttribute('data-cover'))return
+ const i=+el.dataset.cover,t=tracks[i]
+ badImages.add(el.src);if(t){t.skipArt=new URL(el.src).hostname;updateArt(i)}
+},true)
+async function processArt(){
+ while(waitingArt.size&&runningArt<4){
+  const i=waitingArt.keys().next().value
+  waitingArt.delete(i)
+  const t=tracks[i]
+  if(!t||artUrl(t)||!document.querySelector('[data-cover="'+i+'"]'))continue
+  const hash=artKey(t)+'|'+(t.skipArt||'')
+  if(requestedArt.has(hash))continue
+  requestedArt.add(hash);runningArt++
+  const params={q:t.name,artist:t.artist==='Локальный файл'?'':t.artist,key:t.key||'',skip:t.skipArt||''}
+  callApi('cover',params).then(meta=>{
+   if(!eligible(meta.cover))return
+   if(!artUrl(t))t.cover=meta.cover
+   if(meta.d&&!t.d)t.d=meta.d
+   if(meta.access)t.access=meta.access
+   if(t.key)artworkCache.set(artKey(t),meta.cover)
+   updateArt(i)
+   clearTimeout(artTimer);artTimer=setTimeout(()=>{
+    try{localStorage.esllArtwork=JSON.stringify([...artworkCache].slice(-400))}catch{}
+   },600)
+  }).catch(()=>requestedArt.delete(hash)).finally(()=>{runningArt--;processArt()})
+ }
+}
+function importFiles(files){
+ for(const f of files){
+  const url=URL.createObjectURL(f),a=new Audio(url),title=f.name.replace(/\.[^.]+$/,'')
+  const parts=title.split(/\s+[-–—]\s+/)
+  const tr={name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
+  const i=tracks.push(tr)-1
+  a.onloadedmetadata=()=>{tr.d=a.duration;draw()}
+  const finish=tags=>{
+   tr.name=tags?.title||tr.name;tr.artist=tags?.artist||tr.artist;tr.album=tags?.album
+   const picture=tags?.picture
+   if(picture?.data?.length&&/^image\/(jpeg|jpg|png|webp|gif)$/i.test(picture.format))tr.cover=URL.createObjectURL(new Blob([new Uint8Array(picture.data)],{type:picture.format}))
+   tr.reading=false;draw();updateArt(i)
+  }
+  try{jsmediatags.read(f,{onSuccess:r=>finish(r.tags),onError:()=>finish()})}catch{finish()}
+ }
+ go('local')
+}
