@@ -95,3 +95,18 @@ test('SoundCloud без движения таймера переключаетс
  for(const fn of [...timeouts])fn()
  assert.equal(ctx.retried,true)
 })
+
+test('Плеер различает отмену загрузки, запуск и продолжение фрагмента',()=>{
+ const app=readFileSync('web/app.js','utf8')
+ const ctx={id:1,tracks:[{}, {source:'ya'}],queue:[1],mix:false,starting:true,resolveJob:2,loadedAudio:0,
+  playNote:{},audio:{pause(){}},draw(){},closeOnline(){},isClip:()=>true,start(){ctx.started=true},playAudio(){ctx.resumed=true}}
+ runInNewContext(app.slice(app.indexOf('function toggle(){'),app.indexOf('function step(')),ctx)
+ ctx.toggle()
+ assert.equal(ctx.resolveJob,3)
+ assert.equal(ctx.starting,false)
+ ctx.toggle()
+ assert.equal(ctx.started,true)
+ assert.equal(ctx.resumed,undefined)
+ ctx.loadedAudio=1;ctx.audio.paused=true;ctx.toggle()
+ assert.equal(ctx.resumed,true)
+})

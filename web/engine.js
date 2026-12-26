@@ -1,4 +1,5 @@
 // A playback request owns its retry set. A newer click invalidates all older callbacks.
+let starting=false,loadedAudio=-1
 let autoSkipped=new Set(),attempts=new Set(),workers=0
 const inflight=new Map(),preparing=new Set(),answers=new Map()
 const isFragment=x=>!!x.clip||x.access==='SNIP'
@@ -79,7 +80,7 @@ async function resolveBeforePlay(i,ids,w){
   t.match=next;save()
   return start(i,ids,w,true)
  }
- playNote.hidden=true
+ playNote.hidden=true;starting=false;draw()
  if(w)return unavailable(i)
  if(autoSkipped.size&&autoSkipped.size<5){
   const next=ids.slice(ids.indexOf(i)+1).find(n=>!autoSkipped.has(n))

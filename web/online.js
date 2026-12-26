@@ -1,4 +1,4 @@
-let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
+let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
 const services={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const resolved=i=>tracks[i]?.match?playable(tracks[i].match)?tracks[i].match:null:tracks[i]?.source==='sc'&&tracks[i].access!=='BLOCK'?tracks[i]:null
 const isPlaying=()=>id>=0&&(tracks[id]?.source&&!isClip()?remotePlaying:!audio.paused)
@@ -203,10 +203,13 @@ function versionButton(i){
 function isClip(){return !!resolved(id)?.clip}
 async function startClip(i,t,token){
  try{
+ clockTimer=setTimeout(()=>{if(token===playerSeq){closeOnline();audio.pause();retryRecording(i,t)}},9000)
  const data=await loadClip(t.clip)
  if(token!==playerSeq)return
- audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await audio.play()
- }catch{if(token===playerSeq){closeOnline();retryRecording(i,t)}}
+ loadedAudio=i;audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await audio.play()
+ }catch(e){if(token!==playerSeq)return
+ if(e.name==="NotAllowedError"){starting=false;clearTimeout(clockTimer);draw();notice("Нажмите «Играть», чтобы разрешить звук");return}
+ closeOnline();retryRecording(i,t)}
 }
 
 async function batchMatch(){
@@ -245,14 +248,14 @@ function loadSound(){
  })
 }
 function closeOnline(){
- playerSeq++;audio.onerror=null;remotePlaying=false;clearInterval(clockTimer)
- remote?.pause?.();remote=null;document.getElementById('soundEngine')?.remove()
+ playerSeq++;clearInterval(positionPoll);audio.onerror=null;remotePlaying=false;clearInterval(clockTimer)
+ try{remote?.pause?.()}catch{}remote=null;document.getElementById('soundEngine')?.remove()
  pos.textContent='0:00';seek.value=0;seek.style.setProperty('--v','0%')
 }
 function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
- if(value){playNote.hidden=true;prepareNext();
+ if(value){starting=false;playNote.hidden=true;prepareNext();
  recordListen()
  }
  draw()
@@ -282,19 +285,20 @@ async function playOnline(i){
  draw()
  const fail=()=>{if(valid()){closeOnline();draw();retryRecording(i,t)}}
  try{
- clockTimer=setTimeout(fail,8000)
+ clockTimer=setTimeout(fail,6000)
+ if(typeof recordings==='function')recordings(i).then(items=>{
+  if(!valid()||began||state.noClips)return
+  const alt=items.find(x=>x.clip)
+  if(alt)loadClip(alt.clip).catch(()=>{})
+ }).catch(()=>{})
  await loadSound()
  if(!valid())return
- clearTimeout(clockTimer)
  const frame=document.createElement('iframe')
  frame.id='soundEngine';frame.title='SoundCloud';frame.allow='autoplay';frame.hidden=true;frame.tabIndex=-1
  frame.src='https://w.soundcloud.com/player/?url='+encodeURIComponent(scURL(t))+'&auto_play=false&show_related=false&visual=false'
  document.body.append(frame)
  const w=remote=SC.Widget(frame),ev=SC.Widget.Events
- clockTimer=setTimeout(fail,9000)
  w.bind(ev.READY,()=>{if(!valid()||began)return
- clearTimeout(clockTimer)
- clockTimer=setTimeout(()=>{if(valid()&&!began)fail()},8000)
  syncVolume()
  w.getDuration(d=>{if(valid())updateTime(0,d/1000)})
  w.getCurrentSound(item=>{
@@ -306,10 +310,19 @@ async function playOnline(i){
  if(item.permalink_url?.startsWith('https://soundcloud.com/'))t.ref=new URL(item.permalink_url).pathname
  draw();save()
  })
- w.play()})
+ w.play()
+ if(w.getPosition)positionPoll=setInterval(()=>{
+  if(!valid()||began){clearInterval(positionPoll);return}
+  w.getPosition(ms=>{if(valid()&&!began&&ms>=100)progress({currentPosition:ms})})
+ },350)})
  w.bind(ev.PLAY,()=>{if(valid()&&began)onlineState(true)})
  w.bind(ev.PAUSE,()=>{if(valid()&&began){clearTimeout(clockTimer);onlineState(false)}})
- w.bind(ev.PLAY_PROGRESS,e=>{if(valid()&&e.currentPosition>=100){began=true;clearTimeout(clockTimer);onlineState(true);updateTime(e.currentPosition/1000,tracks[i].d||e.currentPosition/e.relativePosition/1000)}})
+ function progress(e){
+  if(!valid()||e.currentPosition<100)return
+  if(!began){began=true;clearInterval(positionPoll);clearTimeout(clockTimer);onlineState(true)}
+  updateTime(e.currentPosition/1000,tracks[i].d||e.currentPosition/e.relativePosition/1000)
+ }
+ w.bind(ev.PLAY_PROGRESS,progress)
  w.bind(ev.FINISH,()=>{if(valid()){if(repeat){w.seekTo(0);w.play()}else advanceQueue()}})
  w.bind(ev.ERROR,fail)
  }catch{fail()}

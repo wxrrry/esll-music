@@ -42,7 +42,7 @@ else{
 let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source),queue,search:all.filter(i=>(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
 view.innerHTML='<div class="title"><h2>'+esc(list?list[0]:pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?'<p>Аудио остаётся в этой вкладке. Для поиска обложек используются название и исполнитель. Настроить это можно в разделе «Медиатека».</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)
-buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(playing?'pause':'play',playing?'Пауза':'Играть','toggle()','round')+btn('skip-forward','Следующий','step(1)')+btn('repeat-1','Повтор трека','repeat=!repeat;draw()',repeat?'on':'')
+buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn('repeat-1','Повтор трека','repeat=!repeat;draw()',repeat?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshMedia();if(pop.open&&mode==='big')expand()
 icons()}
@@ -55,7 +55,7 @@ function start(i,ids,w=false,retry=false,automatic=false){
  resolveJob++;playNote.hidden=true
  audio.pause();closeOnline()
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
- mix=w;id=i;lastCounted=-1
+ mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const t=resolved(i)
  if(tracks[i].source&&(!t||(!t.manual&&isFragment(t)&&(state.noClips||!tracks[i].match))))return resolveBeforePlay(i,queue,w)
  if(tracks[i].source){
@@ -63,10 +63,22 @@ function start(i,ids,w=false,retry=false,automatic=false){
   if(isFragment(t))notice('Доступен фрагмент · '+provider(t))
   return playOnline(i)
  }
- audio.src=tracks[i].url;playAudio();draw()
+ loadedAudio=i;audio.src=tracks[i].url;playAudio();draw()
 }
 function playAudio(){audio.play().catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
-function toggle(){if(id<0)return wave();if(tracks[id].source&&(!resolved(id)||!remote&&!isPlaying()&&!isClip()))return start(id,queue,mix);if(tracks[id].source&&!isClip())return remoteToggle();audio.paused?playAudio():audio.pause()}
+function toggle(){
+ if(starting){
+  resolveJob++;starting=false;waitingWave=false;playNote.hidden=true
+  closeOnline();audio.pause();loadedAudio=-1;draw();return
+ }
+ if(id<0)return wave()
+ if(tracks[id].source&&!isClip()){
+  if(!remote)return start(id,queue,mix)
+  return remoteToggle()
+ }
+ if(loadedAudio!==id)return start(id,queue,mix)
+ audio.paused?playAudio():audio.pause()
+}
 function step(d,automatic=false){if(automatic)autoSkipped=new Set([id]);if(!queue.length)return wave();let k=queue.indexOf(id),n=queue.length;start(queue[(k+(shuffle&&n>1?1+Math.floor(Math.random()*(n-1)):d)+n)%n],queue,mix,false,automatic)}
 function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();icons()}
 function expand(){if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
@@ -79,7 +91,7 @@ files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
 query.onfocus=showFinder;query.onclick=showFinder;query.oninput=typeSearch;query.onkeydown=finderKey
 document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.classList.remove('open')})
 document.onkeydown=shortcuts
-audio.onplay=()=>{if(!tracks[id]||tracks[id].source&&!isClip())return;recordListen();prepareNext();draw()}
+audio.onplaying=()=>{if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!isClip())return;starting=false;clearTimeout(clockTimer);recordListen();prepareNext();draw()}
 audio.onpause=draw;audio.onended=()=>repeat?playAudio():advanceQueue()
 audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!isClip())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%')}
 seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!isClip())return remoteSeek();if(audio.duration)audio.currentTime=audio.duration*seek.value/1000}
