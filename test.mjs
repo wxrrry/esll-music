@@ -81,3 +81,17 @@ test('Параллельные запросы очереди использую�
  await Promise.all([ctx.recordings(0),ctx.recordings(0)])
  assert.equal(count,1)
 })
+test('SoundCloud без движения таймера переключается на резервную запись',async()=>{
+ const handlers={},t={source:'sc',key:'sc:/ashe/song',ref:'/ashe/song'},timeouts=new Set()
+ const widget={bind(k,fn){handlers[k]=fn},getDuration(){},getCurrentSound(){},play(){},pause(){},setVolume(){}}
+ const ctx={localStorage:{},tracks:[t],id:0,document:{getElementById(){},body:{append(){}},createElement(){return {}}},
+ audio:{volume:0.5},window:{SC:{Widget:true}},SC:{Widget:Object.assign(()=>widget,{Events:{READY:1,PLAY:2,PAUSE:3,PLAY_PROGRESS:4}})},
+ pos:{},seek:{style:{setProperty(){}}},draw(){},retryRecording(){ctx.retried=true},
+ setTimeout(fn){timeouts.add(fn);return fn},clearTimeout(fn){timeouts.delete(fn)},clearInterval(fn){timeouts.delete(fn)}}
+ runInNewContext(readFileSync('web/online.js','utf8'),ctx)
+ await ctx.playOnline(0)
+ handlers[1]();handlers[2]();handlers[3]()
+ assert.equal(timeouts.size,1)
+ for(const fn of [...timeouts])fn()
+ assert.equal(ctx.retried,true)
+})

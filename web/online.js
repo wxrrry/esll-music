@@ -291,8 +291,11 @@ async function playOnline(i){
  frame.src='https://w.soundcloud.com/player/?url='+encodeURIComponent(scURL(t))+'&auto_play=false&show_related=false&visual=false'
  document.body.append(frame)
  const w=remote=SC.Widget(frame),ev=SC.Widget.Events
- clockTimer=setTimeout(fail,15000)
- w.bind(ev.READY,()=>{if(!valid())return;clearTimeout(clockTimer);syncVolume()
+ clockTimer=setTimeout(fail,9000)
+ w.bind(ev.READY,()=>{if(!valid()||began)return
+ clearTimeout(clockTimer)
+ clockTimer=setTimeout(()=>{if(valid()&&!began)fail()},8000)
+ syncVolume()
  w.getDuration(d=>{if(valid())updateTime(0,d/1000)})
  w.getCurrentSound(item=>{
  if(!valid()||!item)return
@@ -303,10 +306,10 @@ async function playOnline(i){
  if(item.permalink_url?.startsWith('https://soundcloud.com/'))t.ref=new URL(item.permalink_url).pathname
  draw();save()
  })
- w.play();clockTimer=setTimeout(()=>{if(valid()&&!began)fail()},8000)})
- w.bind(ev.PLAY,()=>{if(valid()){began=true;clearTimeout(clockTimer);onlineState(true)}})
+ w.play()})
+ w.bind(ev.PLAY,()=>{if(valid()&&began)onlineState(true)})
  w.bind(ev.PAUSE,()=>{if(valid()&&began){clearTimeout(clockTimer);onlineState(false)}})
- w.bind(ev.PLAY_PROGRESS,e=>{if(valid()&&e.currentPosition>0){began=true;clearTimeout(clockTimer);onlineState(true);updateTime(e.currentPosition/1000,tracks[i].d||e.currentPosition/e.relativePosition/1000)}})
+ w.bind(ev.PLAY_PROGRESS,e=>{if(valid()&&e.currentPosition>=100){began=true;clearTimeout(clockTimer);onlineState(true);updateTime(e.currentPosition/1000,tracks[i].d||e.currentPosition/e.relativePosition/1000)}})
  w.bind(ev.FINISH,()=>{if(valid()){if(repeat){w.seekTo(0);w.play()}else advanceQueue()}})
  w.bind(ev.ERROR,fail)
  }catch{fail()}
