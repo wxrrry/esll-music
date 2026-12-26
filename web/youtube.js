@@ -1,0 +1,94 @@
+// The iframe lives outside #view, which is rebuilt on every player state change.
+let youtubeAPI
+function loadYouTube(){
+ if(window.YT?.Player)return Promise.resolve(window.YT)
+ if(youtubeAPI)return youtubeAPI
+ youtubeAPI=new Promise((resolve,reject)=>{
+  const script=document.createElement('script')
+  const timer=setTimeout(()=>script.onerror(),10000)
+  script.src='https://www.youtube.com/iframe_api'
+  window.onYouTubeIframeAPIReady=()=>{clearTimeout(timer);resolve(window.YT)}
+  script.onerror=()=>{clearTimeout(timer);script.remove();youtubeAPI=null;reject(Error('YouTube недоступен'))}
+  document.head.append(script)
+ })
+ return youtubeAPI
+}
+function endYouTube(){
+ const dock=document.getElementById('videoDock')
+ if(!dock)return
+ dock.remove()
+ document.body.classList.remove('videoMode')
+}
+function dismissVideo(){
+ if(!document.getElementById('videoDock'))return
+ resolveJob++;starting=false;playNote.hidden=true;closeOnline();draw()
+}
+async function playYouTube(i,t,token){
+ const valid=()=>token===playerSeq&&i===id
+ const dock=document.createElement('section')
+ dock.id='videoDock'
+ dock.innerHTML='<div class="videoBar"><a href="'+esc(original(t))+'" target="_blank" rel="noopener noreferrer">YouTube ↗</a>'+btn('x','Закрыть видео','dismissVideo()')+'</div><div id="videoFrame"></div>'
+ document.body.append(dock)
+ document.body.classList.add('videoMode')
+ draw()
+ const fail=(reason)=>{
+  if(!valid())return
+  const code=reason?.data||reason?.message||'тайм-аут'
+  console.warn('YouTube playback:',code)
+  notice([101,150].includes(code)?'Встраивание запрещено. Ищем другую запись…':'YouTube недоступен. Ищем другую запись…')
+  closeOnline()
+  retryRecording(i,t)
+ }
+ try{
+  const yt=await loadYouTube()
+  if(!valid())return
+  let player,ready=false
+  const tick=()=>{
+   if(!valid()||!ready)return
+   const seconds=player.getCurrentTime(),duration=player.getDuration()
+   if(duration>0)updateTime(seconds||0,duration)
+  }
+  const blocked=()=>{
+   if(!valid()||remotePlaying)return
+   clearTimeout(clockTimer);starting=false;draw()
+   notice('Для запуска нажмите ▶ в видео YouTube')
+  }
+  const change=({data})=>{
+   if(!valid())return
+   clearInterval(positionPoll)
+   if(data===1){
+    clearTimeout(clockTimer);onlineState(true);tick();positionPoll=setInterval(tick,400)
+   }else if(data===2){
+    clearTimeout(clockTimer);starting=false;onlineState(false);tick();draw()
+   }else if(data===0){
+    onlineState(false)
+    if(repeat){player.seekTo(0,true);player.playVideo()}else advanceQueue()
+   }
+  }
+  clockTimer=setTimeout(fail,14000)
+  const frame=document.createElement('iframe')
+  frame.id='videoFrame';frame.title='YouTube'
+  frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'
+  frame.referrerPolicy='strict-origin-when-cross-origin'
+  frame.src='https://www.youtube-nocookie.com/embed/'+t.ref+'?'+new URLSearchParams({enablejsapi:'1',origin:location.origin,playsinline:'1',rel:'0'})
+  document.getElementById('videoFrame').replaceWith(frame)
+  player=new yt.Player(frame,{
+   width:'100%',height:'100%',videoId:t.ref,
+   playerVars:{origin:location.origin,playsinline:1,controls:1,rel:0},
+   events:{
+    onReady:()=>{
+     if(!valid())return
+     ready=true;syncVolume();player.playVideo()
+    },
+    onAutoplayBlocked:blocked,onStateChange:change,onError:fail
+   }
+  })
+  remote={
+   toggle(){if(!ready)return;remotePlaying?player.pauseVideo():player.playVideo()},
+   pause(){if(ready)player.pauseVideo()},
+   destroy(){player.destroy()},
+   seekTo(ms){if(ready)player.seekTo(ms/1000,true)},
+   setVolume(v){if(!ready)return;player.setVolume(Math.round(v));if(v===0)player.mute();else player.unMute()}
+  }
+ }catch(e){fail(e)}
+}

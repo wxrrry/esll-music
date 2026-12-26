@@ -1,6 +1,12 @@
 let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
 const services={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
-const resolved=i=>tracks[i]?.match?playable(tracks[i].match)?tracks[i].match:null:tracks[i]?.source==='sc'&&tracks[i].access!=='BLOCK'?tracks[i]:null
+const youtubeTrack=t=>t?.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')
+function resolved(i){
+ const t=tracks[i]
+ if(playable(t?.match)&&(t.match.manual||!youtubeTrack(t)||t.match===youtubeBackup))return t.match
+ return playable(t)?t:null
+}
+let youtubeBackup=null
 const isPlaying=()=>id>=0&&(tracks[id]?.source&&!isClip()?remotePlaying:!audio.paused)
 const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https://soundcloud.com')+t.ref
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
@@ -135,11 +141,12 @@ function listTools(ids){
 }
 let versionQuery='',versionJob=0
 function accessLabel(t){
+ if(youtubeTrack(t))return 'В плеере'
  if(t.source==='sc')return t.access==='SNIP'?'Фрагмент':t.access==='BLOCK'?'На сайте':t.access==='ALLOW'?'В плеере':'Проверить'
  if(t.clip)return 'Фрагмент'
  return 'На сайте'
 }
-function playable(t){return !!t&&((t.source==='sc'&&t.access!=='BLOCK')||!!t.clip)}
+function playable(t){return !!t&&(youtubeTrack(t)||(t.source==='sc'&&t.access!=='BLOCK')||!!t.clip)}
 function provider(t){return t.video?'YouTube':services[t.source]}
 async function candidates(i,custom=''){
  const {primary,matchQuality}=await import("./matching.js")
@@ -249,7 +256,7 @@ function loadSound(){
 }
 function closeOnline(){
  playerSeq++;clearInterval(positionPoll);audio.onerror=null;remotePlaying=false;clearInterval(clockTimer)
- try{remote?.pause?.()}catch{}remote=null;document.getElementById('soundEngine')?.remove()
+ try{remote?.pause?.();remote?.destroy?.()}catch{}remote=null;if(typeof endYouTube==='function')endYouTube();document.getElementById('soundEngine')?.remove()
  pos.textContent='0:00';seek.value=0;seek.style.setProperty('--v','0%')
 }
 function onlineState(value){
@@ -279,6 +286,7 @@ function sourceCredit(i){
 }
 async function playOnline(i){
  closeOnline();const token=playerSeq,t=resolved(i),valid=()=>token===playerSeq
+ if(youtubeTrack(t))return playYouTube(i,t,token)
  if(t?.clip){draw();return startClip(i,t,token)}
  if(!t||t.source!=='sc')return resolveBeforePlay(i,queue,mix)
  let began=false
@@ -328,7 +336,7 @@ async function playOnline(i){
  }catch{fail()}
 }
 function playbackNote(i,text){
- const t=tracks[i].match||tracks[i],link=t.link||t.ref?original(t):''
+ const t=youtubeTrack(tracks[i])?tracks[i]:tracks[i].match||tracks[i],link=t.link||t.ref?original(t):''
  pendingQueue=id===i?[...queue]:[i];const line=document.getElementById('playNote')
  line.innerHTML='<span>'+esc(text)+'</span><button onclick="matchBox('+i+',pendingQueue)">Выбрать версию</button>'+(link?'<a target="_blank" rel="noopener noreferrer" href="'+esc(link)+'">Открыть источник</a>':'')+btn('x','Закрыть сообщение','playNote.hidden=true')
  line.hidden=false;icons()

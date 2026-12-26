@@ -21,3 +21,13 @@ header .upload+.upload{margin-left:0}header label{margin-left:0;flex:1;max-width
 
 @keyframes loadingTrack{to{transform:rotate(360deg)}}
 .round.starting svg{animation:loadingTrack 1s linear infinite}
+
+#videoDock{position:fixed;right:14px;bottom:calc(var(--foot) + 10px);width:360px;background:#141416;border-radius:12px;box-shadow:0 10px 24px #0006;z-index:3}
+#videoFrame{display:block;width:100%;height:203px;border:0;background:#000}
+.videoBar{display:flex;align-items:center;justify-content:space-between;padding:0 12px;height:36px}
+.videoBar a{color:#eee;font-size:13px;font-weight:600;text-decoration:none}
+.videoBar button{width:32px;height:32px}
+.videoBar svg{width:17px}
+@media(min-width:1180px){body.videoMode main{margin-right:384px}}
+@media(max-width:1179px){#videoDock{width:min(360px,calc(100vw - var(--side) - 24px));right:12px}body.videoMode main{padding-bottom:calc(var(--foot) + 265px)}}
+@media(max-width:680px){#videoDock{width:calc(100vw - 24px)}}

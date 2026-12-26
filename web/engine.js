@@ -77,6 +77,7 @@ async function resolveBeforePlay(i,ids,w){
  }
  const next=choices.find(x=>!isFragment(x))||choices[0]
  if(next&&attempts.size<3){
+  if(t.source==='yt')youtubeBackup=next
   t.match=next;save()
   return start(i,ids,w,true)
  }
@@ -86,6 +87,7 @@ async function resolveBeforePlay(i,ids,w){
   const next=ids.slice(ids.indexOf(i)+1).find(n=>!autoSkipped.has(n))
   if(next!==undefined){autoSkipped.add(i);return start(next,ids,w,false,true)}
  }
+ if(t.source==='yt')return playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
  notice(offline?'Площадки не ответили. Попробуйте позже.':'Запись недоступна · '+t.name)
 }
 function retryRecording(i,t){

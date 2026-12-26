@@ -51,7 +51,7 @@ function selectTrack(i){start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false){
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
- if(!retry)attempts=new Set()
+ if(!retry){attempts=new Set();youtubeBackup=null}
  resolveJob++;playNote.hidden=true
  audio.pause();closeOnline()
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]

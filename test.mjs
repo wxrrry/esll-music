@@ -110,3 +110,28 @@ test('Плеер различает отмену загрузки, запуск 
  ctx.loadedAudio=1;ctx.audio.paused=true;ctx.toggle()
  assert.equal(ctx.resumed,true)
 })
+
+test('Оригинал YouTube имеет приоритет над автоматической заменой из старой библиотеки',()=>{
+ const yt={source:'yt',key:'yt:DY7XljLkjJ4',ref:'DY7XljLkjJ4'}
+ const ctx={localStorage:{},tracks:[{...yt,match:{source:'dz',clip:1}},{...yt,match:{source:'sc',manual:true}},{source:'yt',ref:'bad'}]}
+ runInNewContext(readFileSync('web/online.js','utf8'),ctx)
+ assert.equal(ctx.resolved(0).ref,yt.ref)
+ assert.equal(ctx.resolved(1).source,'sc')
+ assert.equal(ctx.resolved(2),null)
+})
+test('Управление YouTube, окончание записи и отмена устаревших событий',async()=>{
+ let events,failures=0,ended=0,seconds=0,playing=false
+ const ctx={id:0,positionPoll:null,playerSeq:4,location:{origin:'http://127.0.0.1:5198'},btn:()=>'',esc:s=>s,original:()=>'',draw(){},
+  setTimeout(){},clearTimeout(){},setInterval(){},clearInterval(){},syncVolume(){},repeat:false,URLSearchParams,
+  document:{createElement:()=>({}),getElementById:()=>({replaceWith(){}}),body:{append(){},classList:{add(){}}}},
+  window:{YT:{Player:function(frame,config){events=config.events;return {playVideo(){},pauseVideo(){},getDuration:()=>200,getCurrentTime:()=>9,seekTo:s=>seconds=s}}}},
+  onlineState:v=>playing=v,updateTime(){},advanceQueue(){ended++},closeOnline(){ctx.playerSeq++},retryRecording(){failures++},notice(){},console:{warn(){}}}
+ runInNewContext(readFileSync('web/youtube.js','utf8'),ctx)
+ await ctx.playYouTube(0,{ref:'DY7XljLkjJ4'},4)
+ events.onReady();events.onStateChange({data:1});assert.equal(playing,true)
+ ctx.remote.seekTo(24000);assert.equal(seconds,24)
+ events.onStateChange({data:2});assert.equal(playing,false)
+ events.onStateChange({data:0});assert.equal(ended,1)
+ events.onError({data:150});events.onError({data:150});assert.equal(failures,1)
+ events.onStateChange({data:1});assert.equal(playing,false)
+})
