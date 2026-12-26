@@ -79,7 +79,7 @@ function wave(){
 function advanceQueue(){
  if(state.noAutoplay)return onlineState(false)
  if(mix&&queue.at(-1)===id){mix=false;waitingWave=true;loadWave(true);return}
- step(1)
+ step(1,true)
 }
 function unavailable(i){
  if(i!==id)return
@@ -88,7 +88,7 @@ function unavailable(i){
  const rest=queue.filter(x=>!badTracks.has(x))
  if(rest.length){start(rest[0],rest,true);return}
  }
- playbackNote(i,'Запись не запустилась')
+ notice('Запись не запустилась')
 }
 function tune(){
  modal('Моя волна','<p>Как подбирать музыку</p><br>'+[['balance','Баланс','audio-lines'],['new','Новое для меня','sparkles'],['familiar','Любимые исполнители','heart']].map(([key,title,icon])=>'<button class="nav '+((state.waveMode||'balance')===key?'active':'')+'" onclick="setWaveMode(&quot;'+key+'&quot;)">'+ic(icon)+title+'</button>').join('')+'<br><button class="cta" onclick="pop.close();loadWave(true)">Обновить подборку</button>')

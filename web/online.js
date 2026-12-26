@@ -1,6 +1,6 @@
 let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
 const services={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
-const resolved=i=>tracks[i]?.match?playable(tracks[i].match)?tracks[i].match:null:tracks[i]?.source==='sc'?tracks[i]:null
+const resolved=i=>tracks[i]?.match?playable(tracks[i].match)?tracks[i].match:null:tracks[i]?.source==='sc'&&tracks[i].access!=='BLOCK'?tracks[i]:null
 const isPlaying=()=>id>=0&&(tracks[id]?.source&&!isClip()?remotePlaying:!audio.paused)
 const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https://soundcloud.com')+t.ref
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
@@ -57,6 +57,7 @@ async function runSearch(explicit=true){
   const result=await callApi('search',{q})
   if(seq!==searchSeq)return
   found=result.items.map(remember)
+  prepare(found.slice(0,3),true)
   yaMissing=result.failed.includes('Яндекс Музыка');regionBlock=result.region
   const rest=result.failed.filter(x=>x!=='Яндекс Музыка')
   searchStatus=rest.length?'Недоступно: '+rest.join(', '):found.length?'':'В интернете ничего не найдено'
@@ -117,29 +118,20 @@ async function preview(q){
   if(!pop.open||mode!=='import'||token!==searchSeq)return
   pendingImport=data
   const n=data.items.length
-  modal('Импорт музыки','<b>'+esc(data.title)+'</b><p>'+esc(data.source)+' · Получено треков: '+n+'</p>'+(data.partial?'<p class="warn">Источник может показывать только часть плейлиста.</p>':'')+(!data.items[0].ref?'<p>После импорта выберите «Подобрать записи» для поиска аудиоверсий на SoundCloud.</p>':'')+'<ol class="preview">'+data.items.map(t=>{const i=remember(t);return '<li>'+art(i)+info(i)+'</li>'}).join('')+'</ol><div class="actions"><button class="cta" onclick="commitList()">Сохранить</button>'+(data.items[0].ref?'<button onclick="listenPreview()">Слушать</button>':'')+'</div>','import')
+  modal('Импорт музыки','<b>'+esc(data.title)+'</b><p>'+esc(data.source)+' · Получено треков: '+n+'</p>'+(data.partial?'<p class="warn">Источник может показывать только часть плейлиста.</p>':'')+(!data.items[0].ref?'<p>После сохранения плеер автоматически подберёт записи.</p>':'')+'<ol class="preview">'+data.items.map(t=>{const i=remember(t);return '<li>'+art(i)+info(i)+'</li>'}).join('')+'</ol><div class="actions"><button class="cta" onclick="commitList()">Сохранить</button>'+(data.items[0].ref?'<button onclick="listenPreview()">Слушать</button>':'')+'</div>','import')
  }catch(e){if(pop.open&&mode==='import'&&token===searchSeq)modal('Импорт','<p>'+esc(e.message)+'</p><br><button class="cta" onclick="importBox()">Другая ссылка</button>')}
 }
 function listenPreview(){const ids=pendingImport.items.map(remember);pop.close();start(ids[0],ids)}
 function commitList(){
  let data=pendingImport,ids=data.items.map(remember)
+ prepare(ids)
  const old=state.lists.findIndex(([title,...a])=>title===data.title&&a.join()===ids.join())
  if(old!==-1)return go(old)
  state.lists.push([data.title,...ids]);save();go(state.lists.length-1)
 }
 function listTools(ids){
  const missing=ids.filter(i=>tracks[i].source&&!resolved(i))
- return missing.length?'<div class="chips"><button class="selected" onclick="batchMatch()">Подобрать записи · '+missing.length+'</button><span>Для ручного выбора нажмите «Версии»</span></div>':''
-}
-const tokens=s=>new Set(String(s||'').normalize('NFKD').toLowerCase().replace(/\([^)]*(?:feat|remaster)[^)]*\)/gi,'').match(/[\p{L}\d]+/gu)||[])
-function similarity(a,b){
- let x=tokens(a),y=tokens(b)
- return 2*[...x].filter(k=>y.has(k)).length/Math.max(1,x.size+y.size)
-}
-function score(t,x){
- let title=similarity(t.name,x.name),artist=similarity(t.artist.split(/,| & /)[0],x.artist.split(/,| & /)[0])
- const delta=t.d&&x.d?Math.abs(t.d-x.d):null
- const alternate=["live","remix","demo","slowed","cover","instrumental","acoustic","karaoke","sped","ремикс","кавер"].some(k=>tokens(t.name).has(k)!==tokens(x.name).has(k));return (alternate?-.32:0)+.62*title+.32*artist+(delta===null?0:delta<6?.06:delta>15?-.28:0)
+ return missing.length?'<div class="chips"><button class="selected" onclick="batchMatch()">Повторить поиск · '+missing.length+'</button><span>Другую запись можно выбрать в меню трека</span></div>':''
 }
 let versionQuery='',versionJob=0
 function accessLabel(t){
@@ -149,19 +141,8 @@ function accessLabel(t){
 }
 function playable(t){return !!t&&((t.source==='sc'&&t.access!=='BLOCK')||!!t.clip)}
 function provider(t){return t.video?'YouTube':services[t.source]}
-function matchQuality(t,x){
- const base=primary(t),other=primary(x)
- const a=scoreAudio(base,other)
- const title=similarity(base.name,other.name)
- const common=similarity(base.artist+' '+base.name,other.name+' '+other.artist)
- let value=Math.max(a,.87*common)
- const alt=['remix','demo','live','slowed','cover','sped','instrumental','караоке','ремикс','кавер']
- if(alt.some(k=>tokens(base.name).has(k)!==tokens(other.name).has(k)))value=Math.min(value,.63)
- if(base.d&&other.d&&Math.abs(base.d-other.d)>Math.max(14,.1*base.d))value=Math.min(value,.69)
- if(title===0&&common<.45)value=0
- return Math.max(0,Math.min(1,value))
-}
-async function candidates(i,auto=false,custom=''){
+async function candidates(i,custom=''){
+ const {primary,matchQuality}=await import("./matching.js")
  const t=tracks[i],base=primary(t)
  const q=(custom||base.artist+' '+base.name).trim().slice(0,175)
  const params={q}
@@ -180,7 +161,6 @@ async function candidates(i,auto=false,custom=''){
   list.push({...x,rank,weight})
  }
  list.sort((a,b)=>b.weight-a.weight)
- if(auto)return list.filter(t=>t.source==='sc'&&t.access!=='BLOCK'&&t.access!=='SNIP')
  return list
 }
 function matchHeader(i){
@@ -188,7 +168,7 @@ function matchHeader(i){
 }
 function matchBox(i,ids){
  ++matchJob;matchIds=ids.includes(i)?[...ids]:[i,...ids];chosenId=i;playNote.hidden=true
- const t=primary(tracks[i]);versionQuery=t.artist+' '+t.name
+ const t=tracks[i];versionQuery=t.artist+' '+t.name
  modal('Выбрать версию',matchHeader(i),'pick')
  searchVersions('')
 }
@@ -196,7 +176,7 @@ async function searchVersions(custom){
  const job=++versionJob,token=matchJob,box=document.getElementById('variants')
  box.innerHTML='<p>Ищем записи на площадках…</p>'
  try{
- const c=await candidates(chosenId,false,custom)
+ const c=await candidates(chosenId,custom)
  if(job!==versionJob||token!==matchJob||mode!=='pick'||!pop.open)return
  const relevant=custom?c:c.filter(x=>x.rank>=.44)
  const top=relevant.slice(0,10)
@@ -212,24 +192,21 @@ async function searchVersions(custom){
 function choose(k){
  const t=tracks[chosenId],version=proposals[k]
  if(!version)return
- t.match=version;save();pop.close();draw()
+ t.match={...version,manual:true};save();pop.close();draw()
  if(playable(version))start(chosenId,matchIds)
  else playbackNote(chosenId,'Версия сохранена. Доступна на сайте площадки.')
 }
 function versionButton(i){
- const t=tracks[i]
- if(!t?.source)return ''
- if(t.match)return '<button class="versionFlag" onclick="matchBox('+i+',shown)">'+esc(provider(t.match))+' · '+accessLabel(t.match)+'</button>'
- if(t.source==='sc')return t.access==='SNIP'?'<button class="versionFlag" onclick="matchBox('+i+',shown)">Фрагмент</button>':''
- return '<button class="versionFlag" onclick="matchBox('+i+',shown)">Версии</button>'
+ const t=resolved(i)
+ return '<span class="versionFlag">'+(t&&isFragment(t)?'Фрагмент':'')+'</span>'
 }
 function isClip(){return !!resolved(id)?.clip}
 async function startClip(i,t,token){
  try{
- const data=await callApi('clip',{q:String(t.clip)})
+ const data=await loadClip(t.clip)
  if(token!==playerSeq)return
- audio.src=data.url;await audio.play()
- }catch{if(token===playerSeq)playbackNote(i,'Фрагмент недоступен')}
+ audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await audio.play()
+ }catch{if(token===playerSeq){closeOnline();retryRecording(i,t)}}
 }
 
 async function batchMatch(){
@@ -240,9 +217,10 @@ async function batchMatch(){
   if(token!==matchJob||!pop.open||mode!=='batch')return
   document.getElementById('progress').textContent=(done+1)+' / '+ids.length+' · '+tracks[i].name
   try{
-   const c=await candidates(i,true)
+   const c=await recordings(i,true)
    if(token!==matchJob||!pop.open||mode!=='batch')return
-   if(c[0]?.rank>=.94){tracks[i].match=c[0];count++;save()}
+   const best=c.find(x=>!isFragment(x)||!state.noClips)
+   if(best&&!resolved(i)){tracks[i].match=best;count++;save()}
   }catch{errors++}
   done++;if(errors>=3)break
   await new Promise(r=>setTimeout(r,450))
@@ -267,14 +245,14 @@ function loadSound(){
  })
 }
 function closeOnline(){
- playerSeq++;remotePlaying=false;clearInterval(clockTimer)
+ playerSeq++;audio.onerror=null;remotePlaying=false;clearInterval(clockTimer)
  remote?.pause?.();remote=null;document.getElementById('soundEngine')?.remove()
  pos.textContent='0:00';seek.value=0;seek.style.setProperty('--v','0%')
 }
 function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
- if(value){playNote.hidden=true;
+ if(value){playNote.hidden=true;prepareNext();
  recordListen()
  }
  draw()
@@ -302,10 +280,12 @@ async function playOnline(i){
  if(!t||t.source!=='sc')return resolveBeforePlay(i,queue,mix)
  let began=false
  draw()
- const fail=()=>{if(valid()){closeOnline();draw();unavailable(i)}}
+ const fail=()=>{if(valid()){closeOnline();draw();retryRecording(i,t)}}
  try{
+ clockTimer=setTimeout(fail,8000)
  await loadSound()
  if(!valid())return
+ clearTimeout(clockTimer)
  const frame=document.createElement('iframe')
  frame.id='soundEngine';frame.title='SoundCloud';frame.allow='autoplay';frame.hidden=true;frame.tabIndex=-1
  frame.src='https://w.soundcloud.com/player/?url='+encodeURIComponent(scURL(t))+'&auto_play=false&show_related=false&visual=false'
@@ -319,6 +299,7 @@ async function playOnline(i){
  if(item.artwork_url)t.cover=item.artwork_url.replace('-large.','-t500x500.')
  if(item.user?.username)t.artist=item.user.username
  if(item.policy)t.access=item.policy
+ if(t.access==="BLOCK"||t.access==="SNIP"&&!t.manual&&state.noClips)return fail()
  if(item.permalink_url?.startsWith('https://soundcloud.com/'))t.ref=new URL(item.permalink_url).pathname
  draw();save()
  })
@@ -332,23 +313,7 @@ async function playOnline(i){
 }
 function playbackNote(i,text){
  const t=tracks[i].match||tracks[i],link=t.link||t.ref?original(t):''
- if(id===i)pendingQueue=[...queue];const line=document.getElementById('playNote')
+ pendingQueue=id===i?[...queue]:[i];const line=document.getElementById('playNote')
  line.innerHTML='<span>'+esc(text)+'</span><button onclick="matchBox('+i+',pendingQueue)">Выбрать версию</button>'+(link?'<a target="_blank" rel="noopener noreferrer" href="'+esc(link)+'">Открыть источник</a>':'')+btn('x','Закрыть сообщение','playNote.hidden=true')
  line.hidden=false;icons()
 }
-function primary(t){
- let name=t.name.replace(/\s*[\[(](?:feat\.?|ft\.?|official|original version)[^)\]]*[)\]]/gi,'').trim()
- let artist=t.artist.split(/,| & | feat\.? /i)[0].trim()
- const parts=name.split(/\s+[-–—]\s+/)
- if(t.video&&parts.length===2)[artist,name]=parts
- return {...t,name,artist}
-}
-function scoreAudio(t,x){
- const base=primary(t),other=primary(x)
- const joined=s=>Array.from(tokens(s)).sort().join('')
- const a=joined(base.name+' '+base.artist),b=joined(other.name)
- const exact=a===b||joined(base.name)===b&&joined(base.artist)===joined(other.artist)
- if(exact&&(!t.d||!x.d||Math.abs(t.d-x.d)<12))return 1
- return score(base,other)
-}
-

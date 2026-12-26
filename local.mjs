@@ -3,7 +3,7 @@ import {openDB} from './db.mjs'
 const database=openDB()
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
-import {api} from './catalog.mjs'
+import {api,autoResolve} from './catalog.mjs'
 const port=Number(process.env.PORT||5195),host='127.0.0.1:'+port
 const types={html:'text/html; charset=utf-8',js:'application/javascript',css:'text/css',mp3:'audio/mpeg',png:'image/png',woff2:'font/woff2',txt:'text/plain'}
 createServer(async(req,res)=>{
@@ -12,7 +12,15 @@ createServer(async(req,res)=>{
  const url=new URL(req.url,'http://'+host)
  if(url.pathname.startsWith('/api/')){
   let result
-  if(url.pathname==='/api/account'){
+  if(url.pathname==='/api/resolve'&&process.env.ESLL_ENGINE){
+   const engine=async data=>{
+    try{
+     const r=await fetch('http://'+process.env.ESLL_ENGINE+'/resolve',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(data),signal:AbortSignal.timeout(1500)})
+     return await r.json()
+    }catch{return null}
+   }
+   result=Response.json(await autoResolve(url,engine))
+  }else if(url.pathname==='/api/account'){
    let body=''
    req.setEncoding('utf8')
    for await(const part of req){body+=part;if(body.length>900000){res.writeHead(413);return res.end()}}
@@ -36,3 +44,5 @@ createServer(async(req,res)=>{
  res.setHeader('Accept-Ranges','bytes');res.end(buf)
  }catch{res.writeHead(404);res.end()}
 }).listen(port,'127.0.0.1',()=>console.log('http://'+host))
+
+if(process.env.ESLL_ENGINE){process.stdin.resume();process.stdin.on('end',()=>process.exit())}

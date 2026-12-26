@@ -1,3 +1,4 @@
+import {primary,matchQuality} from './web/matching.js'
 const names={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi,x=>x[1]==='#'?String.fromCodePoint(parseInt(x.slice(2).replace(/^x/,'0x'))):({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' '})[x]||' ').trim()
 const duration=s=>String(s||'').replace(/PT|S/g,'').replace(/[HM]/g,':').split(':').reduce((n,t)=>n*60+Number(t),0)||0
@@ -163,6 +164,7 @@ export async function api(request){
  try{
   if(request.method!=='GET'||q.length>1000)return new Response(null,{status:400})
   if(u.pathname==='/api/cover')return Response.json(await findCover(u))
+  if(u.pathname==='/api/resolve')return Response.json(await autoResolve(u))
   if(u.pathname==='/api/versions'&&q.length<=180)return Response.json(await versionSearch(q,u.searchParams.get('extra'),u.searchParams.get('alt')))
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
@@ -309,4 +311,29 @@ export async function findCover(u){
   }catch{}
  }
  return {}
+}
+
+export async function autoResolve(url,engine=async()=>null){
+ const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
+ const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
+ if(!t.name||!t.artist)return {items:[]}
+ const key=JSON.stringify([t.artist,t.name,t.d])
+ if(!get('refresh')){
+  const hit=await engine({key})
+  if(hit)return hit
+ }
+ const q=(t.artist+' '+t.name).slice(0,180)
+ const [sc,dz]=await Promise.allSettled([cached('sc:q:'+q,()=>soundcloud(q)),cached('dz:q:'+q,()=>deezerSearch(q))])
+ if(!sc.value&&!dz.value)return {items:[],offline:true}
+ const pool=sc.value?.items||[]
+ const ranked=pool.map(x=>({...x,rank:matchQuality(t,x)})).sort((a,b)=>b.rank-a.rank)
+ const records=await Promise.all(ranked.slice(0,3).map(async x=>{
+  const meta=await trackDetail(x.ref).catch(()=>null)
+  return meta?{...x,...meta,artist:meta.by||x.artist}:x
+ }))
+ const items=[...records,...(dz.value?.items||[]).filter(x=>x.clip)].filter(x=>x.access!=='BLOCK')
+ .map(x=>({...x,rank:matchQuality(t,x)})).filter(x=>x.rank>=.86)
+ const priority=x=>x.rank+(x.source==='dz'?0:x.access==='SNIP'?1:x.access==='ALLOW'?3:2)
+ items.sort((a,b)=>priority(b)-priority(a))
+ return (sc.value&&dz.value&&await engine({key,items}))||{items}
 }

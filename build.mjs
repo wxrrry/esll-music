@@ -20,6 +20,6 @@ export default {async fetch(request,env){
 }}
 `
 fs.mkdirSync('dist/server',{recursive:true})
-fs.writeFileSync('dist/server/index.js',fs.readFileSync('social.mjs','utf8').replace('export async function','async function')+'\n'+fs.readFileSync('catalog.mjs','utf8').replaceAll('export async function','async function').replaceAll('export function','function')+'\nconst assets='+JSON.stringify(assets)+'\n'+serve)
+fs.writeFileSync('dist/server/index.js',fs.readFileSync('social.mjs','utf8').replace('export async function','async function')+'\n'+fs.readFileSync('web/matching.js','utf8').replaceAll('export function','function')+'\n'+fs.readFileSync('catalog.mjs','utf8').replace(/^import .*matching.js'.*$/m,'').replaceAll('export async function','async function').replaceAll('export function','function')+'\nconst assets='+JSON.stringify(assets)+'\n'+serve)
 
 fs.mkdirSync('dist/.openai',{recursive:true});fs.cpSync('drizzle','dist/.openai/drizzle',{recursive:true});fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json')

@@ -1,3 +1,4 @@
+import {matchQuality} from './web/matching.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -11,8 +12,7 @@ test('Отклоняет неподдерживаемые ссылки',async()=
  assert.equal((await api(new Request('https://example.com/api/search?q=a'))).status,422)
 })
 test('Различает исполнителей и версии одной композиции',()=>{
- const ctx={localStorage:{}}
- runInNewContext(readFileSync('web/online.js','utf8'),ctx)
+ const ctx={score:matchQuality}
  const t={name:'Stop The Wedding!',artist:'Ashe',d:199}
  assert.ok(ctx.score(t,{...t,artist:'ashe',d:0})>.91)
  assert.ok(ctx.score(t,{...t,artist:'Other'})<.91)
@@ -44,4 +44,40 @@ test('Профили, заявки между двумя пользовател�
  assert.equal((await send('b',null,'?restore=1')).snapshot,null)
  await send('b',{action:'remove',code:a.code})
  assert.equal((await send('a')).links.length,0)
+})
+
+function playerHarness(callApi){
+ const ctx={callApi,tracks:[{source:'ya',artist:'Ashe',name:'Stop The Wedding!',key:'ya:1'}],id:0,
+  queue:[0],mix:false,playNote:{},resolveJob:0,state:{},draw(){},save(){},start(i){ctx.started=ctx.tracks[i].match.key},
+  notice(msg){ctx.message=msg},setTimeout:f=>f()}
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ return ctx
+}
+test('Запасная запись запускается после ошибки, без диалога',async()=>{
+ const first={key:'sc:1',source:'sc'},second={key:'dz:2',source:'dz',clip:2}
+ const ctx=playerHarness(async()=>({items:[first,second]}))
+ await ctx.resolveBeforePlay(0,[0],false)
+ assert.equal(ctx.started,'sc:1')
+ await ctx.retryRecording(0,first)
+ assert.equal(ctx.started,'dz:2')
+ await ctx.retryRecording(0,second)
+ assert.match(ctx.message,/недоступна/)
+})
+test('Отключение фрагментов и отмена устаревшего запуска',async()=>{
+ const ctx=playerHarness(async()=>({items:[{source:'dz',clip:1,key:'dz:1'}]}))
+ ctx.state.noClips=true
+ await ctx.resolveBeforePlay(0,[0],false)
+ assert.equal(ctx.started,undefined)
+ assert.match(ctx.message,/недоступна/)
+ ctx.state.noClips=false
+ const pending=ctx.resolveBeforePlay(0,[0],false)
+ ctx.resolveJob++
+ await pending
+ assert.equal(ctx.started,undefined)
+})
+test('Параллельные запросы очереди используют один поиск',async()=>{
+ let count=0
+ const ctx=playerHarness(async()=>{count++;return {items:[]}})
+ await Promise.all([ctx.recordings(0),ctx.recordings(0)])
+ assert.equal(count,1)
 })

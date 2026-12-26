@@ -1,2 +1,5 @@
 dist/
 private-data/
+
+desktop/target/
+desktop/gen/

@@ -1,0 +1,90 @@
+#![cfg_attr(all(windows,feature="desktop"),windows_subsystem="windows")]
+use std::{io::{BufRead,BufReader,Read},process::{Child,Command,Stdio},time::{SystemTime,UNIX_EPOCH}};
+use rusqlite::{Connection,params,OptionalExtension};
+use serde_json::{Value,json};
+use tiny_http::{Server,Response};
+
+fn priority(x:&Value)->Option<f64>{
+    let rank=x["rank"].as_f64()?;
+    if rank<0.86 || x["access"]=="BLOCK" {return None}
+    let bonus=match (x["source"].as_str()?,x["access"].as_str()){
+        ("sc",Some("ALLOW"))=>3.,
+        ("sc",Some("SNIP"))=>1.,
+        ("sc",_)=>2.,
+        ("dz",_) if x["clip"].is_number()=>0.,
+        _=>return None,
+    };
+    Some(bonus+rank)
+}
+fn lookup(db:&Connection,v:Value,now:i64)->rusqlite::Result<Value>{
+    let Some(key)=v["key"].as_str().filter(|s|s.len()<=4096) else{return Ok(Value::Null)};
+    if let Some(items)=v["items"].as_array(){
+        let mut selected:Vec<_>=items.iter().filter(|x|priority(x).is_some()).collect();
+        selected.sort_by(|x,y|priority(y).partial_cmp(&priority(x)).unwrap());
+        selected.truncate(12);
+        let ttl=if selected.is_empty(){120}else{86400};
+        let result=json!({"items":selected});
+        db.execute("INSERT OR REPLACE INTO matches VALUES(?,?,?)",params![key,result.to_string(),now+ttl])?;
+        db.execute("DELETE FROM matches WHERE expires<=? OR rowid IN (SELECT rowid FROM matches ORDER BY rowid DESC LIMIT -1 OFFSET 2000)",[now])?;
+        return Ok(result)
+    }
+    let raw:Option<String>=db.query_row("SELECT data FROM matches WHERE k=? AND expires>?",params![key,now],|row|row.get(0)).optional()?;
+    Ok(raw.and_then(|s|serde_json::from_str(&s).ok()).unwrap_or(Value::Null))
+}
+fn database(path:&str)->rusqlite::Result<Connection>{
+    let db=Connection::open(path)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS matches(k TEXT PRIMARY KEY,data TEXT,expires INTEGER)")?;
+    Ok(db)
+}
+struct Catalog(Child);
+impl Drop for Catalog{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+fn main(){
+    let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
+    if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
+    else if !std::path::Path::new("local.mjs").exists(){std::env::set_current_dir(env!("CARGO_MANIFEST_DIR").to_owned()+"/..").unwrap()}
+    std::fs::create_dir_all("private-data").unwrap();
+    let db=database("private-data/matches.sqlite").unwrap();
+    let server=Server::http("127.0.0.1:0").unwrap();
+    let addr=server.server_addr().to_string();
+    let secret=std::collections::hash_map::RandomState::new();
+    use std::hash::BuildHasher;
+    let token=format!("{:x}{:x}",secret.hash_one(0),secret.hash_one(1));
+    let mut cmd=Command::new(if std::path::Path::new("node.exe").exists(){"./node.exe"}else{"node"});
+    #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+    let port=if cfg!(feature="desktop"){"5197"}else{"5195"};
+    let mut child=Catalog(cmd.arg("local.mjs").env("PORT",port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
+    std::thread::spawn(move||{
+        for mut req in server.incoming_requests(){
+            if req.url()!="/resolve" || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
+                let _=req.respond(Response::empty(403));continue
+            }
+            let mut data=String::new();
+            let _=req.as_reader().take(262144).read_to_string(&mut data);
+            let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+            let response=serde_json::from_str(&data).ok().and_then(|v|lookup(&db,v,now).ok()).unwrap_or(Value::Null);
+            let _=req.respond(Response::from_string(response.to_string()));
+        }
+    });
+    let mut url=String::new();
+    BufReader::new(child.0.stdout.take().unwrap()).read_line(&mut url).unwrap();
+    assert_eq!(url.trim(),format!("http://127.0.0.1:{port}"),"Server startup failed");
+    println!("{url}");
+    #[cfg(feature="desktop")]
+    tauri::Builder::default().setup(move|app|{
+        tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
+            .title("esll//music").inner_size(1180.,790.).min_inner_size(720.,540.).build()?;
+        Ok(())
+    }).run(tauri::generate_context!()).expect("WebView2");
+    #[cfg(not(feature="desktop"))]
+    child.0.wait().unwrap();
+}
+#[test]
+fn cache_orders_records_and_expires(){
+    let db=database(":memory:").unwrap();
+    let v=json!({"key":"test","items":[{"source":"dz","clip":42,"rank":1.0},{"source":"sc","rank":0.92,"access":"ALLOW"},{"source":"sc","rank":0.71},{"source":"sc","rank":1.0,"access":"BLOCK"}]});
+    let result=lookup(&db,v,1).unwrap();
+    assert_eq!(result["items"][0]["source"],"sc");
+    assert_eq!(result["items"].as_array().unwrap().len(),2);
+    assert_eq!(result,lookup(&db,json!({"key":"test"}),2).unwrap());
+    assert!(lookup(&db,json!({"key":"test"}),86401).unwrap().is_null());
+}

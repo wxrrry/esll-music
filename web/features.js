@@ -27,19 +27,6 @@ function shortcuts(e){
  if(e.code==='KeyQ')go('queue')
 }
 let pendingQueue=[]
-async function resolveBeforePlay(i,ids,w){
- const job=++resolveJob
- pendingQueue=[...ids]
- const line=document.getElementById('playNote')
- line.textContent='Подбираем аудиоверсию…';line.hidden=false
- try{
-  const c=await candidates(i,true)
-  if(job!==resolveJob)return
-  const exact=c.find(x=>x.rank>=.94)
-  if(exact){tracks[i].match=exact;save();return start(i,ids,w)}
- }catch{}
- if(job===resolveJob)matchBox(i,ids)
-}
 function extraTools(i){
  const t=tracks[i],target=t.source==='ya'||t.ref?t:resolved(i)
  let html='<button class="nav" onclick="like('+i+');pop.close()">'+ic('heart')+(state.fav.includes(i)?'Убрать из избранного':'В избранное')+'</button>'
@@ -78,6 +65,7 @@ async function artistPage(i,radio=false){
  try{
   const {items}=await callApi('search',{q:artistName.slice(0,160),src:'match'})
   if(token!==artistJob||page!=='artist')return
+  const {similarity}=await import("./matching.js")
   const picked=items.filter(x=>similarity(x.artist,artistName)>.34||x.name.toLowerCase().includes(artistName.toLowerCase()))
   artistTracks=Array.from(new Set([i,...picked.map(remember)]))
   artistStatus=picked.length?'':'Другие треки не найдены'
@@ -113,7 +101,7 @@ function syncWords(seconds){
  if(line){line.classList.add('currentLine');if(!state.manualScroll)box.scrollTo({top:line.offsetTop-box.clientHeight*.38,behavior:state.still?'auto':'smooth'})}
 }
 async function lyrics(i){
- if(i!==id){if(tracks[i].source&&!resolved(i))return matchBox(i,menuQueue);pop.close();start(i,menuQueue.length?menuQueue:[i])}
+ if(i!==id){pop.close();await start(i,menuQueue.length?menuQueue:[i]);if(id!==i)return}
  const token=++wordJob,t=tracks[id];wordId=id;lines=[];wordsHtml='<p>Ищем текст песни…</p>'
  if(page!=='words')previousPage=page
  go('words')
