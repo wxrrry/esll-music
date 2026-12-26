@@ -1,0 +1,3 @@
+import {search,playlist} from './catalog.mjs'
+let urls=['https://soundcloud.com/odesza/sets/in-return','https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M','https://www.deezer.com/playlist/908622995','https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb','https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI']
+await Promise.all([...urls,'daft punk'].map(async u=>{try{let r=await (u.startsWith('http')?playlist(u):search(u));console.log(u,r.title,r.failed,r.items.length,r.items.filter(t=>t.source==='sc').length,r.items[0]?.name,r.items[0]?.artist,r.items[0]?.d)}catch(e){console.error(u,e.message);process.exitCode=1}}))

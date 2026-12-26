@@ -1,0 +1,28 @@
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+import {api} from './catalog.mjs'
+const port=Number(process.env.PORT||5195),host='127.0.0.1:'+port
+const types={html:'text/html; charset=utf-8',js:'application/javascript',css:'text/css',mp3:'audio/mpeg',png:'image/png',woff2:'font/woff2',txt:'text/plain'}
+createServer(async(req,res)=>{
+ try{
+ if(req.headers.host!==host||req.method!=='GET'||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
+ const url=new URL(req.url,'http://'+host)
+ if(url.pathname.startsWith('/api/')){
+  const result=await api(new Request(url))
+  res.writeHead(result.status,{'Content-Type':'application/json','Cache-Control':'no-store'})
+  return res.end(await result.text())
+ }
+ const name=url.pathname==='/'?'index.html':url.pathname.slice(1)
+ if(!/^[a-z0-9_-]+\.[a-z0-9]+$/i.test(name))throw Error()
+ const buf=await readFile(new URL('./web/'+name,import.meta.url))
+ res.setHeader('Content-Type',types[name.split('.').pop()]||'application/octet-stream')
+ const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
+ if(range){
+ const from=+range[1],to=Math.min(buf.length-1,range[2]?+range[2]:buf.length-1)
+ if(from>to){res.writeHead(416);return res.end()}
+ res.writeHead(206,{'Content-Range':'bytes '+from+'-'+to+'/'+buf.length,'Content-Length':to-from+1})
+ return res.end(buf.subarray(from,to+1))
+ }
+ res.setHeader('Accept-Ranges','bytes');res.end(buf)
+ }catch{res.writeHead(404);res.end()}
+}).listen(port,'127.0.0.1',()=>console.log('http://'+host))
