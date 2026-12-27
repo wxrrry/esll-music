@@ -6,7 +6,21 @@ const isFragment=x=>!!x.clip||x.access==='SNIP'
 const failures=new Map()
 const failedRecently=key=>failures.get(key)>Date.now()
 const successful=new Map()
-try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions4||'[]'))successful.set(k,v)}catch{}
+try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions5||'[]'))successful.set(k,v)}catch{}
+function isValidTrackMatch(t,m){
+ if(!t||!m||m.manual||m.key===t.key)return true
+ const tokenize=s=>String(s||'').normalize('NFKD').toLowerCase().match(/[\p{L}\d]+/gu)||[]
+ const primaryArtist=String(t.artist||'').split(/,| & | feat\.? | ft\.? /i)[0].replace(/\s*-\s*Topic$/i,'').trim()
+ const artistToks=tokenize(primaryArtist)
+ if(artistToks.length){
+  const targetToks=new Set(tokenize((m.artist||'')+' '+(m.name||'')))
+  const hits=artistToks.filter(tok=>targetToks.has(tok)).length
+  const needed=artistToks.length===1?1:Math.ceil(artistToks.length/2)
+  if(hits<needed)return false
+ }
+ if(t.d>0&&m.d>0&&Math.abs(t.d-m.d)>Math.max(25,t.d*.25))return false
+ return true
+}
 function localVersion(t){
  const normal=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
  const title=normal(t.name),artist=normal(t.artist)
@@ -23,13 +37,13 @@ function rememberSuccess(i){
  successful.delete(t.key)
  successful.set(t.key,{record,at:Date.now()})
  if(successful.size>400)successful.delete(successful.keys().next().value)
- try{localStorage.esllPlayedVersions4=JSON.stringify([...successful])}catch{}
+ try{localStorage.esllPlayedVersions5=JSON.stringify([...successful])}catch{}
  if(t.match===version)save()
 }
 function restoreSuccess(t){
  const hit=successful.get(t.key)
  if(!hit||Date.now()-hit.at>7*86400000||failedRecently(hit.record.key))return
- if(playable(hit.record)&&!isFragment(hit.record))t.match={...hit.record,confirmed:true}
+ if(playable(hit.record)&&!isFragment(hit.record)&&isValidTrackMatch(t,hit.record))t.match={...hit.record,confirmed:true}
 }
 function recordings(i,refresh=false){
  const t=tracks[i],key=JSON.stringify([t.name,t.artist,t.d,t.video,state.noClips])
@@ -122,13 +136,13 @@ async function resolveBeforePlay(i,ids,w){
     .trim()
    const artistPart=t.artist&&!/topic|vevo/i.test(t.artist)?String(t.artist).split(/,| & | feat\.? | ft\.? /i)[0].replace(/\s*-\s*Topic$/i,'').trim():''
    const queries=[((artistPart?artistPart+' ':'')+cleanName).trim().slice(0,160)]
-   if(artistPart&&cleanName.length>=3)queries.push(cleanName.slice(0,160))
    const mq=typeof matchQuality==='function'?matchQuality:(await import('./matching.js').then(m=>m.matchQuality).catch(()=>(a,b)=>{
-    const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
-    const an=norm(a.name),bn=norm(b.name),aa=norm(a.artist),ba=norm(b.artist)
-    const nameHit=an&&bn&&(bn.includes(an)||an.includes(bn))?0.7:0
-    const artHit=aa&&ba&&(ba.includes(aa)||aa.includes(ba))?0.3:0
-    return nameHit+artHit
+    const tok=s=>String(s||'').normalize('NFKD').toLowerCase().match(/[\p{L}\d]+/gu)||[]
+    const an=tok(a.name),bn=new Set(tok(b.name)),aa=tok(a.artist),ba=new Set(tok((b.artist||'')+' '+(b.name||'')))
+    const artOk=!aa.length||aa.filter(w=>ba.has(w)).length>=(aa.length===1?1:Math.ceil(aa.length/2))
+    if(!artOk)return 0
+    const nameHit=an.length?an.filter(w=>bn.has(w)).length/an.length:0
+    return nameHit>=.7?(.3+.7*nameHit):0
    }))
    const srcs=['sc','au']
    if(!(state.audioOnly||ytDown))srcs.push('yt')
@@ -138,9 +152,9 @@ async function resolveBeforePlay(i,ids,w){
     const results=await Promise.allSettled(srcs.map(src=>callApi('search',{q:fallbackQuery,src})))
     if(job!==resolveJob||i!==id||tracks[i]!==t)return
     const pool=results.flatMap(r=>r.status==='fulfilled'?(r.value?.items||[]):[])
-     .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&(state.noClips?!isFragment(x):true))
+     .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&(state.noClips?!isFragment(x):true)&&isValidTrackMatch(t,x))
      .map(x=>({...x,score:mq({name:cleanName||t.name,artist:artistPart||t.artist,d:t.d||0},x)}))
-     .filter(x=>x.score>=0.45)
+     .filter(x=>x.score>=.70)
      .sort((a,b)=>(isFragment(a)-isFragment(b))||(b.score-a.score))
     if(pool[0]){next=pool[0];break}
    }

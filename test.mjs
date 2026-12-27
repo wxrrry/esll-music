@@ -1393,6 +1393,22 @@ test('share links use esllmusic:// protocol URLs on desktop',()=>{
  assert.equal(pCtx.buildPartyShareLink('AB12CD'),'esllmusic://party/AB12CD')
 })
 
+test('matchQuality and isValidTrackMatch block wrong-artist audio substitutions',()=>{
+ const cupsize={artist:'CUPSIZE',name:'оригами',d:144}
+ assert.ok(matchQuality(cupsize,{artist:'Nikolay',name:'АрХангел feat. Белла - Оригами',d:196})<.65)
+ assert.ok(matchQuality(cupsize,{artist:'fan_channel',name:'CUPSIZE - оригами',d:144})>=.68)
+ const madk1d={artist:'madk1d',name:'так похуй',d:108}
+ assert.ok(matchQuality(madk1d,{artist:'Другой',name:'так похуй',d:108})<.65)
+ assert.ok(matchQuality(madk1d,{artist:'madk1d',name:'так похуй',d:108})>=.9)
+ const ctx={localStorage:{},tracks:[],id:0,queue:[],mix:false,playNote:{},resolveJob:0,state:{noClips:false},draw(){},save(){},start(){},notice(){},setTimeout:f=>f()}
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ assert.equal(ctx.isValidTrackMatch(cupsize,{key:'au:g63lwvp',artist:'Nikolay',name:'АрХангел feat. Белла - Оригами',d:196}),false)
+ assert.equal(ctx.isValidTrackMatch(madk1d,{key:'sc:other',artist:'Другой',name:'так похуй',d:108}),false)
+ assert.equal(ctx.isValidTrackMatch(cupsize,{key:'yt:KEviVqwhLVw',artist:'CUPSIZE',name:'оригами',d:144}),true)
+ assert.equal(ctx.isValidTrackMatch(cupsize,{key:'yt:fan',artist:'fan_channel',name:'CUPSIZE - оригами',d:144}),true)
+ assert.equal(ctx.isValidTrackMatch(cupsize,{key:'sc:man',manual:true,artist:'Anyone',name:'Anything',d:300}),true)
+})
+
 test('queue drawer manages enqueueNext, enqueueLast, move, shuffle, clear, and saveQueueAsPlaylist',()=>{
  const qBtn={title:'',dataset:{},classList:{vals:new Set(),toggle(c,v){v?this.vals.add(c):this.vals.delete(c)}}}
  const drawer={id:'queueDrawer',hidden:true,innerHTML:'',setAttribute(){}}

@@ -792,7 +792,7 @@ export async function autoResolve(url,engine=async()=>null,env=localEnv){
  const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
  const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
  if(!t.name||!t.artist)return {items:[]}
- const key=JSON.stringify(['full-v4',t.artist,t.name,t.d,get('clips')])
+ const key=JSON.stringify(['full-v5',t.artist,t.name,t.d,get('clips')])
  if(!get('refresh')){
   const hit=await engine({key})
   if(hit)return hit
@@ -814,7 +814,7 @@ export async function autoResolve(url,engine=async()=>null,env=localEnv){
  const rawPool=ranked([...records,...(au.value?.items||[]),...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
   .filter(x=>x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
  let items=rawPool.filter(x=>x.rank>=.86)
- if(!items.length)items=rawPool.filter(x=>x.rank>=.65).slice(0,4)
+ if(!items.length)items=rawPool.filter(x=>x.rank>=.68).slice(0,4)
  items.sort((a,b)=>recordPriority(b)-recordPriority(a))
  return (sc.value&&music.value&&video.value&&dz.value&&await engine({key,items}))||{items}
 }

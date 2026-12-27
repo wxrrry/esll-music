@@ -365,6 +365,9 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   }
   restoreSuccess(track)
  }
+ if(track.match&&!track.match.manual&&typeof isValidTrackMatch==='function'&&!isValidTrackMatch(track,track.match)){
+  delete track.match;save()
+ }
  const t=guest&&!retry&&playable(track)?track:resolved(i)
  if(track.source&&(!t||(typeof youtubeBlocked==='function'&&youtubeBlocked()&&youtubeTrack(t))||(fromSearch&&track.source==='yt'&&!track.video)||(!guest&&!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
     (isFragment(t)&&(state.noClips||mix))||(!fromSearch&&failedRecently(t.key))))return resolveBeforePlay(i,queue,w)

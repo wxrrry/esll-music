@@ -10,14 +10,29 @@ function score(t,x){
 }
 export function matchQuality(t,x){
  const base=primary(t),other=primary(x)
- const a=scoreAudio(base,other)
- const title=similarity(base.name,other.name)
- const common=similarity(base.artist+' '+base.name,other.name+' '+other.artist)
+ const baseArtistTokens=tokens(base.artist)
+ let effOther=other
+ let artistInTitlePrefix=false
+ const splitOther=String(other.name||'').split(/\s+[-–—]\s+/)
+ if(splitOther.length===2&&baseArtistTokens.size>0&&similarity(base.artist,splitOther[0])>=.75){
+  effOther={...other,artist:splitOther[0],name:splitOther[1]}
+  artistInTitlePrefix=true
+ }
+ const a=scoreAudio(base,effOther)
+ const title=similarity(base.name,effOther.name)
+ const artistSim=similarity(base.artist,effOther.artist)
+ const common=similarity(base.artist+' '+base.name,effOther.name+' '+effOther.artist)
  let value=Math.max(a,.87*common)
- if(similarity(base.artist,other.artist)<.65||title<.7)value=Math.min(value,.66)
+ if(baseArtistTokens.size>0&&artistSim<.5&&!artistInTitlePrefix)value=Math.min(value,.35)
+ else if(artistSim<.65&&!artistInTitlePrefix)value=Math.min(value,.66)
+ if(title<.7&&common<.7)value=Math.min(value,.45)
  const alt=['unreleased','leak','reverb','ускоренная','минус','замедленная','remix','demo','live','slowed','cover','sped','instrumental','acoustic','karaoke','nightcore','edit','караоке','ремикс','кавер']
- if(alt.some(k=>tokens(base.name).has(k)!==tokens(other.name).has(k)))value=Math.min(value,.63)
- if(base.d&&other.d&&Math.abs(base.d-other.d)>Math.max(7,.05*base.d))value=Math.min(value,.69)
+ if(alt.some(k=>tokens(base.name).has(k)!==tokens(effOther.name).has(k)))value=Math.min(value,.55)
+ if(base.d&&other.d){
+  const diff=Math.abs(base.d-other.d)
+  if(diff>Math.max(15,.15*base.d))value=Math.min(value,.5)
+  else if(diff>Math.max(7,.05*base.d))value=Math.min(value,.69)
+ }
  if(title===0&&common<.45)value=0
  return Math.max(0,Math.min(1,value))
 }
