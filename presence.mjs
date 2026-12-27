@@ -18,12 +18,16 @@ export function activity(meta){
  const details=String(meta.title).slice(0,128)
  const artist=String(meta.artist||'esll // music').slice(0,128)
  const url=typeof meta.url==='string'&&/^https:\/\/[\w.-]+\//.test(meta.url)?meta.url.slice(0,512):''
- const partyCode=typeof meta.party?.code==='string'?meta.party.code.replace(/[^A-Z0-9]/gi,'').toUpperCase().slice(0,8):''
+ const partyCode=typeof meta.party?.code==='string'?meta.party.code.replace(/[^A-Z0-9]/gi,'').toUpperCase().slice(0,6):''
  const partySize=Math.max(1,Math.min(10,Math.floor(Number(meta.party?.size)||1)))
- const buttons=url
+ const inParty=partyCode.length===6
+ // Discord forbids combining `buttons` and `secrets` in the same activity.
+ // When in a Jam room, send native `party` + `secrets.join` so Discord shows its native Join button!
+ const buttons=inParty?undefined:(url
   ?[{label:'Слушать вместе',url},{label:'Скачать',url:APP_REPO_URL}]
-  :[{label:'Скачать',url:APP_REPO_URL}]
- const party=partyCode?{id:'esll-'+partyCode,size:[partySize,10]}:undefined
+  :[{label:'Скачать',url:APP_REPO_URL}])
+ const party=inParty?{id:'esll-'+partyCode,size:[partySize,10]}:undefined
+ const secrets=inParty?{join:partyCode}:undefined
  if(!meta.playing){
   const paused={
    type:2,
@@ -33,11 +37,11 @@ export function activity(meta){
     large_image:meta.cover||APP_ICON_URL,
     large_text:String(meta.album||meta.title||'esll // music').slice(0,128),
     small_image:APP_ICON_URL,
-    small_text:partyCode?'Jam · '+partyCode:'esll // music · На паузе'
-   },
-   buttons
+    small_text:inParty?'Jam · '+partyCode:'esll // music · На паузе'
+   }
   }
-  if(party)paused.party=party
+  if(buttons)paused.buttons=buttons
+  if(party){paused.party=party;paused.secrets=secrets;paused.instance=true}
   return paused
  }
  const now=Math.floor(Date.now()/1000)
@@ -49,16 +53,26 @@ export function activity(meta){
   large_image:meta.cover||APP_ICON_URL,
   large_text:String(meta.album||meta.title||'esll // music').slice(0,128),
   small_image:APP_ICON_URL,
-  small_text:String(partyCode?'Jam · '+partyCode:(meta.source?'esll // music · '+meta.source:'esll // music')).slice(0,128)
+  small_text:String(inParty?'Jam · '+partyCode:(meta.source?'esll // music · '+meta.source:'esll // music')).slice(0,128)
  }
- const result={type:2,details,state:artist,timestamps,assets,buttons}
- if(party)result.party=party
+ const result={type:2,details,state:artist,timestamps,assets}
+ if(buttons)result.buttons=buttons
+ if(party){result.party=party;result.secrets=secrets;result.instance=true}
  return result
 }
-let pipe,client,ready=false,current,signature='',lastPos=-1,lastSentAt=0,status='Выключено'
+let pipe,client,ready=false,current,signature='',lastPos=-1,lastSentAt=0,status='Выключено',pendingJoinCode=''
+export function consumePendingJoin(){
+ const code=pendingJoinCode
+ pendingJoinCode=''
+ return code
+}
 function send(){
  if(!ready||!pipe)return
  pipe.write(packet(1,{cmd:'SET_ACTIVITY',args:{pid:process.ppid,activity:current},nonce:randomUUID()}))
+}
+function subscribeJoin(){
+ if(!ready||!pipe)return
+ pipe.write(packet(1,{cmd:'SUBSCRIBE',evt:'ACTIVITY_JOIN',nonce:randomUUID()}))
 }
 function connect(index=0){
  if(!client)return
@@ -87,7 +101,11 @@ function connect(index=0){
    pending=pending.subarray(8+n)
    if(op===3){socket.write(packet(4,msg));continue}
    if(op===2||msg.evt==='ERROR'){status='Ошибка Discord. Проверьте Application ID и настройки активности';socket.destroy();return}
-   if(msg.evt==='READY'){socket.setTimeout(0);ready=true;status='Подключено';send()}
+   if(msg.evt==='READY'){socket.setTimeout(0);ready=true;status='Подключено';subscribeJoin();send()}
+   if(msg.evt==='ACTIVITY_JOIN'){
+    const sec=String(msg.data?.secret||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+    if(sec.length===6)pendingJoinCode=sec
+   }
    if(msg.cmd==='SET_ACTIVITY')status=current?'Активность обновлена':'Подключено'
   }
  })

@@ -62,6 +62,7 @@ function refreshIntegration(force=false){
  }
  fetch('/api/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  .then(r=>r.json()).then(r=>{
+  if(r.joinCode&&typeof joinParty==='function')joinParty(r.joinCode)
   if(lastActivity!==key)return
   discordStatus=r.status
   const label=document.getElementById('discordStatus')
@@ -93,7 +94,7 @@ function setDiscord(value){
 function resetDiscord(){
  state.discordId='';state.discordEnabled=true;save();draw();refreshIntegration(true)
 }
-setInterval(()=>{if(desktopMode&&activeDiscordId())refreshIntegration(true)},15000)
+setInterval(()=>{if(desktopMode&&activeDiscordId())refreshIntegration(true)},4000)
 
 function renderUpdateBanner(){
  let bar=document.getElementById('updateBanner')
@@ -153,7 +154,7 @@ async function installUpdate(){
  }
 }
 function updateSettings(){
- const ver=updateInfo?.current||'0.8.2'
+ const ver=updateInfo?.current||'0.9.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

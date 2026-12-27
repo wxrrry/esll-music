@@ -52,6 +52,9 @@ Name: "{autodesktop}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: 
 [Registry]
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\esll-music.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\esll-music.exe"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\esll-music.exe"; ValueType: string; ValueName: "Path"; ValueData: "{app}"
+Root: HKA; Subkey: "Software\Classes\esllmusic"; ValueType: string; ValueName: ""; ValueData: "URL:esll // music Protocol"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\esllmusic"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\esllmusic\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\esll-music.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,esll music}"; Flags: nowait postinstall skipifsilent

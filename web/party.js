@@ -71,6 +71,7 @@ async function pollPartyListener(){
   const rt=room.track
   if(rt?.key&&(!tracks[id]||tracks[id].key!==rt.key)){
    const idx=remember({key:rt.key,source:rt.source||'sc',name:rt.name,artist:rt.artist,cover:rt.cover,d:rt.d})
+   if(typeof pendingResumeTime!=='undefined'&&room.position>2)pendingResumeTime=room.position
    if(room.playing)start(idx,[idx])
   }else if(tracks[id]&&tracks[id].key===rt?.key){
    if(room.playing&&!isPlaying())toggle()
@@ -87,14 +88,20 @@ async function copyPartyCode(){
  try{await navigator.clipboard.writeText(partyState.code);notice('Код комнаты скопирован')}
  catch{notice(partyState.code)}
 }
+async function copyPartyLink(){
+ if(!partyState?.code)return
+ const link='esllmusic://party/'+partyState.code
+ try{await navigator.clipboard.writeText(link);notice('Ссылка-приглашение скопирована')}
+ catch{notice(link)}
+}
 function openParty(){
  if(partyState?.code){
   const members=(partyState.members||[]).map(m=>'<span class="filterBadge">'+esc(m)+'</span>').join('')
   const html='<div class="partyBox">'
-   +'<div class="partyCodeRow"><div><small>'+(partyState.isHost?'ВЫ ХОСТ КОМНАТЫ':'ВЫ СЛУШАЕТЕ ВМЕСТЕ')+'</small><strong class="partyCode">'+esc(partyState.code)+'</strong></div><button class="cta" onclick="copyPartyCode()">'+ic('copy')+'Код</button></div>'
+   +'<div class="partyCodeRow"><div><small>'+(partyState.isHost?'ВЫ ХОСТ КОМНАТЫ':'ВЫ СЛУШАЕТЕ ВМЕСТЕ')+'</small><strong class="partyCode">'+esc(partyState.code)+'</strong></div><div class="chips" style="margin:0;gap:6px"><button class="cta" onclick="copyPartyCode()">'+ic('copy')+'Код</button><button onclick="copyPartyLink()">Ссылка</button></div></div>'
    +'<p>Участники ('+(partyState.members?.length||1)+' / '+(partyState.maxSize||10)+'):</p>'
    +'<div class="partyMembers">'+members+'</div>'
-   +'<small>Комната также передаётся в Discord Rich Presence («Jam · '+esc(partyState.code)+'»).</small>'
+   +'<small>В Discord автоматически появляется нативная кнопка <b>«Присоединиться / Слушать вместе»</b> — друзья подключатся к вашему треку и таймкоду прямо через неё (или по ссылке <code>esllmusic://party/'+esc(partyState.code)+'</code>).</small>'
    +'<div class="fxFooter" style="margin-top:16px"><button onclick="leaveParty()">Выйти</button><button class="cta" onclick="pop.close()">Готово</button></div>'
    +'</div>'
   modal('Jam-комната',html,'party')

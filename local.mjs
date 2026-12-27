@@ -1,10 +1,12 @@
-import {presence} from './presence.mjs'
+import {presence,consumePendingJoin} from './presence.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
 import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
-import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom} from './party.mjs'
+import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
+let externalJoinCode=''
+function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {existsSync} from 'node:fs'
@@ -64,7 +66,7 @@ createServer(async(req,res)=>{
    }
    const status=presence(meta)
    if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
-   result=Response.json({status})
+   result=Response.json({status,joinCode:consumePendingJoin()||consumeExternalJoin()||''})
   }else if(url.pathname==='/api/window'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
    const {action}=await readJson(req,500)
@@ -84,26 +86,32 @@ createServer(async(req,res)=>{
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const payload=await readJson(req,2000)
    result=Response.json(await downloadAndInstall(payload.downloadUrl,payload.releaseUrl))
+  }else if(url.pathname==='/api/party/open'){
+   if(req.method!=='POST'){res.writeHead(405);return res.end()}
+   const {code}=await readJson(req,200)
+   const clean=String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'')
+   if(clean.length===6)externalJoinCode=clean
+   result=Response.json({ok:clean.length===6})
   }else if(url.pathname==='/api/party/create'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {name}=await readJson(req,500)
-   result=Response.json({room:createRoom(name)})
+   result=Response.json({room:await createRoomRelay(name)})
   }else if(url.pathname==='/api/party/join'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {code,name}=await readJson(req,500)
-   try{result=Response.json({room:joinRoom(code,name)})}
+   try{result=Response.json({room:await joinRoomRelay(code,name)})}
    catch(e){result=Response.json({error:e.message},{status:404})}
   }else if(url.pathname==='/api/party/sync'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const payload=await readJson(req,4000)
-   try{result=Response.json({room:syncRoom(payload.code,payload)})}
+   try{result=Response.json({room:await syncRoomRelay(payload.code,payload)})}
    catch(e){result=Response.json({error:e.message},{status:404})}
   }else if(url.pathname==='/api/party/leave'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {code,name}=await readJson(req,500)
-   result=Response.json({ok:leaveRoom(code,name)})
+   result=Response.json({ok:await leaveRoomRelay(code,name)})
   }else if(url.pathname==='/api/party'){
-   const room=getRoom(url.searchParams.get('code'))
+   const room=await getRoomRelay(url.searchParams.get('code'))
    result=room?Response.json({room}):Response.json({error:'Комната не найдена'},{status:404})
   }else if(url.pathname==='/api/yt-audio'){
    const vid=url.searchParams.get('id')||''

@@ -360,6 +360,7 @@ test('Ярлыки Windows в установщике не содержат за�
   assert.doesNotMatch(name,/\//)
  }
  assert.match(iss,/App Paths\\esll-music\.exe/)
+ assert.match(iss,/Software\\Classes\\esllmusic/)
 })
 
 import {lastFridayDate,shapeReleases} from './catalog.mjs'
@@ -394,8 +395,8 @@ test('Анимация текста разбивает строки LRC и enhan
  assert.equal(enh[0].words[1].s,5.5)
 })
 
-import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom} from './party.mjs'
-test('Jam-комната создаётся, синхронизирует трек, пускает участников и передаётся в Discord party',()=>{
+import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom,parseRelayLines} from './party.mjs'
+test('Jam-комната создаётся, синхронизирует трек, пускает участников и передаётся в Discord party с secrets.join',()=>{
  const room=createRoom('Алекс')
  assert.equal(room.code.length,6)
  const joined=joinRoom(room.code,'Мария')
@@ -405,9 +406,21 @@ test('Jam-комната создаётся, синхронизирует тре
  assert.equal(synced.track.name,'Song')
  const fetched=getRoom(room.code)
  assert.equal(fetched.size,2)
- const act=activity({title:'Song',artist:'Artist',playing:true,party:{code:room.code,size:fetched.size}})
+ const act=activity({title:'Song',artist:'Artist',playing:true,url:'https://soundcloud.com/a/b',party:{code:room.code,size:fetched.size}})
  assert.deepEqual(act.party,{id:'esll-'+room.code,size:[2,10]})
+ assert.deepEqual(act.secrets,{join:room.code})
+ assert.equal(act.instance,true)
+ assert.equal(act.buttons,undefined)
  assert.equal(act.assets.small_text,'Jam · '+room.code)
+ const ndjson=[
+  JSON.stringify({event:'message',time:100,message:JSON.stringify({type:'create',code:room.code,host:'Алекс',updatedAt:1000})}),
+  JSON.stringify({event:'message',time:101,message:JSON.stringify({type:'join',code:room.code,name:'Дима',updatedAt:1001})}),
+  JSON.stringify({event:'message',time:102,message:JSON.stringify({type:'state',code:room.code,host:'Алекс',playing:true,position:45,duration:200,track:{key:'sc:1',name:'Song'},updatedAt:1002})})
+ ].join('\n')
+ const parsed=parseRelayLines(ndjson,room.code)
+ assert.equal(parsed.playing,true)
+ assert.equal(parsed.position,45)
+ assert.deepEqual(parsed.members,['Алекс','Дима'])
  assert.equal(leaveRoom(room.code,'Мария'),true)
  assert.equal(getRoom(room.code).size,1)
  assert.equal(leaveRoom(room.code,'Алекс'),true)

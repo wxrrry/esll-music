@@ -80,10 +80,32 @@ fn save_window_state(win:&tauri::WebviewWindow){
     }
     let _=std::fs::write("private-data/window.json",out.to_string());
 }
+fn parse_party_arg()->Option<String>{
+    for arg in std::env::args().skip(1){
+        if let Some(rest)=arg.strip_prefix("esllmusic://party/"){
+            let code:String=rest.chars().take_while(|c|c.is_ascii_alphanumeric()).collect();
+            if code.len()==6{return Some(code.to_ascii_uppercase());}
+        }
+    }
+    None
+}
+fn forward_party_to_running(port:&str,code:&str)->bool{
+    use std::io::Write;
+    let Ok(mut stream)=std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else{return false};
+    let body=format!(r#"{{"code":"{code}"}}"#);
+    let req=format!("POST /api/party/open HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+    stream.write_all(req.as_bytes()).is_ok()
+}
 fn main(){
+    let launch_party=parse_party_arg();
     let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
     if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
     else if !std::path::Path::new("local.mjs").exists(){std::env::set_current_dir(dir.join("../../..")).unwrap()}
+    let port=std::env::var("ESLL_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>1024)
+        .unwrap_or(if cfg!(feature="desktop"){5197}else{5195}).to_string();
+    if let Some(ref code)=launch_party{
+        if forward_party_to_running(&port,code){return;}
+    }
     std::fs::create_dir_all("private-data").unwrap();
     let db=database("private-data/matches.sqlite").unwrap();
     let server=Server::http("127.0.0.1:0").unwrap();
@@ -93,8 +115,6 @@ fn main(){
     let token=format!("{:x}{:x}",secret.hash_one(0),secret.hash_one(1));
     let mut cmd=Command::new(if std::path::Path::new("node.exe").exists(){"./node.exe"}else{"node"});
     #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
-    let port=std::env::var("ESLL_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>1024)
-        .unwrap_or(if cfg!(feature="desktop"){5197}else{5195}).to_string();
     let mut child=Catalog(cmd.arg("local.mjs").env("PORT",&port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
     #[cfg(feature="desktop")]
     let win_slot:std::sync::Arc<std::sync::Mutex<Option<tauri::WebviewWindow>>>=std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -143,7 +163,11 @@ fn main(){
     tauri::Builder::default().setup(move|app|{
         let saved=load_window_state();
         let (init_w,init_h)=saved.as_ref().map(|s|(s.0,s.1)).unwrap_or((1240.,800.));
-        let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
+        let target_url=match &launch_party{
+            Some(code)=>format!("{}/?party={code}",url.trim().trim_end_matches('/')),
+            None=>url.trim().to_string()
+        };
+        let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(target_url.parse()?))
             .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(860.,560.);
         if let Some((_,_,Some((x,y)),_))=saved{
             builder=builder.position(x,y);
