@@ -8,7 +8,15 @@ if(state.version!==2){
  historyItems=historyItems.filter(h=>!h.t||h.t.source);storeHistory()
  state.version=2
 }
-let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false
+let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false
+const BRAND_MARK='<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M16.2 6.5L10.3 29.5" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/><path d="M25.7 6.5L19.8 29.5" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/></svg>'
+function syncNavArrows(){
+ const b=document.getElementById('navBackBtn'),f=document.getElementById('navFwdBtn')
+ if(b)b.disabled=navIndex<=0
+ if(f)f.disabled=navIndex>=navHistory.length-1
+}
+function navBack(){if(navIndex<=0)return;navigatingHistory=true;go(navHistory[--navIndex]);navigatingHistory=false}
+function navForward(){if(navIndex>=navHistory.length-1)return;navigatingHistory=true;go(navHistory[++navIndex]);navigatingHistory=false}
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 tracks.push(...(state.remote||[]))
 if(state.noClips)for(const t of tracks)if(t.match&&isFragment(t.match))delete t.match
@@ -25,7 +33,15 @@ const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['
 function nav(p){return btn(pages[p][0],pages[p][1],"go('"+p+"')","nav "+p+(p===page?" active":""))}
 function library(){modal('Плейлисты','<button class="nav" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'+state.lists.map(([n,i],k)=>'<button class="nav pl" onclick="go('+k+')">'+art(i)+'<span class="cut">'+esc(n)+'</span></button>').join('')+'<button class="nav" onclick="createList()">'+ic('plus')+'Создать плейлист</button>')}
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
-function go(p){if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();document.querySelector('main').scrollTo(0,0);draw()}
+function go(p){
+ if(!navigatingHistory&&p!==page){
+  navHistory=navHistory.slice(0,navIndex+1)
+  navHistory.push(p)
+  if(navHistory.length>40)navHistory.shift()
+  navIndex=navHistory.length-1
+ }
+ if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();document.querySelector('main').scrollTo(0,0);draw()
+}
 function heart(i){return btn('heart',state.fav.includes(i)?'Убрать из избранного':'В избранное','like('+i+')',state.fav.includes(i)?'on':'')}
 function like(i){if(i<0)return;state.fav=state.fav.includes(i)?state.fav.filter(x=>x!==i):[i,...state.fav];save();draw();scheduleWave()}
 function rows(ids){shown=ids;return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'}
@@ -33,7 +49,24 @@ function draw(){
  document.body.classList.toggle('expanded',page==='words')
 renderAvatar()
 
-side.innerHTML='<button class="brand" title="esll//music" onclick="go(&quot;home&quot;)">esll<em>//</em></button>'+nav('home')+btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))+btn('search','Поиск','findTracks()','nav')+btn('library','Плейлисты','library()','nav')+btn('settings','Настройки','settings()','nav')+btn('list-music','Очередь','go(&quot;queue&quot;)','nav')+'<div class="line"></div>'+nav('fav')+nav('recent')+nav('local')+state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+art(i)+'</button>').join('')+btn('plus','Создать плейлист','createList()','nav')
+side.innerHTML='<button class="brand" title="Главная" aria-label="Главная" onclick="go(&quot;home&quot;)">'+BRAND_MARK+'</button>'
+ +'<div class="railGroup">'
+ +nav('home')
+ +btn('search','Поиск','findTracks()','nav')
+ +btn('library','Плейлисты','library()','nav')
+ +btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':''))
+ +'</div>'
+ +'<div class="line"></div>'
+ +'<div class="railTiles">'
+ +nav('fav')
+ +nav('recent')
+ +nav('local')
+ +state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+art(i)+'</button>').join('')
+ +btn('plus','Создать плейлист','createList()','nav addTile')
+ +'</div>'
+ +'<div class="railSpacer"></div>'
+ +'<button class="avatar railAvatar" onclick="profile()" title="Профиль" aria-label="Профиль">А</button>'
+renderAvatar();syncNavArrows();if(typeof updateFxButton==='function')updateFxButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist()
 else if(page==='home')renderHome()
@@ -122,21 +155,35 @@ function animate(now){
  const c=document.getElementById('ribbon')
  if(!c||!c.clientWidth)return
  let w=c.clientWidth,h=c.clientHeight,scale=Math.min(devicePixelRatio,2)
- if(c===lastCanvas && c.width===Math.round(w*scale)&&(!isPlaying()||state.still||now-frame<50||matchMedia('(prefers-reduced-motion: reduce)').matches))return
+ if(c===lastCanvas && c.width===Math.round(w*scale)&&(!isPlaying()||state.still||now-frame<60||matchMedia('(prefers-reduced-motion: reduce)').matches))return
  frame=now;lastCanvas=c;c.width=Math.round(w*scale);c.height=Math.round(h*scale)
  const g=c.getContext('2d');g.scale(scale,scale)
- const t=!isPlaying()?0:now/1750
- const {sin,cos,PI}=Math
- for(let j=0;j<=38;j++){
-  const v=j/38
-  g.beginPath()
-  for(let i=0;i<155;i++){
-   let x=i/154,a=x*PI*2,env=sin(PI*x)**1.25
-   let y=.5+env*(.26*sin(1.48*a+v*3.6+t)+.148*cos(a*2.35-v*1.6+t*.43)+.13*(v-.5))
-   let r=(.55+1.12*env)*(.8+.3*cos(v*5+a+t))*Math.min(1,w/570)
-   g.moveTo(x*w+r,y*h);g.arc(x*w,y*h,r,0,PI*2)
+ const accent=state.accent||'#ff3b4e'
+ const t=!isPlaying()?0.4:now/1800
+ const cols=58,rows=26,cw=w/cols,ch=h/rows
+ const {sin,cos,sqrt,max,min}=Math
+ for(let r=0;r<rows;r++){
+  const v=(r+0.5)/rows
+  for(let col=0;col<cols;col++){
+   const u=(col+0.5)/cols
+   const dx=(u-0.56)/0.40
+   const dy=(v-0.50)/0.40
+   const dist=sqrt(dx*dx+dy*dy)
+   if(dist>1.12)continue
+   const env=max(0,1-dist*dist)
+   const w1=0.5+0.5*sin(u*9.5-t*1.2+cos(v*5.2+t*0.7)*1.4)
+   const w2=0.5+0.5*cos(u*14.0+v*7.0+t*0.85)
+   const ring=0.5+0.5*sin(dist*10.5-t*1.4)
+   const energy=env*(0.28+0.42*w1+0.18*w2+0.26*ring)
+   if(energy<0.07)continue
+   const rad=min(cw,ch)*0.42*min(1,energy*1.12)
+   const alpha=min(0.95,0.16+energy*0.85)
+   g.fillStyle=accent
+   g.globalAlpha=alpha
+   g.beginPath()
+   g.arc(col*cw+cw*0.5,r*ch+ch*0.5,rad,0,Math.PI*2)
+   g.fill()
   }
-  g.fillStyle=state.accent||'#ff3549';g.globalAlpha=.5+.5*v;g.fill()
  }
 }
 requestAnimationFrame(animate)

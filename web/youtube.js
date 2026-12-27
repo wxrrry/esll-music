@@ -78,7 +78,7 @@ async function playYouTube(i,t,token){
    events:{
     onReady:()=>{
      if(!valid())return
-     ready=true;syncVolume();player.playVideo()
+     ready=true;syncVolume();if(typeof state!=='undefined'&&player.setPlaybackRate)try{player.setPlaybackRate(Math.max(0.8,Math.min(2,Number(state.speed)||1)))}catch{};player.playVideo()
     },
     onAutoplayBlocked:blocked,onStateChange:change,onError:fail
    }
@@ -88,7 +88,8 @@ async function playYouTube(i,t,token){
    pause(){if(ready)player.pauseVideo()},
    destroy(){player.destroy()},
    seekTo(ms){if(ready)player.seekTo(ms/1000,true)},
-   setVolume(v){if(!ready)return;player.setVolume(Math.round(v));if(v===0)player.mute();else player.unMute()}
+   setVolume(v){if(!ready)return;player.setVolume(Math.round(v));if(v===0)player.mute();else player.unMute()},
+   setPlaybackRate(r){if(!ready||!player.setPlaybackRate)return;try{player.setPlaybackRate(r)}catch{}}
   }
  }catch(e){fail(e)}
 }

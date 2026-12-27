@@ -1,6 +1,7 @@
 import {presence} from './presence.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
+import {checkUpdate,downloadAndInstall} from './update.mjs'
 const database=openDB()
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -21,6 +22,23 @@ createServer(async(req,res)=>{
    const status=presence(meta)
    if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
    result=Response.json({status})
+  }else if(url.pathname==='/api/window'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
+   let body=''
+   for await(const part of req){body+=part;if(body.length>500){res.writeHead(413);return res.end()}}
+   const {action}=JSON.parse(body||'{}')
+   if(['minimize','maximize','close','drag'].includes(action)){
+    await fetch('http://'+process.env.ESLL_ENGINE+'/window',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify({action}),signal:AbortSignal.timeout(1500)}).catch(()=>{})
+   }
+   result=Response.json({ok:true})
+  }else if(url.pathname==='/api/update'){
+   result=Response.json(await checkUpdate(url.searchParams.get('force')==='1'))
+  }else if(url.pathname==='/api/update/install'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   let body=''
+   for await(const part of req){body+=part;if(body.length>2000){res.writeHead(413);return res.end()}}
+   const payload=JSON.parse(body||'{}')
+   result=Response.json(await downloadAndInstall(payload.downloadUrl,payload.releaseUrl))
   }else if(url.pathname==='/api/resolve'&&process.env.ESLL_ENGINE){
    const engine=async data=>{
     try{

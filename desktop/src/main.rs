@@ -59,9 +59,13 @@ fn main(){
     let port=std::env::var("ESLL_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>1024)
         .unwrap_or(if cfg!(feature="desktop"){5197}else{5195}).to_string();
     let mut child=Catalog(cmd.arg("local.mjs").env("PORT",&port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
+    #[cfg(feature="desktop")]
+    let win_slot:std::sync::Arc<std::sync::Mutex<Option<tauri::WebviewWindow>>>=std::sync::Arc::new(std::sync::Mutex::new(None));
+    #[cfg(feature="desktop")]
+    let win_thread=std::sync::Arc::clone(&win_slot);
     std::thread::spawn(move||{
         for mut req in server.incoming_requests(){
-            if !matches!(req.url(),"/resolve"|"/media") || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
+            if !matches!(req.url(),"/resolve"|"/media"|"/window") || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
                 let _=req.respond(Response::empty(403));continue
             }
             let mut data=String::new();
@@ -69,6 +73,24 @@ fn main(){
             if req.url()=="/media" {
                 #[cfg(all(windows,feature="desktop"))]
                 if let Ok(v)=serde_json::from_str(&data){let _=media::update(&v);}
+                let _=req.respond(Response::empty(204));continue
+            }
+            if req.url()=="/window" {
+                #[cfg(feature="desktop")]
+                if let Ok(v)=serde_json::from_str::<Value>(&data){
+                    if let Some(win)=win_thread.lock().ok().and_then(|g|g.clone()){
+                        match v["action"].as_str(){
+                            Some("minimize")=>{let _=win.minimize();}
+                            Some("maximize")=>{
+                                if win.is_maximized().unwrap_or(false){let _=win.unmaximize();}
+                                else{let _=win.maximize();}
+                            }
+                            Some("close")=>{let _=win.close();}
+                            Some("drag")=>{let _=win.start_dragging();}
+                            _=>{}
+                        }
+                    }
+                }
                 let _=req.respond(Response::empty(204));continue
             }
             let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
@@ -83,7 +105,8 @@ fn main(){
     #[cfg(feature="desktop")]
     tauri::Builder::default().setup(move|app|{
         let window=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
-            .title("esll//music").inner_size(1180.,790.).min_inner_size(720.,540.).build()?;
+            .title("esll//music").decorations(false).inner_size(1240.,800.).min_inner_size(860.,560.).build()?;
+        if let Ok(mut slot)=win_slot.lock(){*slot=Some(window.clone());}
         #[cfg(windows)]
         if let Err(e)=media::install(window){eprintln!("Windows media controls: {e}");}
         Ok(())

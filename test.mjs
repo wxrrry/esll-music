@@ -269,3 +269,36 @@ test('Точное слово в названии выше частичного 
  const rows=[{key:'a',name:'Джингл',artist:'А'},{key:'b',name:'CUPSIZE — джин (demo)',artist:'Б',video:true}]
  assert.equal(mergeResults([rows],'джин')[0].key,'b')
 })
+
+import {compareSemver,shapeUpdate,isTrustedSetupUrl} from './update.mjs'
+test('Проверка обновлений сравнивает semver и доверяет только Setup.exe из GitHub Releases',()=>{
+ assert.equal(compareSemver('0.5.1','0.5.0'),1)
+ assert.equal(compareSemver('v1.0.0','0.9.9'),1)
+ assert.equal(compareSemver('0.5.0','0.5.0'),0)
+ assert.equal(compareSemver('0.4.9','0.5.0'),-1)
+ const shaped=shapeUpdate({
+  tag_name:'v0.6.0',
+  html_url:'https://github.com/wxrrry/esll-music/releases/tag/v0.6.0',
+  assets:[{name:'esll-music-0.6.0-Setup.exe',browser_download_url:'https://github.com/wxrrry/esll-music/releases/download/v0.6.0/esll-music-0.6.0-Setup.exe'}],
+  body:'Новые возможности'
+ },'0.5.0')
+ assert.equal(shaped.available,true)
+ assert.equal(shaped.latest,'0.6.0')
+ assert.equal(isTrustedSetupUrl(shaped.downloadUrl),true)
+ assert.equal(isTrustedSetupUrl('https://evil.example/Setup.exe'),false)
+ assert.equal(isTrustedSetupUrl('https://github.com/wxrrry/esll-music/releases/download/../Setup.exe'),false)
+})
+
+test('Discord Application ID задан по умолчанию и скорость ограничена 0.8x-2.0x',()=>{
+ const integ=readFileSync('web/integrations.js','utf8')
+ assert.match(integ,/DEFAULT_DISCORD_ID='1586578585140068414'/)
+ const app=readFileSync('web/app.js','utf8')
+ assert.doesNotMatch(app,/class="brand"[^>]*>esll/)
+ const fx=readFileSync('web/audiofx.js','utf8')
+ const ctx={state:{},audio:{addEventListener(){}},window:{addEventListener(){}},document:{getElementById:()=>null,querySelectorAll:()=>[]},save(){},esc:s=>s,ic:()=>'',modal(){},pop:{open:false}}
+ runInNewContext(fx,ctx)
+ assert.equal(ctx.clampSpeed(0.2),0.8)
+ assert.equal(ctx.clampSpeed(3.5),2)
+ assert.equal(ctx.clampSpeed(1.25),1.25)
+ assert.equal(runInNewContext('EQ_BANDS.length',ctx),10)
+})

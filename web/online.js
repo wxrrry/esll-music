@@ -259,6 +259,7 @@ async function startClip(i,t,token){
  clockTimer=setTimeout(()=>{if(token===playerSeq){closeOnline();audio.pause();retryRecording(i,t)}},9000)
  const data=await loadClip(t.clip)
  if(token!==playerSeq)return
+ if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
  loadedAudio=i;audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await audio.play()
  }catch(e){if(token!==playerSeq)return
  if(e.name==="NotAllowedError"){starting=false;clearTimeout(clockTimer);draw();notice("Нажмите «Играть», чтобы разрешить звук");return}
@@ -338,7 +339,9 @@ async function playOnline(i){
   draw();loadedAudio=i
   const fail=()=>{if(valid()){closeOnline();audio.pause();retryRecording(i,t)}}
   audio.onerror=fail;clockTimer=setTimeout(fail,9000)
-  audio.src='https://api.audius.co/v1/tracks/'+t.ref+'/stream?app_name=esll-music'
+  const url='https://api.audius.co/v1/tracks/'+t.ref+'/stream?app_name=esll-music'
+  if(typeof prepareAudioCors==='function')prepareAudioCors(url)
+  audio.src=url
   return audio.play().catch(fail)
  }
  if(youtubeTrack(t))return playYouTube(i,t,token)

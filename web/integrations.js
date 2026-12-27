@@ -1,5 +1,9 @@
 const desktopMode=location.hostname==='127.0.0.1'&&document.documentElement.hasAttribute('data-desktop')
-let lastActivity='',discordStatus='',lastCommand=0
+const DEFAULT_DISCORD_ID='1586578585140068414'
+let lastActivity='',discordStatus='',lastCommand=0,updateInfo=null,updateDismissed=false,updateBusy=false
+function activeDiscordId(){
+ return state.discordEnabled===false?'':(state.discordId||DEFAULT_DISCORD_ID)
+}
 function systemTransport(action){
  const now=Date.now()
  if(now-lastCommand<220)return
@@ -15,9 +19,18 @@ function registerTransport(){
   try{navigator.mediaSession.setActionHandler(name,name==='seekto'?e=>jump(e.seekTime):()=>systemTransport(name))}catch{}
  }
 }
+function winAction(action){
+ if(!desktopMode)return
+ fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}).catch(()=>{})
+}
+function winDrag(e){
+ if(!desktopMode||e.button!==0||e.target.closest('button,a,input,label,select,.noDrag'))return
+ if(e.detail===2)winAction('maximize')
+ else winAction('drag')
+}
 function refreshIntegration(force=false){
  const t=tracks[id],cover=artUrl(t),playing=!!t&&isPlaying()
- const app=state.discordId||''
+ const app=activeDiscordId()
  const key=JSON.stringify([id,playing,cover,app])
  if(!force&&key===lastActivity)return
  lastActivity=key
@@ -39,13 +52,93 @@ function refreshIntegration(force=false){
  }).catch(()=>{})
 }
 function discordSettings(){
- return '<section class="discord"><h3>Discord Rich Presence</h3><p>Показывать название, исполнителя и обложку в профиле Discord. Для подключения укажите публичный Application ID из Developer Portal.</p><form onsubmit="event.preventDefault();setDiscord(this.client.value)"><input name="client" aria-label="Discord Application ID" placeholder="Application ID" pattern="[0-9]{17,20}" required value="'+esc(state.discordId||'')+'"><button class="cta">Сохранить</button>'+(state.discordId?'<button type="button" onclick="setDiscord(&quot;&quot;)">Отключить</button>':'')+'</form><small id="discordStatus">'+esc(desktopMode?discordStatus||'Выключено':'Для подключения нужен esll//music для Windows')+'</small></section>'
+ const enabled=state.discordEnabled!==false
+ const current=state.discordId||DEFAULT_DISCORD_ID
+ return '<section class="discord"><div class="discordHead"><div><h3>Discord Rich Presence</h3><p>Показывать название, исполнителя и обложку в профиле Discord. Подключено приложение esll // music.</p></div><button class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Discord Rich Presence" aria-checked="'+enabled+'" onclick="toggleDiscord()"><i></i></button></div><form onsubmit="event.preventDefault();setDiscord(this.client.value)"><input name="client" aria-label="Discord Application ID" placeholder="'+DEFAULT_DISCORD_ID+'" pattern="[0-9]{17,20}" value="'+esc(current)+'"><button class="cta">Сохранить</button>'+(state.discordId?'<button type="button" onclick="resetDiscord()">По умолчанию</button>':'')+'</form><small id="discordStatus">'+esc(desktopMode?(enabled?discordStatus||'Ожидание подключения…':'Выключено'):'Для подключения нужен esll//music для Windows')+'</small></section>'
+}
+function toggleDiscord(){
+ state.discordEnabled=state.discordEnabled===false
+ save();draw();refreshIntegration(true)
 }
 function setDiscord(value){
+ value=String(value||'').trim()
  if(value&&!/^\d{17,20}$/.test(value))return
- state.discordId=value;save();draw();refreshIntegration(true)
+ state.discordId=value===DEFAULT_DISCORD_ID?'':value
+ state.discordEnabled=true
+ save();draw();refreshIntegration(true)
+ notice('Discord Application ID сохранён')
 }
-setInterval(()=>{if(desktopMode&&state.discordId)refreshIntegration(true)},15000)
+function resetDiscord(){
+ state.discordId='';state.discordEnabled=true;save();draw();refreshIntegration(true)
+}
+setInterval(()=>{if(desktopMode&&activeDiscordId())refreshIntegration(true)},15000)
+
+function renderUpdateBanner(){
+ let bar=document.getElementById('updateBanner')
+ if(!updateInfo?.available||updateDismissed){if(bar)bar.hidden=true;return}
+ if(!bar){
+  bar=document.createElement('section')
+  bar.id='updateBanner'
+  bar.setAttribute('role','status')
+  document.body.appendChild(bar)
+ }
+ bar.innerHTML='<div class="updateMeta"><b>Доступна версия '+esc(updateInfo.latest)+'</b><small>Установлена '+esc(updateInfo.current)+' · есть новая сборка на GitHub</small></div><button class="cta updateBtn" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+ic(updateBusy?'loader':'download')+(updateBusy?'Загрузка…':'Обновить')+'</button>'+btn('x','Закрыть уведомление','dismissUpdate()')
+ bar.hidden=false;icons()
+}
+function dismissUpdate(){
+ updateDismissed=true
+ const bar=document.getElementById('updateBanner')
+ if(bar)bar.hidden=true
+}
+async function checkUpdates(force=false){
+ try{
+  const r=await fetch('/api/update'+(force?'?force=1':''),{cache:'no-store'})
+  if(!r.headers.get('content-type')?.includes('json'))return null
+  const data=await r.json()
+  updateInfo=data
+  if(force&&!data.available)notice(data.error||'Установлена актуальная версия ('+data.current+')')
+  if(force&&data.available)updateDismissed=false
+  renderUpdateBanner()
+  if(page==='settings')draw()
+  return data
+ }catch{
+  if(force)notice('Не удалось проверить обновления')
+  return null
+ }
+}
+async function installUpdate(){
+ if(!updateInfo||updateBusy)return
+ updateBusy=true;renderUpdateBanner()
+ try{
+  const r=await fetch('/api/update/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({downloadUrl:updateInfo.downloadUrl||'',releaseUrl:updateInfo.releaseUrl||''})})
+  const data=await r.json()
+  if(data.started){
+   notice('Запускаем установщик обновления…')
+   const bar=document.getElementById('updateBanner')
+   if(bar)bar.innerHTML='<div class="updateMeta"><b>Установщик запущен</b><small>Приложение закроется для завершения обновления.</small></div>'
+   return
+  }
+  if(data.releaseUrl||updateInfo.releaseUrl)window.open(data.releaseUrl||updateInfo.releaseUrl,'_blank','noopener,noreferrer')
+  else notice('Откройте страницу релизов на GitHub для обновления')
+ }catch{
+  if(updateInfo.releaseUrl)window.open(updateInfo.releaseUrl,'_blank','noopener,noreferrer')
+  else notice('Ошибка загрузки обновления')
+ }finally{
+  updateBusy=false;renderUpdateBanner()
+  if(page==='settings')draw()
+ }
+}
+function updateSettings(){
+ const ver=updateInfo?.current||'0.5.0'
+ const desc=updateInfo?.available
+  ?'Доступна новая версия '+updateInfo.latest
+  :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
+ const action=updateInfo?.available
+  ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновить до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
+  :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
+ return settingRow('Обновления · v'+esc(ver),desc,action)
+}
+
 async function diagnose(){
  const bar=document.getElementById('connectivity')
  let failed
@@ -58,4 +151,4 @@ async function diagnose(){
 }
 window.addEventListener('online',diagnose)
 window.addEventListener('offline',diagnose)
-window.addEventListener('load',diagnose)
+window.addEventListener('load',()=>{diagnose();setTimeout(()=>checkUpdates(false),2000)})
