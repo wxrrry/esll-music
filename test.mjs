@@ -1188,3 +1188,25 @@ test('ESLL ID deduplicates concurrent refresh requests and preserves session on 
   assert.equal(client.getStatus().authenticated,true,'Session must survive transient 502')
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+import {checkServices} from './catalog.mjs'
+test('checkServices ignores 403/404 and reports exact Russian failure reasons',async t=>{
+ t.mock.method(globalThis,'fetch',async url=>{
+  const h=new URL(url).hostname
+  if(h==='genius.com')return new Response('cf',{status:403})
+  if(h==='lrclib.net')return new Response('nf',{status:404})
+  if(h==='music.youtube.com'){const e=new Error('timeout');e.name='TimeoutError';throw e}
+  if(h==='open.spotify.com'){throw Object.assign(new TypeError('fetch failed'),{cause:{code:'ECONNRESET'}})}
+  if(h==='api.music.yandex.net')return new Response('geo',{status:451})
+  if(h==='ntfy.sh')return new Response('err',{status:503})
+  return new Response('ok',{status:200})
+ })
+ const res=await checkServices()
+ assert.ok(!res.failed.includes('Genius'),'HTTP 403 must not be treated as offline')
+ assert.ok(!res.failed.includes('Тексты (LRCLIB)'),'HTTP 404 must not be treated as offline')
+ const byName=Object.fromEntries(res.issues.map(x=>[x.name,x.reason]))
+ assert.equal(byName['YouTube Music'],'таймаут')
+ assert.equal(byName['Spotify'],'соединение сброшено')
+ assert.equal(byName['Яндекс Музыка'],'недоступен в регионе (HTTP 451)')
+ assert.equal(byName['Jam'],'ошибка сервера (HTTP 503)')
+})

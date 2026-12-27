@@ -342,7 +342,7 @@ export async function api(request,env=localEnv){
   }
   if(u.pathname==='/api/search')return Response.json(await search(q,src,env))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
-  if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices))
+  if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices,r=>!r?.failed?.length))
   if(u.pathname==='/api/lyrics'||u.pathname==='/api/genius'){
    const artist=(u.searchParams.get('artist')||'').slice(0,160)
    const t=primary({artist,name:q.slice(0,180),video:u.searchParams.get('video')==='1',d:Number(u.searchParams.get('d'))||0})
@@ -863,15 +863,39 @@ async function genius(t){
  const song=hits.map(h=>h.result).find(x=>x?.title&&x.primary_artist?.name&&/^https:\/\/genius\.com\/[\w-]+-lyrics$/i.test(x.url)&&matchQuality(t,{artist:x.primary_artist.name,name:x.title})>=.86)
  return {url:song?.url||'https://genius.com/search?'+q,direct:!!song}
 }
-async function checkServices(){
- const hosts={'YouTube Music':'music.youtube.com','YouTube':'www.youtube-nocookie.com','SoundCloud':'soundcloud.com','SoundCloud Player':'w.soundcloud.com/player/api.js','Яндекс Музыка':'api.music.yandex.net/search?text=music&type=track&page=0','Audius':'api.audius.co/v1/tracks/search?query=music&limit=1','Deezer':'api.deezer.com/track/3135556','Spotify':'open.spotify.com','Apple Music':'music.apple.com','iTunes':'itunes.apple.com/search?term=music&limit=1','LRCLIB':'lrclib.net','Lyrics.ovh':'api.lyrics.ovh','Genius':'genius.com'}
- const failed=[]
- await Promise.all(Object.entries(hosts).map(async([name,path])=>{
+export async function checkServices(){
+ const hosts={
+  'YouTube Music':'https://music.youtube.com',
+  'YouTube':'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=dQw4w9WgXcQ&format=json',
+  'SoundCloud':'https://soundcloud.com',
+  'Яндекс Музыка':'https://api.music.yandex.net/search?text=music&type=track&page=0',
+  'Audius':'https://api.audius.co/v1/tracks/search?query=music&limit=1',
+  'Deezer':'https://api.deezer.com/track/3135556',
+  'Spotify':'https://open.spotify.com',
+  'Apple Music':'https://itunes.apple.com/search?term=music&limit=1',
+  'Тексты (LRCLIB)':'https://lrclib.net/api/get?artist_name=test&track_name=test',
+  'Genius':'https://genius.com',
+  'ESLL ID':'https://id.esllstudio.ru',
+  'Jam':'https://ntfy.sh'
+ }
+ const issues=[]
+ await Promise.all(Object.entries(hosts).map(async([name,url])=>{
   try{
-   const r=await fetch('https://'+path,{signal:AbortSignal.timeout(4500)})
+   const r=await fetch(url,{
+    headers:{'User-Agent':'Mozilla/5.0 (compatible; esll-music/1.8)'},
+    signal:AbortSignal.timeout(6000)
+   })
    await r.body?.cancel()
-   if(!r.ok&&![404,405].includes(r.status))failed.push(name)
-  }catch{failed.push(name)}
+   if(r.status===451)issues.push({name,reason:'недоступен в регионе (HTTP 451)'})
+   else if(r.status>=500)issues.push({name,reason:'ошибка сервера (HTTP '+r.status+')'})
+  }catch(e){
+   const code=e?.cause?.code||''
+   let reason='нет ответа'
+   if(e?.name==='TimeoutError'||e?.name==='AbortError')reason='таймаут'
+   else if(code==='ENOTFOUND'||code==='EAI_AGAIN')reason='не найден адрес (DNS)'
+   else if(code==='ECONNRESET'||code==='ECONNREFUSED')reason='соединение сброшено'
+   issues.push({name,reason})
+  }
  }))
- return {failed}
+ return {failed:issues.map(x=>x.name),issues}
 }

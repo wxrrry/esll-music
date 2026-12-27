@@ -157,7 +157,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'1.8.3'
+ const ver=updateInfo?.current||'1.8.4'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
@@ -171,13 +171,25 @@ function updateSettings(){
 async function diagnose(){
  callApi('sources',{}).then(info=>{catalogueStatus=info;if(page==='settings')draw()}).catch(()=>{})
  const bar=document.getElementById('connectivity')
- let failed
- try{failed=(await callApi('health',{})).failed}catch{failed=['Сервер esll//music']}
- if(!failed?.length){bar.hidden=true;return}
- bar.innerHTML='<div><b>Подключение установлено не ко всем сервисам</b><small>'+esc(failed.join(', '))+'. Проверьте сеть или включите VPN для полного доступа.</small></div>'+btn('x','Закрыть предупреждение','this.parentElement.hidden=true')
+ if(typeof navigator!=='undefined'&&navigator.onLine===false){
+  bar.innerHTML='<div><b>Нет подключения к интернету</b><small>Проверьте Wi-Fi или сетевой кабель.</small></div><button onclick="diagnose()">Повторить</button>'+btn('x','Закрыть предупреждение','this.parentElement.hidden=true')
+  bar.hidden=false;icons()
+  return
+ }
+ let res
+ try{res=await callApi('health',{})}catch{
+  bar.innerHTML='<div><b>Нет связи с сервером esll // music</b><small>Локальный сервер приложения не ответил. Попробуйте повторить проверку или перезапустить приложение.</small></div><button onclick="diagnose()">Повторить</button>'+btn('x','Закрыть предупреждение','this.parentElement.hidden=true')
+  bar.hidden=false;icons()
+  return
+ }
+ const list=Array.isArray(res?.issues)&&res.issues.length?res.issues:(res?.failed||[]).map(name=>({name,reason:'нет ответа'}))
+ if(!list.length){bar.hidden=true;return}
+ const title=list.length===1?'Нет подключения к '+esc(list[0].name):'Нет подключения к '+list.length+' сервисам'
+ const details=list.map(x=>esc(x.name)+' — '+esc(x.reason)).join(' · ')
+ bar.innerHTML='<div><b>'+title+'</b><small>'+details+'</small></div><button onclick="diagnose()">Повторить</button>'+btn('x','Закрыть предупреждение','this.parentElement.hidden=true')
  bar.hidden=false;icons()
  clearTimeout(diagnose.timer)
- diagnose.timer=setTimeout(()=>bar.hidden=true,12000)
+ diagnose.timer=setTimeout(()=>bar.hidden=true,16000)
 }
 window.addEventListener('online',diagnose)
 window.addEventListener('offline',diagnose)
