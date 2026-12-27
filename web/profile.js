@@ -151,6 +151,82 @@ async function refreshFriends(background=false){
  finally{checkingFriends=false}
 }
 setInterval(()=>refreshFriends(page!=='profile'||profilePane!=='friends'),30000)
+let activeFriend=null,friendLoading=false
+async function copyCodeValue(code){
+ if(!code)return
+ try{await navigator.clipboard.writeText(code);notice('Код скопирован')}
+ catch{notice(code)}
+}
+async function openFriendProfile(code){
+ const clean=String(code||'').trim().toLowerCase()
+ const found=(accountData?.links||[]).find(x=>String(x.code||'').toLowerCase()===clean)
+ activeFriend=found?{...found}:{code:clean,name:'Пользователь',accepted:0}
+ go('friend')
+ if(typeof isEsllIdReady==='function'&&isEsllIdReady()){
+  friendLoading=true
+  try{
+   const r=await fetch('/api/esll-id/friend?code='+encodeURIComponent(clean),{cache:'no-store'})
+   if(r.ok){
+    const data=await r.json().catch(()=>null)
+    if(data&&activeFriend?.code===clean){
+     activeFriend={
+      ...activeFriend,
+      ...(data.profile||{}),
+      name:data.profile?.name||data.name||activeFriend.name,
+      bio:data.profile?.bio??data.bio??activeFriend.bio??'',
+      avatarUrl:data.profile?.avatarUrl||data.avatarUrl||data.avatar||activeFriend.avatarUrl||'',
+      stats:data.stats||activeFriend.stats||null,
+      favTracks:Array.isArray(data.favTracks)?data.favTracks:Array.isArray(data.tracks)?data.tracks:activeFriend.favTracks||[],
+      playlists:Array.isArray(data.playlists)?data.playlists:activeFriend.playlists||[],
+      currentTrack:data.currentTrack||activeFriend.currentTrack||null,
+      waveMood:data.waveMood||activeFriend.waveMood||''
+     }
+    }
+   }
+  }catch{}finally{
+   friendLoading=false
+   if(page==='friend'&&activeFriend?.code===clean)draw()
+  }
+ }
+}
+function renderFriendProfile(){
+ if(!activeFriend){profilePane='friends';go('profile');return}
+ const f=activeFriend
+ const readyEsll=typeof isEsllIdReady==='function'&&isEsllIdReady()
+ const myCode=accountData?.profile?.code
+ const isAccepted=Boolean(f.accepted)
+ const isIncoming=!isAccepted&&f.sender&&f.sender!==myCode
+ const initial=esc((String(f.name||'Д').trim().slice(0,1)||'Д').toUpperCase())
+ const avatarSrc=resolveEsllAsset(f.avatarUrl||f.avatar||f.picture||f.photoUrl||f.image||'')
+ const portraitHtml=initial+(avatarSrc?'<img referrerpolicy="no-referrer" alt="" src="'+esc(avatarSrc)+'" onerror="this.remove()">':'')
+ const statusLabel=isAccepted?(readyEsll?'● ESLL ID · Друг':'● Друг'):isIncoming?'● Входящая заявка':'● Исходящая заявка'
+ const metaRow='<div class="esllMetaRow"><span class="esllPill">'+statusLabel+'</span><button class="esllCodePill" data-code="'+esc(f.code)+'" onclick="copyCodeValue(this.dataset.code)" title="Скопировать код">'+ic('copy')+'Код: '+esc(f.code)+'</button></div>'
+ const safeName=esc(f.name||'Друг')
+ const safeCode=esc(f.code||'')
+ let buttons=''
+ if(isAccepted){
+  buttons='<button class="cta" data-name="'+safeName+'" onclick="inviteFriendToJam(this.dataset.name)">'+ic('radio')+'Слушать вместе</button>'
+   +'<button data-code="'+safeCode+'" onclick="copyCodeValue(this.dataset.code)">'+ic('copy')+'Скопировать код</button>'
+   +'<button data-code="'+safeCode+'" onclick="accountAction(&quot;remove&quot;,this.dataset.code).then(()=>{profilePane=&quot;friends&quot;;go(&quot;profile&quot;)})">'+ic('x')+'Убрать из друзей</button>'
+ }else if(isIncoming){
+  buttons='<button class="cta" data-code="'+safeCode+'" onclick="accountAction(&quot;accept&quot;,this.dataset.code).then(()=>{if(activeFriend)activeFriend.accepted=1;draw()})">'+ic('check')+'Принять</button>'
+   +'<button data-code="'+safeCode+'" onclick="accountAction(&quot;remove&quot;,this.dataset.code).then(()=>{profilePane=&quot;friends&quot;;go(&quot;profile&quot;)})">'+ic('x')+'Отклонить</button>'
+ }else{
+  buttons='<button data-code="'+safeCode+'" onclick="copyCodeValue(this.dataset.code)">'+ic('copy')+'Скопировать код</button>'
+   +'<button data-code="'+safeCode+'" onclick="accountAction(&quot;remove&quot;,this.dataset.code).then(()=>{profilePane=&quot;friends&quot;;go(&quot;profile&quot;)})">'+ic('x')+'Отменить заявку</button>'
+ }
+ const favIds=(f.favTracks||[]).filter(t=>t?.name).map(t=>typeof remember==='function'?remember(t):-1).filter(i=>i>=0)
+ const statsItems=[]
+ if(f.stats?.favCount!=null||favIds.length)statsItems.push([f.stats?.favCount??favIds.length,'Избранное'])
+ if(f.stats?.listsCount!=null||f.playlists?.length)statsItems.push([f.stats?.listsCount??f.playlists.length,'Плейлисты'])
+ if(f.stats?.listens!=null)statsItems.push([f.stats.listens,'Прослушивания'])
+ if(f.waveMood)statsItems.push([esc(f.waveMood),'Волна'])
+ const statsHtml=statsItems.length?'<div class="stats">'+statsItems.map(([v,l])=>'<div><b>'+v+'</b><small>'+l+'</small></div>').join('')+'</div>':''
+ const tracksHtml=favIds.length?'<div class="title"><h2>Любимые <em>треки</em></h2></div>'+rows(favIds.slice(0,20)):(friendLoading?'<p style="color:var(--sub)">Загружаем профиль…</p>':'<div class="friendsEmpty">'+ic('music-2')+'<b>'+(isAccepted?'Слушайте музыку вместе':'Профиль ESLL ID')+'</b><small>'+(isAccepted?'Создайте Jam-комнату и отправьте приглашение, чтобы слушать треки синхронно с '+safeName+'.':'После подтверждения заявки вы сможете приглашать друг друга в Jam-комнаты.')+'</small></div>')
+ view.innerHTML='<div class="friendBackBar"><button class="friendBackBtn" onclick="profilePane=&quot;friends&quot;;go(&quot;profile&quot;)">'+ic('chevron-left')+'К друзьям</button></div>'
+  +'<div class="profileCover"><div class="portrait">'+portraitHtml+'</div><div class="identity">'+metaRow+'<h1>'+safeName+'</h1>'+(f.bio?'<p>'+esc(f.bio)+'</p>':'')+'<div class="profileButtons">'+buttons+'</div></div></div>'
+  +statsHtml+tracksHtml
+}
 function accountBlock(){
  if(accountBusy)return '<p>Загружаем профиль…</p>'
  const me=accountData?.profile,links=accountData?.links||[]
@@ -160,9 +236,9 @@ function accountBlock(){
  const friends=links.filter(x=>x.accepted)
  const outgoing=links.filter(x=>!x.accepted&&x.sender===me.code)
  const hasParty=typeof partyState==='object'&&partyState?.code
- const renderIncoming=x=>'<div class="contact incoming">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>Входящая заявка · '+esc(x.code)+'</small></span><div class="contactActions"><button class="cta" onclick="accountAction(&quot;accept&quot;,&quot;'+esc(x.code)+'&quot;)">'+ic('check')+'Принять</button>'+btn('x','Отклонить','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
- const renderFriend=x=>'<div class="contact friend">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>'+(readyEsll?'ESLL ID · Друг':'Друг')+'</small></span><div class="contactActions"><button class="nav" data-name="'+esc(x.name)+'" onclick="inviteFriendToJam(this.dataset.name)">'+ic('radio')+'Слушать вместе</button>'+btn('x','Убрать друга','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
- const renderOutgoing=x=>'<div class="contact outgoing">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>'+(x.expired?'Истекла · отправьте повторно':'Ожидает подтверждения')+'</small></span><div class="contactActions">'+btn('x','Отменить заявку','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
+ const renderIncoming=x=>'<div class="contact incoming"><button class="contactMain" data-code="'+esc(x.code)+'" onclick="openFriendProfile(this.dataset.code)">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>Входящая заявка · '+esc(x.code)+'</small></span></button><div class="contactActions"><button class="cta" onclick="accountAction(&quot;accept&quot;,&quot;'+esc(x.code)+'&quot;)">'+ic('check')+'Принять</button>'+btn('x','Отклонить','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
+ const renderFriend=x=>'<div class="contact friend"><button class="contactMain" data-code="'+esc(x.code)+'" onclick="openFriendProfile(this.dataset.code)">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>'+(readyEsll?'ESLL ID · Друг':'Друг')+'</small></span></button><div class="contactActions"><button class="nav" data-name="'+esc(x.name)+'" onclick="inviteFriendToJam(this.dataset.name)">'+ic('radio')+'Слушать вместе</button>'+btn('x','Убрать друга','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
+ const renderOutgoing=x=>'<div class="contact outgoing"><button class="contactMain" data-code="'+esc(x.code)+'" onclick="openFriendProfile(this.dataset.code)">'+contactAvatar(x)+'<span class="cut"><b>'+esc(x.name)+'</b><small>'+(x.expired?'Истекла · отправьте повторно':'Ожидает подтверждения')+'</small></span></button><div class="contactActions">'+btn('x','Отменить заявку','accountAction(&quot;remove&quot;,&quot;'+esc(x.code)+'&quot;)')+'</div></div>'
  return '<div class="friendCodeCard"><div><small>ВАШ КОД ДЛЯ ДРУЗЕЙ</small><strong class="friendCodeBig">'+esc(me.code)+'</strong></div><div class="chips" style="margin:0;gap:8px"><button class="cta" onclick="copyFriendCode()">'+ic('copy')+'Скопировать код</button><button onclick="inviteFriendToJam()">'+ic('radio')+(hasParty?'Скопировать Jam':'Создать Jam')+'</button></div></div>'
   +'<form class="accountForm" onsubmit="event.preventDefault();accountAction(&quot;invite&quot;,this.code.value)"><input name="code" id="friendCode" placeholder="Код друга · 12 символов" required maxlength="40"><button class="cta">Добавить</button><button type="button" class="nav" onclick="refreshFriends(false)">'+ic('refresh-cw')+'Обновить</button></form>'
   +'<small class="friendsHint">'+(readyEsll?'Друзья, лайки и параметры волны хранятся в вашем аккаунте ESLL ID и автоматически доступны на всех устройствах.':onDevice?'Для связи между ПК откройте эту вкладку на обоих устройствах с версией 1.3.0 или новее. Заявки передаются через сервер Jam и доступны для получения до 12 часов.':'Для добавления друга ему нужен доступ к этому сайту.')+'</small>'

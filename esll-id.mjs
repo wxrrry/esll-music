@@ -295,6 +295,12 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return apiCall('/api/apps/esll-music/friends',{method:'POST',body:payload})
  }
 
+ async function getFriendProfile(code){
+  const clean=String(code||'').trim().toLowerCase()
+  if(!/^[a-f0-9]{12}$/.test(clean))throw Object.assign(Error('Invalid friend code'),{status:400})
+  return apiCall('/api/apps/esll-music/friends/'+encodeURIComponent(clean))
+ }
+
  async function updateProfile(payload){
   const res=await apiCall('/api/apps/esll-music/profile',{method:'PATCH',body:payload})
   const s=readSession()
@@ -338,5 +344,5 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {buf,contentType}
  }
 
- return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,updateProfile,fetchAvatar,logout}
+ return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,getFriendProfile,updateProfile,fetchAvatar,logout}
 }

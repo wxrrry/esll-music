@@ -212,6 +212,9 @@ createServer(async(req,res)=>{
     try{result=Response.json(await esllId.pullSync())}
     catch(e){result=Response.json({error:e.message},{status:e.status||502})}
    }
+  }else if(url.pathname==='/api/esll-id/friend'&&req.method==='GET'){
+   try{result=Response.json(await esllId.getFriendProfile(url.searchParams.get('code')||''))}
+   catch(e){result=Response.json({error:e.message},{status:e.status||404})}
   }else if(url.pathname==='/api/esll-id/friends'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
    const body=await readJson(req,1000)

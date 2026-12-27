@@ -1228,3 +1228,43 @@ test('ESLL ID fetchAvatar proxies issuer images with Bearer auth and rejects oth
   await assert.rejects(client.fetchAvatar('https://evil.example/a.png'),{status:403})
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('openFriendProfile and renderFriendProfile show friend avatar, bio, code, and Jam invite',async()=>{
+ const view={innerHTML:''}
+ let curPage='profile'
+ const ctx={
+  location:{hostname:'127.0.0.1'},
+  localStorage:{},
+  page:'profile',
+  profilePane:'friends',
+  state:{user:'Алекс',fav:[],recent:[],lists:[]},
+  tracks:[],
+  partyState:{code:'AB12CD'},
+  view,
+  esc:s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+  ic:name=>'<svg data-ic="'+name+'"></svg>',
+  btn:(icon,label,click)=>'<button onclick="'+click+'">'+label+'</button>',
+  setInterval(){},
+  isEsllIdReady:()=>true,
+  esllIdStatus:{authenticated:true,issuer:'https://id.esllstudio.ru',user:{email:'alex@esllstudio.ru'}},
+  go:p=>{curPage=p;ctx.page=p},
+  draw:()=>{},
+  fetch:async()=>({ok:false}),
+  document:{hidden:false,activeElement:null,getElementById:()=>null,querySelectorAll:()=>[]}
+ }
+ runInNewContext(readFileSync('web/profile.js','utf8'),ctx)
+ runInNewContext(`accountData=${JSON.stringify({
+  profile:{code:'111122223333',name:'Алекс'},
+  links:[{code:'bbbb11112222',name:'Аня',accepted:1,sender:'111122223333',bio:'Люблю инди',avatarUrl:'/uploads/anya.png'}]
+ })}`,ctx)
+ assert.match(ctx.accountBlock(),/openFriendProfile\(this\.dataset\.code\)/)
+ await ctx.openFriendProfile('bbbb11112222')
+ assert.equal(curPage,'friend')
+ ctx.renderFriendProfile()
+ assert.match(view.innerHTML,/Аня/)
+ assert.match(view.innerHTML,/Люблю инди/)
+ assert.match(view.innerHTML,/bbbb11112222/)
+ assert.match(view.innerHTML,/\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fuploads%2Fanya\.png/)
+ assert.match(view.innerHTML,/Слушать вместе/)
+ assert.match(view.innerHTML,/К друзьям/)
+})

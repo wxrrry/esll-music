@@ -275,6 +275,7 @@ let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist();else if(page==='album')renderAlbum()
 else if(page==='home')renderHome()
 else if(page==='profile')renderProfile()
+else if(page==='friend')renderFriendProfile()
 else if(page==='settings')renderSettings()
 else if(page==='wave')view.innerHTML='<div class="title"><h2>Моя волна</h2>'+btn('refresh-cw','Обновить','loadWave(true)','dot')+'</div>'+rows(waveIds)
 

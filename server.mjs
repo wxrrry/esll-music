@@ -378,6 +378,18 @@ createServer(async (req, res) => {
         }
       }
 
+      if (url.pathname === '/api/esll-id/friend' && req.method === 'GET') {
+        const sid = getSid(req)
+        if (!sid) return sendJson(res, { error: 'Требуется вход через ESLL ID' }, 401)
+        const clean = String(url.searchParams.get('code') || '').trim().toLowerCase()
+        if (!/^[a-f0-9]{12}$/.test(clean)) return sendJson(res, { error: 'Invalid friend code' }, 400)
+        try {
+          return sendJson(res, await esllApiCall(sid, '/api/apps/esll-music/friends/' + encodeURIComponent(clean)))
+        } catch (e) {
+          return sendJson(res, { error: e.message }, e.status || 404)
+        }
+      }
+
       if (url.pathname === '/api/esll-id/friends' && req.method === 'POST') {
         const sid = getSid(req)
         if (!sid) return sendJson(res, { error: 'Требуется вход через ESLL ID' }, 401)
