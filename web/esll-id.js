@@ -220,6 +220,17 @@ async function openEsllRegister(){
  }
 }
 
+async function openEsllAccount(){
+ const fallback=esllIdStatus?.issuer||'https://id.esllstudio.ru'
+ try{
+  const r=await fetch('/api/esll-id/open-account',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+  const data=await r.json().catch(()=>({}))
+  if(!data.opened)window.open(data.url||fallback,'_blank','noopener')
+ }catch{
+  window.open(fallback,'_blank','noopener')
+ }
+}
+
 function startEsllPoll(){
  clearInterval(esllIdPollTimer)
  esllIdPollTimer=setInterval(async()=>{

@@ -191,7 +191,7 @@ side.innerHTML=[
  '<button class="brand" title="esll // music" aria-label="esll // music" onclick="go(&quot;home&quot;)">',BRAND_MARK,'</button>',
  '<div class="railGroup">',
  nav('home'),
- btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':'')),
+ btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':'')+((typeof incomingFriendRequests==='function'&&incomingFriendRequests().length)?' hasBadge':'')),
  btn('search','Поиск','findTracks()','nav'),
  btn('library','Плейлисты','library()','nav'),
  typeof partyState==='object'?btn('radio','Jam-комната','openParty()','nav '+(partyState?.code?'active':'')):'',
@@ -206,7 +206,7 @@ side.innerHTML=[
  btn('plus','Создать плейлист','createList()','nav addTile'),
  '</div>',
  '<div class="railSpacer"></div>',
- '<button class="avatar railAvatar" onclick="profile()" title="Профиль" aria-label="Профиль">А</button>'
+ '<button class="avatar railAvatar'+((typeof incomingFriendRequests==='function'&&incomingFriendRequests().length)?' hasBadge':'')+'" onclick="profile()" title="'+esc((state.user||'Профиль')+(typeof isEsllIdReady==='function'&&isEsllIdReady()?' · ESLL ID':''))+'" aria-label="Профиль">А</button>'
 ].join('')
 renderAvatar();syncNavArrows();if(typeof updateFxButton==='function')updateFxButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()

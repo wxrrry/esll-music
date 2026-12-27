@@ -117,6 +117,12 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {url,opened}
  }
 
+ function openAccount(){
+  const url=getIssuer()
+  const opened=openBrowser(url)
+  return {url,opened}
+ }
+
  async function exchangeToken(body){
   const form=new URLSearchParams(body)
   const r=await fetch(`${getIssuer()}/oauth/token`,{
@@ -281,5 +287,5 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {ok:true}
  }
 
- return {getStatus,startAuth,openRegister,handleCallback,pullSync,pushSync,friendAction,updateProfile,logout}
+ return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,updateProfile,logout}
 }

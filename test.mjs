@@ -933,3 +933,49 @@ test('openExternalUrl on Windows uses rundll32 instead of cmd start so & in OAut
  assert.doesNotMatch(src,/spawn\(\s*'cmd'\s*,\s*\[\s*'\/c'\s*,\s*'start'/)
  assert.match(src,/spawn\(\s*'rundll32'\s*,\s*\[\s*'url\.dll,FileProtocolHandler'/)
 })
+
+test('ESLL ID openAccount opens issuer and profile friends hub separates incoming, friends, and outgoing',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-id-acc-'))
+ let opened=''
+ try{
+  const client=createEsllIdClient({dataDir:dir,issuer:'https://id.esllstudio.ru',openBrowser:u=>{opened=u;return true}})
+  const res=client.openAccount()
+  assert.equal(res.url,'https://id.esllstudio.ru')
+  assert.equal(res.opened,true)
+  assert.equal(opened,'https://id.esllstudio.ru')
+ }finally{rmSync(dir,{recursive:true,force:true})}
+ const ctx={
+  location:{hostname:'127.0.0.1'},
+  localStorage:{},
+  page:'profile',
+  profilePane:'friends',
+  state:{user:'Алекс',fav:[],recent:[],lists:[]},
+  tracks:[],
+  partyState:{code:'AB12CD'},
+  esc:s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+  ic:name=>'<svg data-ic="'+name+'"></svg>',
+  btn:(icon,label,click)=>'<button onclick="'+click+'">'+label+'</button>',
+  setInterval(){},
+  isEsllIdReady:()=>true,
+  esllIdStatus:{authenticated:true,user:{email:'alex@esllstudio.ru'}},
+  document:{hidden:false,activeElement:null,getElementById:()=>null,querySelectorAll:()=>[]}
+ }
+ runInNewContext(readFileSync('web/profile.js','utf8'),ctx)
+ runInNewContext(`accountData=${JSON.stringify({
+  profile:{code:'111122223333',name:'Алекс',bio:''},
+  links:[
+   {code:'aaaa11112222',name:'Входящий',accepted:0,sender:'aaaa11112222'},
+   {code:'bbbb11112222',name:'Друг Один',accepted:1,sender:'111122223333'},
+   {code:'cccc11112222',name:'Исходящий',accepted:0,sender:'111122223333'}
+  ]
+ })}`,ctx)
+ assert.equal(ctx.incomingFriendRequests().length,1)
+ assert.equal(ctx.incomingFriendRequests()[0].code,'aaaa11112222')
+ const html=ctx.accountBlock()
+ assert.match(html,/Входящие заявки \(1\)/)
+ assert.match(html,/Мои друзья \(1\)/)
+ assert.match(html,/Исходящие заявки \(1\)/)
+ assert.match(html,/Слушать вместе/)
+ assert.match(html,/111122223333/)
+ assert.match(html,/Скопировать Jam/)
+})

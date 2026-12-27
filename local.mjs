@@ -181,6 +181,9 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/esll-id/open-register'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
    result=Response.json(esllId.openRegister())
+  }else if(url.pathname==='/api/esll-id/open-account'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+   result=Response.json(esllId.openAccount())
   }else if(url.pathname==='/api/esll-id/sync'){
    if(req.method==='POST'){
     if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
