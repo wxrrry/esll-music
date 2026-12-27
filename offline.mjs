@@ -4,6 +4,7 @@ import {join} from 'node:path'
 
 const DEFAULT_DIR=new URL('./private-data/offline',import.meta.url).pathname
 const MAX_BYTES=40*1024*1024
+const MAX_COVER_BYTES=5*1024*1024
 const SAFE_ID=/^[a-f0-9]{16}$/
 
 export function isTrustedAudioUrl(raw){
@@ -17,7 +18,6 @@ export function isTrustedAudioUrl(raw){
 }
 
 function normalizeDir(dir){
- // On Windows file URL pathname can start with /C:/
  if(process.platform==='win32'&&/^\/[a-zA-Z]:\//.test(dir))return dir.slice(1)
  return dir
 }
@@ -49,7 +49,11 @@ export function offlineIdForKey(key){
 
 export function listOffline(dir=DEFAULT_DIR){
  const base=ensureDir(dir)
- return readIndex(dir).filter(it=>SAFE_ID.test(it.id)&&existsSync(join(base,it.id+'.bin')))
+ return readIndex(dir).filter(it=>SAFE_ID.test(it.id)&&existsSync(join(base,it.id+'.bin'))).map(it=>({
+  ...it,
+  hasCover:existsSync(join(base,it.id+'.img')),
+  hasLyrics:existsSync(join(base,it.id+'.lrc.json'))
+ }))
 }
 
 export async function saveOffline(meta,dir=DEFAULT_DIR){
@@ -60,7 +64,7 @@ export async function saveOffline(meta,dir=DEFAULT_DIR){
  const id=offlineIdForKey(key)
  const base=ensureDir(dir)
  const r=await fetch(url,{
-  headers:{'User-Agent':'esll-music/0.6.0'},
+  headers:{'User-Agent':'esll-music/0.7.0'},
   signal:AbortSignal.timeout(30000)
  })
  if(!r.ok)throw Error('Не удалось скачать аудио ('+r.status+')')
@@ -69,8 +73,39 @@ export async function saveOffline(meta,dir=DEFAULT_DIR){
  const buf=Buffer.from(await r.arrayBuffer())
  if(buf.length<2048)throw Error('Некорректный аудиофайл')
  if(buf.length>MAX_BYTES)throw Error('Файл слишком большой (макс. 40 МБ)')
- const file=join(base,id+'.bin')
- writeFileSync(file,buf)
+ writeFileSync(join(base,id+'.bin'),buf)
+
+ // Best-effort cover download
+ let hasCover=false,coverMime='image/jpeg'
+ const coverUrl=typeof meta?.cover==='string'&&isTrustedAudioUrl(meta.cover)?meta.cover:''
+ if(coverUrl){
+  try{
+   const cr=await fetch(coverUrl,{headers:{'User-Agent':'esll-music/0.7.0'},signal:AbortSignal.timeout(8000)})
+   if(cr.ok){
+    const cbuf=Buffer.from(await cr.arrayBuffer())
+    const ct=String(cr.headers.get('content-type')||'image/jpeg').split(';')[0].trim()
+    if(cbuf.length>256&&cbuf.length<=MAX_COVER_BYTES&&ct.startsWith('image/')){
+     writeFileSync(join(base,id+'.img'),cbuf)
+     hasCover=true;coverMime=ct
+    }
+   }
+  }catch{}
+ }
+
+ // Best-effort lyrics save
+ let hasLyrics=false
+ if(meta?.lyrics&&(meta.lyrics.synced||meta.lyrics.text)){
+  try{
+   const payload={
+    synced:String(meta.lyrics.synced||'').slice(0,120000),
+    text:String(meta.lyrics.text||'').slice(0,120000),
+    source:String(meta.lyrics.source||'Офлайн-текст').slice(0,64)
+   }
+   writeFileSync(join(base,id+'.lrc.json'),JSON.stringify(payload))
+   hasLyrics=true
+  }catch{}
+ }
+
  const mime=String(r.headers.get('content-type')||'audio/mpeg').split(';')[0].trim()
  const entry={
   id,
@@ -78,7 +113,10 @@ export async function saveOffline(meta,dir=DEFAULT_DIR){
   name:String(meta?.name||'Трек').slice(0,160),
   artist:String(meta?.artist||'').slice(0,160),
   album:String(meta?.album||'').slice(0,160),
-  cover:typeof meta?.cover==='string'&&meta.cover.startsWith('https://')?meta.cover.slice(0,512):'',
+  cover:coverUrl.slice(0,512),
+  coverMime:hasCover?coverMime:'',
+  hasCover,
+  hasLyrics,
   d:Math.max(0,Math.floor(Number(meta?.d)||0)),
   size:buf.length,
   mime:mime.startsWith('audio/')?mime:'audio/mpeg',
@@ -93,8 +131,10 @@ export async function saveOffline(meta,dir=DEFAULT_DIR){
 export function removeOffline(id,dir=DEFAULT_DIR){
  if(!SAFE_ID.test(String(id||'')))return false
  const base=ensureDir(dir)
- const file=join(base,id+'.bin')
- if(existsSync(file))try{unlinkSync(file)}catch{}
+ for(const ext of ['.bin','.img','.lrc.json']){
+  const file=join(base,id+ext)
+  if(existsSync(file))try{unlinkSync(file)}catch{}
+ }
  const items=readIndex(dir)
  const next=items.filter(it=>it.id!==id)
  writeIndex(dir,next)
@@ -109,4 +149,21 @@ export function getOfflineFile(id,dir=DEFAULT_DIR){
  const item=readIndex(dir).find(it=>it.id===id)
  const size=statSync(file).size
  return {file,size,mime:item?.mime||'audio/mpeg',stream:(opts)=>createReadStream(file,opts)}
+}
+
+export function getOfflineCover(id,dir=DEFAULT_DIR){
+ if(!SAFE_ID.test(String(id||'')))return null
+ const base=ensureDir(dir)
+ const file=join(base,id+'.img')
+ if(!existsSync(file))return null
+ const item=readIndex(dir).find(it=>it.id===id)
+ return {buf:readFileSync(file),mime:item?.coverMime||'image/jpeg'}
+}
+
+export function getOfflineLyrics(id,dir=DEFAULT_DIR){
+ if(!SAFE_ID.test(String(id||'')))return null
+ const base=ensureDir(dir)
+ const file=join(base,id+'.lrc.json')
+ if(!existsSync(file))return null
+ try{return JSON.parse(readFileSync(file,'utf8'))}catch{return null}
 }

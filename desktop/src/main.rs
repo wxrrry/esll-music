@@ -43,6 +43,43 @@ fn database(path:&str)->rusqlite::Result<Connection>{
 }
 struct Catalog(Child);
 impl Drop for Catalog{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+#[cfg(feature="desktop")]
+fn load_window_state()->Option<(f64,f64,Option<(f64,f64)>,bool)>{
+    let raw=std::fs::read_to_string("private-data/window.json").ok()?;
+    let v:Value=serde_json::from_str(&raw).ok()?;
+    let w=v["width"].as_f64()?.clamp(860.,4096.);
+    let h=v["height"].as_f64()?.clamp(560.,2160.);
+    let pos=match (v["x"].as_f64(),v["y"].as_f64()){
+        (Some(x),Some(y)) if x>-4000. && y>-4000. && x<8000. && y<4000. => Some((x,y)),
+        _ => None,
+    };
+    let maximized=v["maximized"].as_bool().unwrap_or(false);
+    Some((w,h,pos,maximized))
+}
+#[cfg(feature="desktop")]
+fn save_window_state(win:&tauri::WebviewWindow){
+    let maximized=win.is_maximized().unwrap_or(false);
+    if maximized{
+        let prev=std::fs::read_to_string("private-data/window.json").ok()
+            .and_then(|s|serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or_else(||json!({"width":1240.0,"height":800.0}));
+        let out=json!({"width":prev["width"],"height":prev["height"],"x":prev["x"],"y":prev["y"],"maximized":true});
+        let _=std::fs::write("private-data/window.json",out.to_string());
+        return;
+    }
+    let scale=win.scale_factor().unwrap_or(1.0);
+    let Ok(size)=win.inner_size() else{return};
+    let w=(size.width as f64)/scale;
+    let h=(size.height as f64)/scale;
+    if w<860. || h<560. {return}
+    let pos=win.outer_position().ok();
+    let mut out=json!({"width":w.round(),"height":h.round(),"maximized":false});
+    if let Some(p)=pos{
+        out["x"]=json!(p.x as f64);
+        out["y"]=json!(p.y as f64);
+    }
+    let _=std::fs::write("private-data/window.json",out.to_string());
+}
 fn main(){
     let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
     if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
@@ -104,8 +141,26 @@ fn main(){
     println!("{url}");
     #[cfg(feature="desktop")]
     tauri::Builder::default().setup(move|app|{
-        let window=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
-            .title("esll // music").decorations(false).inner_size(1240.,800.).min_inner_size(860.,560.).build()?;
+        let saved=load_window_state();
+        let (init_w,init_h)=saved.as_ref().map(|s|(s.0,s.1)).unwrap_or((1240.,800.));
+        let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
+            .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(860.,560.);
+        if let Some((_,_,Some((x,y)),_))=saved{
+            builder=builder.position(x,y);
+        }
+        if let Some((_,_,_,true))=saved{
+            builder=builder.maximized(true);
+        }
+        let window=builder.build()?;
+        let win_ev=window.clone();
+        window.on_window_event(move|event|{
+            match event{
+                tauri::WindowEvent::Resized(_)|tauri::WindowEvent::Moved(_)|tauri::WindowEvent::CloseRequested{..}=>{
+                    save_window_state(&win_ev);
+                }
+                _=>{}
+            }
+        });
         if let Ok(mut slot)=win_slot.lock(){*slot=Some(window.clone());}
         #[cfg(windows)]
         if let Err(e)=media::install(window){eprintln!("Windows media controls: {e}");}

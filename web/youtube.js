@@ -62,7 +62,8 @@ async function playYouTube(i,t,token){
     clearTimeout(clockTimer);starting=false;onlineState(false);tick();draw()
    }else if(data===0){
     onlineState(false)
-    if(repeat){player.seekTo(0,true);player.playVideo()}else advanceQueue()
+    const rm=typeof repeatMode==='function'?repeatMode():(repeat?'one':'off')
+    if(rm==='one'){player.seekTo(0,true);player.playVideo()}else advanceQueue()
    }
   }
   clockTimer=setTimeout(fail,14000)

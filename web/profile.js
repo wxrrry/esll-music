@@ -7,7 +7,35 @@ async function profileApi(payload,restore=false){
  const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка сервера')
  return data
 }
-let accountData=null,accountBusy=false,profilePane='library',settingsPane='look',accountProblem=''
+let accountData=null,accountBusy=false,profilePane='library',settingsPane='look',accountProblem='',autostartInfo={supported:false,enabled:false}
+async function loadAutostart(){
+ try{
+  const r=await fetch('/api/autostart',{cache:'no-store'})
+  if(r.headers.get('content-type')?.includes('json')){autostartInfo=await r.json();if(page==='settings')draw()}
+ }catch{}
+}
+async function toggleAutostart(){
+ try{
+  const r=await fetch('/api/autostart',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!autostartInfo.enabled})})
+  autostartInfo=await r.json();draw()
+  notice(autostartInfo.enabled?'Автозапуск с Windows включён':'Автозапуск с Windows выключен')
+ }catch{notice('Не удалось изменить автозапуск')}
+}
+function renderStatsBlock(){
+ const st=state.stats||{seconds:0,artists:{},tracks:{},genres:{}}
+ const secs=st.seconds||0
+ const hours=Math.floor(secs/3600),mins=Math.floor((secs%3600)/60)
+ const timeLabel=hours?hours+' ч '+mins+' мин':mins+' мин'
+ const topArtists=Object.entries(st.artists||{}).sort((a,b)=>b[1]-a[1]).slice(0,5)
+ const topTracks=Object.entries(st.tracks||{}).sort((a,b)=>b[1]-a[1]).slice(0,5)
+ const topGenres=Object.entries(st.genres||{}).sort((a,b)=>b[1]-a[1]).slice(0,5)
+ const maxA=topArtists[0]?.[1]||1
+ const maxG=topGenres[0]?.[1]||1
+ return '<div class="statsSummary"><div class="statBox"><b>'+timeLabel+'</b><small>Время прослушивания</small></div><div class="statBox"><b>'+(state.count??state.recent.length)+'</b><small>Прослушиваний</small></div><div class="statBox"><b>'+Object.keys(st.artists||{}).length+'</b><small>Исполнителей</small></div></div>'
+  +(topArtists.length?'<div class="title"><h2>Топ <em>исполнителей</em></h2></div><div class="statBars">'+topArtists.map(([n,c])=>'<div class="statBar"><span><b>'+esc(n)+'</b><small>'+c+'</small></span><i style="width:'+Math.round(c/maxA*100)+'%"></i></div>').join('')+'</div>':'<p style="color:var(--sub)">Послушайте несколько треков, чтобы увидеть вашу статистику.</p>')
+  +(topTracks.length?'<div class="title"><h2>Топ <em>треков</em></h2></div><div class="statBars">'+topTracks.map(([n,c])=>'<div class="statBar"><span><b>'+esc(n)+'</b><small>'+c+'</small></span></div>').join('')+'</div>':'')
+  +(topGenres.length?'<div class="title"><h2>Любимые <em>жанры</em></h2></div><div class="statBars">'+topGenres.map(([n,c])=>'<div class="statBar"><span><b>'+esc(n)+'</b><small>'+c+'</small></span><i style="width:'+Math.round(c/maxG*100)+'%"></i></div>').join('')+'</div>':'')
+}
 const portrait=()=>localStorage.esllPortrait?.startsWith('data:image/')?'<img alt="" src="'+esc(localStorage.esllPortrait)+'">':esc(state.user.trim().slice(0,1).toUpperCase())
 function renderAvatar(){document.querySelectorAll('.avatar').forEach(el=>el.innerHTML=portrait())}
 async function getAccount(){
@@ -30,8 +58,8 @@ function renderProfile(){
  const names=new Map()
  for(const i of [...state.fav,...state.recent]){const a=artistOf(tracks[i]);if(!a||!tracks[i].source)continue;const item=names.get(a)||{i,n:0};item.n+=state.fav.includes(i)?2:1;if(tracks[i].cover||resolved(i)?.cover)item.i=i;names.set(a,item)}
  const artists=[...names.values()].sort((a,b)=>b.n-a.n).slice(0,5)
- const content=profilePane==='friends'?accountBlock():'<div class="title"><h2>Плейлисты</h2>'+btn('list-plus','Импорт','importBox()','dot')+btn('plus','Создать плейлист','createList()','dot')+'</div><div class="myLists">'+state.lists.map(([name,i,...rest],k)=>'<button onclick="go('+k+')">'+art(i)+'<span class="cut"><b>'+esc(name)+'</b><small>Треков · '+(i===undefined?0:rest.length+1)+'</small></span></button>').join('')+'<button onclick="createList()"><span class="createArt">'+ic('plus')+'</span>Новый плейлист</button></div>'+(artists.length?'<div class="title"><h2>Часто слушаете</h2></div><div class="artists">'+artists.map(({i})=>'<button onclick="artistPage('+i+')">'+art(i)+'<b>'+esc(tracks[i].artist)+'</b></button>').join('')+'</div>':'')+'<div class="title"><h2>Избранное</h2><button onclick="go(&quot;fav&quot;)">Все треки</button></div>'+rows(state.fav.slice(0,6))
- view.innerHTML='<div class="profileCover"><div class="portrait">'+portrait()+'</div><div class="identity"><small>МОЙ ПРОФИЛЬ</small><h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки</button></div>'+content
+ const content=profilePane==='stats'?renderStatsBlock():profilePane==='friends'?accountBlock():'<div class="title"><h2>Плейлисты</h2>'+btn('list-plus','Импорт','importBox()','dot')+btn('plus','Создать плейлист','createList()','dot')+'</div><div class="myLists">'+state.lists.map(([name,i,...rest],k)=>'<button onclick="go('+k+')">'+playlistArt(name,i)+'<span class="cut"><b>'+esc(name)+'</b><small>Треков · '+(i===undefined?0:rest.length+1)+'</small></span></button>').join('')+'<button onclick="createList()"><span class="createArt">'+ic('plus')+'</span>Новый плейлист</button></div>'+(artists.length?'<div class="title"><h2>Часто слушаете</h2></div><div class="artists">'+artists.map(({i})=>'<button onclick="artistPage('+i+')">'+art(i)+'<b>'+esc(tracks[i].artist)+'</b></button>').join('')+'</div>':'')+'<div class="title"><h2>Избранное</h2><button onclick="go(&quot;fav&quot;)">Все треки</button></div>'+rows(state.fav.slice(0,6))
+ view.innerHTML='<div class="profileCover"><div class="portrait">'+portrait()+'</div><div class="identity"><small>МОЙ ПРОФИЛЬ</small><h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='stats'?'selected':'')+'" onclick="switchProfile(&quot;stats&quot;)">Итоги</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки</button></div>'+content
 }
 let newPhoto
 function editProfile(){
@@ -56,7 +84,7 @@ async function updateProfile(form){
 async function copyFriendCode(){try{await navigator.clipboard.writeText(accountData.profile.code);notice('Код скопирован')}catch{notice(accountData.profile.code)}}
 function registerName(){accountAction('register',state.user)}
 function showSetting(key){settingsPane=key;draw()}
-function settings(){settingsPane='look';go('settings');getAccount()}
+function settings(){settingsPane='look';go('settings');getAccount();loadAutostart()}
 function textSettings(){settingsPane='text';go('settings')}
 function applyAppearance(){
  const css=document.body.style
@@ -77,7 +105,7 @@ function renderSettings(){
  const tabs=[['look','palette','Оформление'],['play','audio-lines','Воспроизведение'],['text','mic-2','Тексты песен'],['privacy','database','Медиатека'],['keys','keyboard','Клавиши']]
  const me=accountData?.profile
  const content={
- look:settingRow('Акцент','Кнопки, волна и активные строки','<div class="colors">'+['#ff3549','#ff792c','#af7aff','#7ddfb3','#75baff'].map((c,k)=>'<button aria-label="'+['Красный','Оранжевый','Фиолетовый','Мятный','Голубой'][k]+'" style="background:'+c+'" onclick="setAccent(&quot;'+c+'&quot;)">'+((state.accent||'#ff3549')===c?ic('check'):'')+'</button>').join('')+'</div>')+pref('still','Анимация волны','Движение во время воспроизведения',true)+pref('compact','Компактный список','Больше треков на одном экране')+settingRow('Профиль','Имя, фотография и описание','<button onclick="editProfile()">Изменить</button>')+(typeof updateSettings==='function'?updateSettings():''),
+ look:settingRow('Акцент','Кнопки, волна и активные строки','<div class="colors">'+['#ff3549','#ff792c','#af7aff','#7ddfb3','#75baff'].map((c,k)=>'<button aria-label="'+['Красный','Оранжевый','Фиолетовый','Мятный','Голубой'][k]+'" style="background:'+c+'" onclick="setAccent(&quot;'+c+'&quot;)">'+((state.accent||'#ff3549')===c?ic('check'):'')+'</button>').join('')+'</div>')+pref('still','Анимация волны','Движение во время воспроизведения',true)+pref('compact','Компактный список','Больше треков на одном экране')+(autostartInfo.supported?'<div class="setting"><div><b>Автозапуск с Windows</b><small>Запускать esll // music при входе в систему</small></div><button class="switch '+(autostartInfo.enabled?'checked':'')+'" role="switch" aria-checked="'+autostartInfo.enabled+'" onclick="toggleAutostart()"><i></i></button></div>':'')+settingRow('Профиль','Имя, фотография и описание','<button onclick="editProfile()">Изменить</button>')+(typeof updateSettings==='function'?updateSettings():''),
  play:discordSettings()+settingRow('Звук, скорость и эквалайзер','0.8×–2.0×, Slowed + Reverb, Nightcore и 10-полосный EQ','<button onclick="openAudioFx()">Открыть</button>')+settingRow('Кроссфейд переходов','Плавное затухание между треками','<div class="chips">'+[0,2,4,6,8,10].map(s=>'<button class="'+((Number(state.crossfade)||0)===s?'selected':'')+'" onclick="setCrossfade('+s+')">'+(s?s+'с':'Выкл')+'</button>').join('')+'</div>')+pref('autoResume','Автопродолжение при запуске','Автоматически запускать последний трек с сохранённой позиции')+pref('reactiveWave','Живая волна под частоты','Пульсация волны и подсветки в такт музыке (локальные, офлайн и Audius)',true)+pref('audioOnly','Без видео','Исключить YouTube из поиска и автоматического подбора при следующем запуске трека')+pref('noClips','Фрагменты','Если полной записи нет, воспроизводить доступный отрывок',true)+pref('noAutoplay','Автопереход','Включать следующий трек после завершения',true)+settingRow('Моя волна','Характер, настроение, язык и занятие','<button onclick="tune()">Настроить</button>')+settingRow('Таймер сна',sleepAt>Date.now()?'Осталось минут · '+Math.ceil((sleepAt-Date.now())/60000):'Приостановить музыку через заданное время','<div class="chips">'+[15,30,60,0].map(m=>'<button onclick="setSleep('+m+')">'+(m?m+' мин':'Выкл.')+'</button>').join('')+'</div>'),
  text:'<div class="wordSample">Музыка в каждом слове</div>'+settingRow('Размер шрифта','Для полноэкранного текста','<div class="chips">'+[22,26,30,36,42].map(n=>'<button class="'+((state.wordsSize||30)===n?'selected':'')+'" onclick="preference(&quot;wordsSize&quot;,'+n+')">'+n+'</button>').join('')+'</div>')+pref('boldWords','Жирный шрифт','Выделить слова более плотным начертанием')+pref('centerWords','По центру','Выровнять строки по центру')+pref('manualScroll','Автопрокрутка','Следовать за исполнением песни',true)+settingRow('Текущий трек','Поддерживаются синхронные .lrc и обычные .txt','<button onclick="expand()">К тексту</button>'),
  privacy:pref('disableFileCovers','Обложки локальных файлов','Если файл без картинки, искать её по названию и исполнителю',true)+pref('noHistory','История поиска','Сохранять поисковые запросы на устройстве',true)+pref('noPlays','История прослушивания','Использовать прослушанные треки в волне',true)+settingRow('Поисковые запросы','Удалить список недавних поисков','<button onclick="removeHistory();notice(&quot;История очищена&quot;)">Очистить</button>')+settingRow('Резервная копия',me?.saved?'Сохранено '+new Date(me.saved).toLocaleString('ru'):'Плейлисты, избранное и история без аудиофайлов',me?'<div class="chips"><button onclick="backup()">Сохранить</button>'+(me.saved?'<button onclick="restoreLibrary()">Объединить</button>':'')+'</div>':'<button onclick="registerName()">Создать профиль</button>'),

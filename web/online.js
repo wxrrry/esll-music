@@ -393,7 +393,7 @@ async function playOnline(i){
   updateTime(e.currentPosition/1000,tracks[i].d||e.currentPosition/e.relativePosition/1000)
  }
  w.bind(ev.PLAY_PROGRESS,progress)
- w.bind(ev.FINISH,()=>{if(valid()){if(repeat){w.seekTo(0);w.play()}else advanceQueue()}})
+ w.bind(ev.FINISH,()=>{if(valid()){const rm=typeof repeatMode==='function'?repeatMode():(repeat?'one':'off');if(rm==='one'){w.seekTo(0);w.play()}else advanceQueue()}})
  w.bind(ev.ERROR,fail)
  }catch{fail()}
 }

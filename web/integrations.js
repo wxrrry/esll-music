@@ -34,7 +34,8 @@ function refreshIntegration(force=false){
  const dur=(usingAudio()&&Number.isFinite(audio.duration)&&audio.duration>0)?audio.duration:(t?.d||0)
  const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*dur/1000)
  const url=ver&&ver.source&&(ver.link||ver.ref)?original(ver):''
- const key=JSON.stringify([id,playing,cover,app,Math.round(dur),url,state.discordShowPaused!==false])
+ const pInfo=typeof partyInfo==='function'?partyInfo():undefined
+ const key=JSON.stringify([id,playing,cover,app,Math.round(dur),url,state.discordShowPaused!==false,pInfo?.code||'',pInfo?.size||0])
  if(!force&&key===lastActivity)return
  lastActivity=key
  if(t&&navigator.mediaSession){
@@ -56,7 +57,8 @@ function refreshIntegration(force=false){
   showPaused:state.discordShowPaused!==false,
   discordId:app,
   position:Number.isFinite(pos)?pos:0,
-  duration:Number.isFinite(dur)?dur:0
+  duration:Number.isFinite(dur)?dur:0,
+  party:pInfo
  }
  fetch('/api/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  .then(r=>r.json()).then(r=>{
@@ -151,7 +153,7 @@ async function installUpdate(){
  }
 }
 function updateSettings(){
- const ver=updateInfo?.current||'0.6.3'
+ const ver=updateInfo?.current||'0.7.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

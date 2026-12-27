@@ -303,7 +303,7 @@ test('Discord Application ID задан по умолчанию и скорос�
  const app=readFileSync('web/app.js','utf8')
  assert.doesNotMatch(app,/class="brand"[^>]*>esll/)
  const fx=readFileSync('web/audiofx.js','utf8')
- const ctx={state:{},audio:{addEventListener(){}},window:{addEventListener(){}},document:{getElementById:()=>null,querySelectorAll:()=>[]},save(){},esc:s=>s,ic:()=>'',modal(){},pop:{open:false}}
+ const ctx={state:{},audio:{addEventListener(){}},window:{addEventListener(){}},document:{getElementById:()=>null,querySelectorAll:()=>[]},save(){},esc:s=>s,ic:()=>'',modal(){},pop:{open:false},setInterval(){},clearInterval(){}}
  runInNewContext(fx,ctx)
  assert.equal(ctx.clampSpeed(0.2),0.8)
  assert.equal(ctx.clampSpeed(3.5),2)
@@ -392,4 +392,53 @@ test('Анимация текста разбивает строки LRC и enhan
  const enh=ctx.parseSyncedLines('[00:05.00]<00:05.00>Раз <00:05.50>два <00:06.10>три',10)
  assert.equal(enh[0].words.length,3)
  assert.equal(enh[0].words[1].s,5.5)
+})
+
+import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom} from './party.mjs'
+test('Jam-комната создаётся, синхронизирует трек, пускает участников и передаётся в Discord party',()=>{
+ const room=createRoom('Алекс')
+ assert.equal(room.code.length,6)
+ const joined=joinRoom(room.code,'Мария')
+ assert.equal(joined.size,2)
+ const synced=syncRoom(room.code,{playing:true,position:12,duration:200,track:{key:'sc:1',source:'sc',name:'Song',artist:'Artist',d:200}})
+ assert.equal(synced.playing,true)
+ assert.equal(synced.track.name,'Song')
+ const fetched=getRoom(room.code)
+ assert.equal(fetched.size,2)
+ const act=activity({title:'Song',artist:'Artist',playing:true,party:{code:room.code,size:fetched.size}})
+ assert.deepEqual(act.party,{id:'esll-'+room.code,size:[2,10]})
+ assert.equal(act.assets.small_text,'Jam · '+room.code)
+ assert.equal(leaveRoom(room.code,'Мария'),true)
+ assert.equal(getRoom(room.code).size,1)
+ assert.equal(leaveRoom(room.code,'Алекс'),true)
+ assert.equal(getRoom(room.code),null)
+})
+
+import {getOfflineLyrics,getOfflineCover} from './offline.mjs'
+test('Офлайн-кэш хранит и очищает тексты, а AudioFX ограничивает баланс L/R и режим 8D',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-off2-'))
+ try{
+  const id=offlineIdForKey('au:999')
+  writeFileSync(join(dir,id+'.bin'),Buffer.alloc(4096))
+  writeFileSync(join(dir,id+'.img'),Buffer.alloc(512))
+  writeFileSync(join(dir,id+'.lrc.json'),JSON.stringify({synced:'[00:01.00] Тест',text:'',source:'LRCLIB'}))
+  writeFileSync(join(dir,'index.json'),JSON.stringify([{id,key:'au:999',name:'T',artist:'A',coverMime:'image/png',size:4096}]))
+  assert.equal(getOfflineLyrics(id,dir).source,'LRCLIB')
+  assert.equal(getOfflineCover(id,dir).mime,'image/png')
+  assert.equal(listOffline(dir)[0].hasLyrics,true)
+  assert.equal(listOffline(dir)[0].hasCover,true)
+  assert.equal(removeOffline(id,dir),true)
+  assert.equal(getOfflineLyrics(id,dir),null)
+  assert.equal(getOfflineCover(id,dir),null)
+ }finally{rmSync(dir,{recursive:true,force:true})}
+ const fx=readFileSync('web/audiofx.js','utf8')
+ const ctx={state:{},audio:{addEventListener(){}},window:{addEventListener(){}},document:{getElementById:()=>null,querySelectorAll:()=>[]},save(){},esc:s=>s,ic:()=>'',modal(){},pop:{open:false},setInterval(){},clearInterval(){}}
+ runInNewContext(fx,ctx)
+ assert.equal(ctx.clampPan(-3),-1)
+ assert.equal(ctx.clampPan(2.5),1)
+ assert.equal(ctx.clampPan(0.35),0.35)
+ ctx.setFxMode('audio8d')
+ assert.equal(ctx.state.mode8d,true)
+ ctx.toggleNormalize()
+ assert.equal(ctx.state.normalize,true)
 })

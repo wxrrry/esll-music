@@ -10,13 +10,19 @@ const EQ_PRESETS={
  night:{name:'Ночной',gains:[3,2,1,0,-1,0,1,0,-1.5,-2.5]}
 }
 const FX_MODES={
- normal:{name:'Обычный',speed:1,preserve:true,reverb:0,preset:'flat'},
- slowed:{name:'Slowed + Reverb',speed:0.85,preserve:false,reverb:0.42,preset:'bass'},
- nightcore:{name:'Nightcore',speed:1.25,preserve:false,reverb:0.08,preset:'electronic'},
- speedup:{name:'Speed Up',speed:1.3,preserve:true,reverb:0,preset:'flat'}
+ normal:{name:'Обычный',speed:1,preserve:true,reverb:0,preset:'flat',mode8d:false},
+ slowed:{name:'Slowed + Reverb',speed:0.85,preserve:false,reverb:0.42,preset:'bass',mode8d:false},
+ nightcore:{name:'Nightcore',speed:1.25,preserve:false,reverb:0.08,preset:'electronic',mode8d:false},
+ speedup:{name:'Speed Up',speed:1.3,preserve:true,reverb:0,preset:'flat',mode8d:false},
+ audio8d:{name:'8D Audio',speed:1,preserve:true,reverb:0.22,preset:'flat',mode8d:true}
 }
-let eqCtx=null,eqSource=null,eqFilters=[],dryGain=null,wetGain=null,convolver=null,analyser=null,analyserData=null,eqFailed=false,fadeTimer=null,userVolumeBeforeFade=null,crossfadeActive=false
+let eqCtx=null,eqSource=null,eqFilters=[],dryGain=null,wetGain=null,convolver=null,compressor=null,panner=null,analyser=null,analyserData=null,eqFailed=false,fadeTimer=null,userVolumeBeforeFade=null,crossfadeActive=false,pan8dTimer=null,pan8dPhase=0
 function isCrossfading(){return crossfadeActive}
+function clampPan(v){
+ const n=Number(v)
+ if(!Number.isFinite(n))return 0
+ return Math.round(Math.min(1,Math.max(-1,n))*100)/100
+}
 
 function clampSpeed(v){
  const n=Number(v)
@@ -38,7 +44,7 @@ function getEqGains(){
  return state.eqGains.map(v=>Math.max(-12,Math.min(12,Number(v)||0)))
 }
 function fxActive(){
- return Math.abs(clampSpeed(state.speed??1)-1)>0.005||clampReverb(state.reverb??0)>0.01||!!state.eqEnabled
+ return Math.abs(clampSpeed(state.speed??1)-1)>0.005||clampReverb(state.reverb??0)>0.01||!!state.eqEnabled||!!state.normalize||!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.02
 }
 function eqCanProcessUrl(src){
  if(!src)return false
@@ -110,6 +116,13 @@ function ensureEqGraph(){
   wetGain=eqCtx.createGain()
   convolver=eqCtx.createConvolver()
   convolver.buffer=createReverbIR(eqCtx)
+  compressor=eqCtx.createDynamicsCompressor()
+  compressor.threshold.value=-20
+  compressor.knee.value=18
+  compressor.ratio.value=1
+  compressor.attack.value=0.01
+  compressor.release.value=0.18
+  panner=eqCtx.createStereoPanner?eqCtx.createStereoPanner():null
   analyser=eqCtx.createAnalyser()
   analyser.fftSize=128
   analyser.smoothingTimeConstant=0.82
@@ -120,8 +133,10 @@ function ensureEqGraph(){
   node.connect(dryGain)
   node.connect(convolver)
   convolver.connect(wetGain)
-  dryGain.connect(analyser)
-  wetGain.connect(analyser)
+  dryGain.connect(compressor)
+  wetGain.connect(compressor)
+  if(panner){compressor.connect(panner);panner.connect(analyser)}
+  else compressor.connect(analyser)
   analyser.connect(eqCtx.destination)
   return true
  }catch(e){
@@ -141,17 +156,65 @@ function applyReverb(){
  }
  updateFxButton()
 }
+function applyNormalize(){
+ if(state.normalize&&ensureEqGraph()){
+  if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
+ }
+ if(compressor){
+  compressor.threshold.value=state.normalize?-22:0
+  compressor.ratio.value=state.normalize?4.5:1
+  compressor.knee.value=state.normalize?22:0
+ }
+ updateFxButton()
+}
+function applyPan(){
+ clearInterval(pan8dTimer);pan8dTimer=null
+ const need=!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.01
+ if(need&&ensureEqGraph()){
+  if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
+ }
+ if(!panner)return updateFxButton()
+ if(state.mode8d){
+  pan8dTimer=setInterval(()=>{
+   if(!panner||!state.mode8d){clearInterval(pan8dTimer);pan8dTimer=null;return}
+   if(typeof isPlaying==='function'&&!isPlaying())return
+   pan8dPhase+=0.055
+   panner.pan.value=Math.sin(pan8dPhase)*0.88
+  },60)
+ }else{
+  panner.pan.value=clampPan(state.pan??0)
+ }
+ updateFxButton()
+}
+function toggleNormalize(){
+ state.normalize=!state.normalize
+ save();applyNormalize()
+ if(pop.open&&mode==='audiofx')openAudioFx()
+}
+function toggle8d(){
+ state.mode8d=!state.mode8d
+ if(state.mode8d&&clampReverb(state.reverb??0)<0.12)state.reverb=0.22
+ save();applyReverb();applyPan()
+ if(pop.open&&mode==='audiofx')openAudioFx()
+}
+function setPan(v){
+ state.pan=clampPan(v)
+ state.mode8d=false
+ save();applyPan()
+ const lbl=document.getElementById('panVal')
+ if(lbl)lbl.textContent=state.pan===0?'C':(state.pan<0?'L '+Math.round(Math.abs(state.pan)*100)+'%':'R '+Math.round(state.pan*100)+'%')
+}
 function applyEq(){
  const enabled=!!state.eqEnabled
  const gains=getEqGains()
- const needGraph=enabled||clampReverb(state.reverb??0)>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src))
+ const needGraph=enabled||clampReverb(state.reverb??0)>0.01||!!state.normalize||!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src))
  if(needGraph&&ensureEqGraph()){
   if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
  }
  if(eqFilters.length){
   eqFilters.forEach((f,k)=>f.gain.value=enabled?gains[k]:0)
  }
- applyReverb()
+ applyReverb();applyNormalize();applyPan()
  updateFxButton()
 }
 function getAudioEnergy(){
@@ -207,6 +270,8 @@ function setFxMode(key){
  state.speed=m.speed
  state.preservesPitch=m.preserve
  state.reverb=m.reverb
+ state.mode8d=!!m.mode8d
+ if(!m.mode8d)state.pan=0
  if(m.preset&&EQ_PRESETS[m.preset]){
   state.eqPreset=m.preset
   state.eqGains=EQ_PRESETS[m.preset].gains.slice()
@@ -250,6 +315,9 @@ function resetAudioFx(){
  state.fxMode='normal'
  state.speed=1
  state.reverb=0
+ state.pan=0
+ state.mode8d=false
+ state.normalize=false
  state.preservesPitch=true
  state.eqPreset='flat'
  state.eqGains=EQ_PRESETS.flat.gains.slice()
@@ -339,6 +407,10 @@ function openAudioFx(){
   +'<input type="range" id="reverbRange" min="0" max="0.8" step="0.02" value="'+rev+'" style="--v:'+(rev/0.8*100)+'%" aria-label="Реверберация" oninput="setReverb(this.value)">'
   +'<div class="fxHead" style="margin-top:14px"><b>Кроссфейд переходов</b></div>'
   +'<div class="chips">'+cfChips+'</div>'
+  +'<div class="fxToggle"><span>Нормализация громкости</span><button type="button" class="switch '+(state.normalize?'checked':'')+'" role="switch" aria-checked="'+!!state.normalize+'" onclick="toggleNormalize()"><i></i></button></div>'
+  +'<div class="fxToggle"><span>8D-эффект (вращение звука)</span><button type="button" class="switch '+(state.mode8d?'checked':'')+'" role="switch" aria-checked="'+!!state.mode8d+'" onclick="toggle8d()"><i></i></button></div>'
+  +'<div class="fxHead" style="margin-top:12px"><b>Баланс L / R</b><span class="fxBadge" id="panVal">'+(clampPan(state.pan??0)===0?'C':(clampPan(state.pan??0)<0?'L '+Math.round(Math.abs(clampPan(state.pan??0))*100)+'%':'R '+Math.round(clampPan(state.pan??0)*100)+'%'))+'</span></div>'
+  +'<input type="range" id="panRange" min="-1" max="1" step="0.05" value="'+clampPan(state.pan??0)+'" style="--v:'+((clampPan(state.pan??0)+1)/2*100)+'%" aria-label="Баланс L/R" oninput="setPan(this.value)">'
   +'</div>'
   +'<div class="fxSection">'
   +'<div class="fxHead"><b>Эквалайзер</b><button type="button" class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Включить эквалайзер" aria-checked="'+enabled+'" onclick="toggleEq()"><i></i></button></div>'

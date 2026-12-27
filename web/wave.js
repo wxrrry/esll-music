@@ -53,9 +53,25 @@ function recordListen(){
  if(!state.noPlays){
   state.recent=[id,...state.recent.filter(i=>i!==id)].slice(0,100)
   state.count=(state.count??Math.max(0,state.recent.length-1))+1
+  const t=tracks[id]
+  if(t){
+   state.stats??={seconds:0,artists:{},tracks:{},genres:{}}
+   const a=(t.artist||'Неизвестный').slice(0,64)
+   state.stats.artists[a]=(state.stats.artists[a]||0)+1
+   const tk=(t.artist+' — '+t.name).slice(0,96)
+   state.stats.tracks[tk]=(state.stats.tracks[tk]||0)+1
+   if(t.genre)state.stats.genres[t.genre]=(state.stats.genres[t.genre]||0)+1
+  }
   save();scheduleWave()
  }
 }
+setInterval(()=>{
+ if(id>=0&&!state.noPlays&&typeof isPlaying==='function'&&isPlaying()){
+  state.stats??={seconds:0,artists:{},tracks:{},genres:{}}
+  state.stats.seconds=(state.stats.seconds||0)+15
+  save()
+ }
+},15000)
 function scheduleWave(){clearTimeout(waveTimer);waveTimer=setTimeout(()=>loadWave(),1400)}
 function rateWave(ids){
  const {score,rank}=seeds(),artists=new Map(),genres=new Map(),heard=new Set()
@@ -121,6 +137,8 @@ function wave(){
 }
 function advanceQueue(){
  if(state.noAutoplay)return onlineState(false)
+ const rm=typeof repeatMode==='function'?repeatMode():(repeat?'one':'off')
+ if(queue.length&&queue.at(-1)===id&&rm==='off'&&!mix)return onlineState(false)
  if(mix&&queue.at(-1)===id){mix=false;waitingWave=true;loadWave(true);return}
  step(1,true)
 }

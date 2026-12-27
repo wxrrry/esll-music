@@ -2,13 +2,42 @@ import {presence} from './presence.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
-import {listOffline,saveOffline,removeOffline,getOfflineFile} from './offline.mjs'
+import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
+import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom} from './party.mjs'
+import {execFileSync} from 'node:child_process'
+import {join} from 'node:path'
+import {existsSync} from 'node:fs'
 const database=openDB()
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {api,autoResolve} from './catalog.mjs'
 const port=Number(process.env.PORT||5195),host='127.0.0.1:'+port
 const types={html:'text/html; charset=utf-8',js:'application/javascript',css:'text/css',mp3:'audio/mpeg',png:'image/png',woff2:'font/woff2',txt:'text/plain'}
+const RUN_KEY='HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const RUN_NAME='esll-music'
+function readAutostart(){
+ if(process.platform!=='win32')return {supported:false,enabled:false}
+ try{
+  const out=execFileSync('reg',['query',RUN_KEY,'/v',RUN_NAME],{encoding:'utf8',stdio:['ignore','pipe','ignore']})
+  return {supported:true,enabled:out.includes(RUN_NAME)}
+ }catch{return {supported:true,enabled:false}}
+}
+function setAutostart(enabled){
+ if(process.platform!=='win32')return {supported:false,enabled:false}
+ if(enabled){
+  const exe=join(process.cwd(),'esll-music.exe')
+  const target=existsSync(exe)?`"${exe}"`:`"${process.execPath}" "${join(process.cwd(),'local.mjs')}"`
+  execFileSync('reg',['add',RUN_KEY,'/v',RUN_NAME,'/t','REG_SZ','/d',target,'/f'],{stdio:'ignore'})
+  return {supported:true,enabled:true}
+ }
+ try{execFileSync('reg',['delete',RUN_KEY,'/v',RUN_NAME,'/f'],{stdio:'ignore'})}catch{}
+ return {supported:true,enabled:false}
+}
+async function readJson(req,limit=8000){
+ let body=''
+ for await(const part of req){body+=part;if(body.length>limit)throw Object.assign(Error('Too large'),{status:413})}
+ return JSON.parse(body||'{}')
+}
 createServer(async(req,res)=>{
  try{
  if(req.headers.host!==host||!['GET','POST'].includes(req.method)||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
@@ -17,9 +46,8 @@ createServer(async(req,res)=>{
   let result
   if(url.pathname==='/api/activity'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
-   let body=''
-   for await(const part of req){body+=part;if(body.length>6000){res.writeHead(413);return res.end()}}
-   const m=JSON.parse(body),meta={
+   const m=await readJson(req,6000)
+   const meta={
     title:String(m.title||'').slice(0,128),
     artist:String(m.artist||'').slice(0,128),
     album:String(m.album||'').slice(0,128),
@@ -30,42 +58,72 @@ createServer(async(req,res)=>{
     duration:Math.max(0,Math.min(86400,Number(m.duration)||0)),
     discordId:String(m.discordId||''),
     cover:/^https:\/\/[\w.-]+\//.test(m.cover)?m.cover.slice(0,512):'',
-    url:/^https:\/\/[\w.-]+\//.test(m.url)?m.url.slice(0,512):''
+    url:/^https:\/\/[\w.-]+\//.test(m.url)?m.url.slice(0,512):'',
+    party:m.party&&typeof m.party==='object'?{code:String(m.party.code||''),size:Number(m.party.size)||1}:undefined
    }
    const status=presence(meta)
    if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
    result=Response.json({status})
   }else if(url.pathname==='/api/window'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
-   let body=''
-   for await(const part of req){body+=part;if(body.length>500){res.writeHead(413);return res.end()}}
-   const {action}=JSON.parse(body||'{}')
+   const {action}=await readJson(req,500)
    if(['minimize','maximize','close','drag'].includes(action)){
     await fetch('http://'+process.env.ESLL_ENGINE+'/window',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify({action}),signal:AbortSignal.timeout(1500)}).catch(()=>{})
    }
    result=Response.json({ok:true})
+  }else if(url.pathname==='/api/autostart'){
+   if(req.method==='POST'){
+    if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+    const {enabled}=await readJson(req,500)
+    try{result=Response.json(setAutostart(!!enabled))}catch(e){result=Response.json({error:e.message},{status:500})}
+   }else result=Response.json(readAutostart())
   }else if(url.pathname==='/api/update'){
    result=Response.json(await checkUpdate(url.searchParams.get('force')==='1'))
   }else if(url.pathname==='/api/update/install'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
-   let body=''
-   for await(const part of req){body+=part;if(body.length>2000){res.writeHead(413);return res.end()}}
-   const payload=JSON.parse(body||'{}')
+   const payload=await readJson(req,2000)
    result=Response.json(await downloadAndInstall(payload.downloadUrl,payload.releaseUrl))
+  }else if(url.pathname==='/api/party/create'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const {name}=await readJson(req,500)
+   result=Response.json({room:createRoom(name)})
+  }else if(url.pathname==='/api/party/join'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const {code,name}=await readJson(req,500)
+   try{result=Response.json({room:joinRoom(code,name)})}
+   catch(e){result=Response.json({error:e.message},{status:404})}
+  }else if(url.pathname==='/api/party/sync'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const payload=await readJson(req,4000)
+   try{result=Response.json({room:syncRoom(payload.code,payload)})}
+   catch(e){result=Response.json({error:e.message},{status:404})}
+  }else if(url.pathname==='/api/party/leave'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const {code,name}=await readJson(req,500)
+   result=Response.json({ok:leaveRoom(code,name)})
+  }else if(url.pathname==='/api/party'){
+   const room=getRoom(url.searchParams.get('code'))
+   result=room?Response.json({room}):Response.json({error:'Комната не найдена'},{status:404})
   }else if(url.pathname==='/api/offline'){
    result=Response.json({items:listOffline()})
   }else if(url.pathname==='/api/offline/save'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
-   let body=''
-   for await(const part of req){body+=part;if(body.length>8000){res.writeHead(413);return res.end()}}
-   try{result=Response.json({item:await saveOffline(JSON.parse(body||'{}'))})}
+   try{result=Response.json({item:await saveOffline(await readJson(req,300000))})}
    catch(e){result=Response.json({error:e.message||'Ошибка сохранения'},{status:422})}
   }else if(url.pathname==='/api/offline/remove'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
-   let body=''
-   for await(const part of req){body+=part;if(body.length>500){res.writeHead(413);return res.end()}}
-   const {id}=JSON.parse(body||'{}')
+   const {id}=await readJson(req,500)
    result=Response.json({removed:removeOffline(id)})
+  }else if(url.pathname.startsWith('/api/offline/cover/')){
+   const fileId=url.pathname.slice('/api/offline/cover/'.length)
+   const found=getOfflineCover(fileId)
+   if(!found){res.writeHead(404);return res.end()}
+   res.writeHead(200,{'Content-Type':found.mime,'Cache-Control':'private, max-age=86400'})
+   return res.end(found.buf)
+  }else if(url.pathname.startsWith('/api/offline/lyrics/')){
+   const fileId=url.pathname.slice('/api/offline/lyrics/'.length)
+   const found=getOfflineLyrics(fileId)
+   result=found?Response.json(found):Response.json({error:'Нет офлайн-текста'},{status:404})
   }else if(url.pathname.startsWith('/api/offline/file/')){
    const fileId=url.pathname.slice('/api/offline/file/'.length)
    const found=getOfflineFile(fileId)
@@ -113,7 +171,7 @@ createServer(async(req,res)=>{
  return res.end(buf.subarray(from,to+1))
  }
  res.setHeader('Accept-Ranges','bytes');res.end(buf)
- }catch{res.writeHead(404);res.end()}
+ }catch(e){res.writeHead(e?.status||404);res.end()}
 }).listen(port,'127.0.0.1',()=>console.log('http://'+host))
 
 if(process.env.ESLL_ENGINE){process.stdin.resume();process.stdin.on('end',()=>process.exit())}

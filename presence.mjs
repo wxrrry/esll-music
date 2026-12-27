@@ -17,11 +17,14 @@ export function activity(meta){
  const details=String(meta.title).slice(0,128)
  const artist=String(meta.artist||'esll // music').slice(0,128)
  const url=typeof meta.url==='string'&&/^https:\/\/[\w.-]+\//.test(meta.url)?meta.url.slice(0,512):''
+ const partyCode=typeof meta.party?.code==='string'?meta.party.code.replace(/[^A-Z0-9]/gi,'').toUpperCase().slice(0,8):''
+ const partySize=Math.max(1,Math.min(10,Math.floor(Number(meta.party?.size)||1)))
  const buttons=url
   ?[{label:'Слушать вместе',url},{label:'Скачать',url:APP_REPO_URL}]
   :[{label:'Скачать',url:APP_REPO_URL}]
+ const party=partyCode?{id:'esll-'+partyCode,size:[partySize,10]}:undefined
  if(!meta.playing){
-  return {
+  const paused={
    type:2,
    details,
    state:('На паузе · '+artist).slice(0,128),
@@ -29,10 +32,12 @@ export function activity(meta){
     large_image:meta.cover||APP_ICON_URL,
     large_text:String(meta.album||meta.title||'esll // music').slice(0,128),
     small_image:APP_ICON_URL,
-    small_text:'esll // music · На паузе'
+    small_text:partyCode?'Jam · '+partyCode:'esll // music · На паузе'
    },
    buttons
   }
+  if(party)paused.party=party
+  return paused
  }
  const now=Math.floor(Date.now()/1000)
  const pos=Math.max(0,Math.floor(Number(meta.position)||0))
@@ -43,9 +48,11 @@ export function activity(meta){
   large_image:meta.cover||APP_ICON_URL,
   large_text:String(meta.album||meta.title||'esll // music').slice(0,128),
   small_image:APP_ICON_URL,
-  small_text:String(meta.source?'esll // music · '+meta.source:'esll // music').slice(0,128)
+  small_text:String(partyCode?'Jam · '+partyCode:(meta.source?'esll // music · '+meta.source:'esll // music')).slice(0,128)
  }
- return {type:2,details,state:artist,timestamps,assets,buttons}
+ const result={type:2,details,state:artist,timestamps,assets,buttons}
+ if(party)result.party=party
+ return result
 }
 let pipe,client,ready=false,current,signature='',lastPos=-1,lastSentAt=0,status='Выключено'
 function send(){
@@ -95,7 +102,7 @@ export function presence(meta){
  const pos=Number(meta.position)||0
  const expected=lastPos>=0?lastPos+(now-lastSentAt):pos
  const seeked=meta.playing&&lastPos>=0&&Math.abs(pos-expected)>3
- const key=JSON.stringify([meta.title,meta.artist,meta.album,meta.source,meta.cover,meta.url,Math.floor(Number(meta.duration)||0),meta.playing,!!meta.showPaused])
+ const key=JSON.stringify([meta.title,meta.artist,meta.album,meta.source,meta.cover,meta.url,Math.floor(Number(meta.duration)||0),meta.playing,!!meta.showPaused,meta.party?.code||'',meta.party?.size||0])
  if(key!==signature||seeked){
   signature=key;lastPos=pos;lastSentAt=now
   current=activity(meta);send()

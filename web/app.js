@@ -8,7 +8,20 @@ if(state.version!==2){
  historyItems=historyItems.filter(h=>!h.t||h.t.source);storeHistory()
  state.version=2
 }
-let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false,pendingResumeTime=0,lastResumeSave=0
+let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat='off',mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false,pendingResumeTime=0,lastResumeSave=0
+function repeatMode(){return repeat===true?'one':repeat===false?'off':(repeat||'off')}
+function cycleRepeat(){
+ const cur=repeatMode()
+ repeat=cur==='off'?'all':cur==='all'?'one':'off'
+ saveResume(true);draw()
+ notice(repeat==='one'?'Повтор трека':repeat==='all'?'Повтор очереди':'Повтор выключен')
+}
+function listMetaOf(name){return (state.listMeta&&state.listMeta[name])||{}}
+function playlistArt(name,firstTrackIdx){
+ const meta=listMetaOf(name)
+ if(meta.cover?.startsWith('data:image/'))return '<img class="art" alt="" src="'+esc(meta.cover)+'">'
+ return firstTrackIdx!==undefined&&tracks[firstTrackIdx]?art(firstTrackIdx):'<span class="art badge neutral">'+ic('list-music')+'</span>'
+}
 const offlineMap=new Map()
 async function loadOfflineList(){
  try{
@@ -41,7 +54,7 @@ function restoreResume(){
  try{
   const data=JSON.parse(localStorage.esllResume||'null')
   if(!data)return
-  shuffle=!!data.shuffle;repeat=!!data.repeat
+  shuffle=!!data.shuffle;repeat=data.repeat===true?'one':['off','all','one'].includes(data.repeat)?data.repeat:'off'
   if(data.track?.key){
    const idx=remember(data.track)
    id=idx;mix=!!data.mix
@@ -62,7 +75,7 @@ function restoreResume(){
 function offlineSectionHtml(){
  const items=[...offlineMap.values()]
  if(!items.length)return ''
- const rowsHtml=items.map(it=>'<div class="row offlineRow"><button class="track" onclick="playOfflineItem(&quot;'+esc(it.key)+'&quot;)">'+(it.cover?'<img class="art" src="'+esc(it.cover)+'" alt="">':'<span class="art badge neutral">'+ic('download')+'</span>')+'<span class="cut"><b>'+esc(it.name)+'</b><small>'+esc(it.artist)+' · '+(it.size/(1024*1024)).toFixed(1)+' МБ</small></span></button><span class="sourceTag">Офлайн</span><small>'+(it.d?time(it.d):'—')+'</small>'+btn('trash-2','Удалить из офлайна','removeOfflineTrack(&quot;'+esc(it.id)+'&quot;,&quot;'+esc(it.key)+'&quot;)')+'</div>').join('')
+ const rowsHtml=items.map(it=>'<div class="row offlineRow"><button class="track" onclick="playOfflineItem(&quot;'+esc(it.key)+'&quot;)">'+(it.hasCover?'<img class="art" src="/api/offline/cover/'+esc(it.id)+'" alt="">':it.cover?'<img class="art" src="'+esc(it.cover)+'" alt="">':'<span class="art badge neutral">'+ic('download')+'</span>')+'<span class="cut"><b>'+esc(it.name)+'</b><small>'+esc(it.artist)+' · '+(it.size/(1024*1024)).toFixed(1)+' МБ'+(it.hasLyrics?' · текст':'')+'</small></span></button><span class="sourceTag">Офлайн</span><small>'+(it.d?time(it.d):'—')+'</small>'+btn('trash-2','Удалить из офлайна','removeOfflineTrack(&quot;'+esc(it.id)+'&quot;,&quot;'+esc(it.key)+'&quot;)')+'</div>').join('')
  return '<div class="title"><h2>Офлайн<em>-кэш</em></h2><small style="color:var(--sub)">'+items.length+' треков</small></div>'+rowsHtml+'<br>'
 }
 function playOfflineItem(key){
@@ -83,7 +96,12 @@ async function saveOfflineTrack(i){
    const d=await loadClip(ver.clip)
    audioUrl=d?.url||''
   }
-  const r=await fetch('/api/offline/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:t.key,url:audioUrl,name:t.name,artist:t.artist,album:t.album||'',cover:artUrl(t),d:t.d||0})})
+  let lyricsObj=null
+  try{
+   const lr=await callApi('lyrics',{artist:t.artist,q:t.name,video:+!!t.video,d:t.d||0})
+   if(lr&&(lr.synced||lr.text))lyricsObj={synced:lr.synced||'',text:lr.text||'',source:lr.source||'Офлайн-текст'}
+  }catch{}
+  const r=await fetch('/api/offline/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:t.key,url:audioUrl,name:t.name,artist:t.artist,album:t.album||'',cover:artUrl(t),d:t.d||0,lyrics:lyricsObj})})
   const data=await r.json()
   if(!r.ok||data.error)throw Error(data.error||'Ошибка сохранения')
   offlineMap.set(data.item.key,data.item)
@@ -132,7 +150,31 @@ function go(p){
 }
 function heart(i){return btn('heart',state.fav.includes(i)?'Убрать из избранного':'В избранное','like('+i+')',state.fav.includes(i)?'on':'')}
 function like(i){if(i<0)return;state.fav=state.fav.includes(i)?state.fav.filter(x=>x!==i):[i,...state.fav];save();draw();scheduleWave()}
-function rows(ids){shown=ids;return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'}
+let dragTrackIdx=-1
+function onRowDragStart(e,i){dragTrackIdx=i;e.dataTransfer.effectAllowed='move';e.currentTarget.classList.add('dragging')}
+function onRowDragOver(e){if(dragTrackIdx<0)return;e.preventDefault();e.currentTarget.classList.add('dragOver')}
+function onRowDragLeave(e){e.currentTarget.classList.remove('dragOver')}
+function onRowDrop(e,target){
+ e.preventDefault();e.currentTarget.classList.remove('dragOver')
+ if(dragTrackIdx<0||dragTrackIdx===target){dragTrackIdx=-1;return}
+ const from=dragTrackIdx;dragTrackIdx=-1
+ const isPl=typeof page==='number'
+ const arr=page==='queue'?queue:isPl?state.lists[page]:null
+ if(!arr)return
+ const offsetIdx=isPl?1:0
+ const fromPos=arr.indexOf(from,offsetIdx)
+ const toPos=arr.indexOf(target,offsetIdx)
+ if(fromPos<offsetIdx||toPos<offsetIdx)return
+ const [moved]=arr.splice(fromPos,1)
+ arr.splice(toPos,0,moved)
+ save();draw()
+}
+function onRowDragEnd(e){dragTrackIdx=-1;document.querySelectorAll('.dragging,.dragOver').forEach(el=>el.classList.remove('dragging','dragOver'))}
+function rows(ids){
+ shown=ids
+ const canDrag=page==='queue'||typeof page==='number'
+ return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
+}
 function draw(){
  document.body.classList.toggle('expanded',page==='words')
  if(page!=='words'&&typeof stopWordLoop==='function')stopWordLoop()
@@ -143,16 +185,17 @@ side.innerHTML='<button class="brand" title="esll // music" aria-label="esll // 
  +nav('home')
  +btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))
  +btn('search','Поиск','findTracks()','nav')
- +btn('library','Плейлисты','library()','nav')
- +btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':''))
- +'</div>'
- +'<div class="line"></div>'
- +'<div class="railTiles">'
- +nav('fav')
- +nav('recent')
- +nav('local')
- +state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+art(i)+'</button>').join('')
- +btn('plus','Создать плейлист','createList()','nav addTile')
+btn('library','Плейлисты','library()','nav')+
+(typeof partyState==='object'?btn('radio','Jam-комната','openParty()','nav '+(partyState?.code?'active':'')):'')+
+btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':''))+
+'</div>'+
+'<div class="line"></div>'+
+'<div class="railTiles">'+
+nav('fav')+
+nav('recent')+
+nav('local')+
+state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+playlistArt(n,i)+'</button>').join('')+
+btn('plus','Создать плейлист','createList()','nav addTile')+
  +'</div>'
  +'<div class="railSpacer"></div>'
  +'<button class="avatar railAvatar" onclick="profile()" title="Профиль" aria-label="Профиль">А</button>'
@@ -166,9 +209,12 @@ else if(page==='wave')view.innerHTML='<div class="title"><h2>Моя волна</
 
 else{
 let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source),queue,search:all.filter(i=>(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
-view.innerHTML='<div class="title"><h2>'+esc(list?list[0]:pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся в этой вкладке. Для поиска обложек используются название и исполнитель. Настроить это можно в разделе «Медиатека».</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
+const plMeta=list?listMetaOf(list[0]):null
+const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · '+(ids.length)+' треков</small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
+view.innerHTML=plHead+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)
-buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn('repeat-1','Повтор трека','repeat=!repeat;draw()',repeat?'on':'')
+const rm=repeatMode()
+buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 icons()}
@@ -247,12 +293,29 @@ audio.onplaying=()=>{
  pendingResumeTime=0
  starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();saveResume(true);draw()
 }
-audio.onpause=()=>{saveResume(true);draw()};audio.onended=()=>repeat?playAudio():advanceQueue()
+audio.onpause=()=>{saveResume(true);draw()};audio.onended=()=>repeatMode()==='one'?playAudio():advanceQueue()
 audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)}
 seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 window.addEventListener('beforeunload',()=>saveResume(true))
+let dropDepth=0
+function ensureDropVeil(){
+ let d=document.getElementById('dropVeil')
+ if(!d){d=document.createElement('div');d.id='dropVeil';d.hidden=true;d.innerHTML='<div>'+ic('upload')+'<b>Отпустите аудиофайлы, чтобы добавить в медиатеку</b><small>MP3, FLAC, WAV, OGG, M4A</small></div>';document.body.appendChild(d);icons()}
+ return d
+}
+document.addEventListener('dragenter',e=>{if(!e.dataTransfer?.types?.includes('Files'))return;dropDepth++;ensureDropVeil().hidden=false})
+document.addEventListener('dragover',e=>{if(!e.dataTransfer?.types?.includes('Files'))return;e.preventDefault()})
+document.addEventListener('dragleave',()=>{dropDepth=Math.max(0,dropDepth-1);if(!dropDepth){const d=document.getElementById('dropVeil');if(d)d.hidden=true}})
+document.addEventListener('drop',e=>{
+ if(!e.dataTransfer?.files?.length)return
+ e.preventDefault();dropDepth=0
+ const d=document.getElementById('dropVeil');if(d)d.hidden=true
+ const audioFiles=Array.from(e.dataTransfer.files).filter(f=>f.type.startsWith('audio/')||/\.(mp3|flac|wav|ogg|m4a|aac|opus)$/i.test(f.name))
+ if(audioFiles.length)importFiles(audioFiles)
+ else notice('Поддерживаются только аудиофайлы')
+})
 audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases()
 
 let frame=0,lastCanvas

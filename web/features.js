@@ -49,8 +49,43 @@ function moveTrack(i,dir){
  else [arr[k],arr[k+dir]]=[arr[k+dir],arr[k]]
  save();draw()
 }
-function manageList(){return '<div class="chips"><button onclick="editName()">Переименовать</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
-function editName(){modal('Переименовать','<form onsubmit="event.preventDefault();state.lists[page][0]=this.nick.value.trim()||state.lists[page][0];save();pop.close();draw()"><input name="nick" required maxlength="70" value="'+esc(state.lists[page][0])+'"><button class="cta">Сохранить</button></form>')}
+function manageList(){return '<div class="chips"><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
+let newPlCover=''
+function editName(){
+ const oldName=state.lists[page][0]
+ const meta=listMetaOf(oldName)
+ newPlCover=meta.cover||''
+ modal('Оформление плейлиста','<form class="editor" onsubmit="event.preventDefault();savePlaylistMeta(this)"><div class="choosePhoto"><div class="plCoverPreview" id="plCoverPrev">'+(newPlCover?'<img alt="" src="'+esc(newPlCover)+'">':ic('list-music'))+'</div><button type="button" onclick="document.getElementById(&quot;plCoverFile&quot;).click()">Выбрать обложку</button><button type="button" onclick="newPlCover=&quot;&quot;;document.getElementById(&quot;plCoverPrev&quot;).innerHTML=ic(&quot;list-music&quot;);icons()">Убрать</button></div><input hidden type="file" id="plCoverFile" accept="image/png,image/jpeg,image/webp" onchange="pickPlaylistCover(this)"><small>Название</small><input name="nick" required maxlength="70" value="'+esc(oldName)+'"><small>Описание</small><textarea name="desc" maxlength="200" placeholder="О чём этот плейлист?">'+esc(meta.desc||'')+'</textarea><button class="cta">Сохранить</button></form>')
+}
+function pickPlaylistCover(el){
+ const f=el.files[0];if(!f)return
+ const reader=new FileReader()
+ reader.onload=()=>{
+  const img=new Image()
+  img.onload=()=>{
+   const c=document.createElement('canvas');c.width=c.height=300
+   const g=c.getContext('2d')
+   const side=Math.min(img.width,img.height)
+   g.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,300,300)
+   newPlCover=c.toDataURL('image/jpeg',0.82)
+   const prev=document.getElementById('plCoverPrev')
+   if(prev)prev.innerHTML='<img alt="" src="'+esc(newPlCover)+'">'
+  }
+  img.src=reader.result
+ }
+ reader.readAsDataURL(f)
+}
+function savePlaylistMeta(form){
+ const oldName=state.lists[page][0]
+ const name=form.nick.value.trim()||oldName
+ const desc=form.desc.value.trim()
+ state.listMeta??={}
+ if(name!==oldName)delete state.listMeta[oldName]
+ if(desc||newPlCover)state.listMeta[name]={desc,cover:newPlCover}
+ else delete state.listMeta[name]
+ state.lists[page][0]=name
+ save();pop.close();draw()
+}
 function removeList(){modal('Удалить плейлист?','<p>'+esc(state.lists[page][0])+'</p><div class="actions"><button onclick="pop.close()">Отмена</button><button class="cta" onclick="state.lists.splice(page,1);save();go(&quot;home&quot;)">Удалить</button></div>')}
 function exportList(){
  const [title,...ids]=state.lists[page]
@@ -196,6 +231,18 @@ async function lyrics(i){
  if(page!=='words')previousPage=page
  go('words')
  if(!t.source&&state.disableFileCovers){wordSource='Локальный текст';wordsHtml='<p>Выберите файл .lrc или .txt с текстом песни.</p>';draw();return}
+ const off=typeof offlineEntry==='function'?offlineEntry(t):null
+ if(off?.hasLyrics){
+  try{
+   const lr=await fetch('/api/offline/lyrics/'+off.id).then(r=>r.json())
+   if(token===wordJob&&page==='words'&&id===wordId&&(lr.synced||lr.text)){
+    lines=parseSyncedLines(lr.synced||'',t.d||0)
+    wordsHtml=lines.length?renderSyncedHtml(lines):'<p class="lyrics">'+esc(lr.text)+'</p>'
+    wordSource=lr.source||'Офлайн-текст'
+    draw();return
+   }
+  }catch{}
+ }
  try{
  callApi('genius',params).then(g=>{
   if(token!==wordJob||id!==i||!g.direct)return
