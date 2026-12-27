@@ -150,6 +150,7 @@ async function resolveBeforePlay(i,ids,w){
   t.match={...next};if(t.source==='yt')youtubeBackup=t.match
   return start(i,ids,w,true)
  }
+ if(typeof partyChanged==='function'&&partyState?.isHost){partyStart=0;partyChanged()}
  playNote.hidden=true;starting=false;draw()
  if(w)return unavailable(i)
  if(t.source==='ya'&&t.link){

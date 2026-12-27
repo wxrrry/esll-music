@@ -239,8 +239,11 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
+ const guest=typeof partyState!=='undefined'&&partyState&&!partyState.isHost&&partyState.track?.key===track.key
+ if(!track.source&&typeof partyPrepare==='function')partyPrepare(track)
  const cachedOff=offlineEntry(track)
  if(cachedOff){
+  partyPrepare(track)
   activeFile={url:'/api/offline/file/'+cachedOff.id,offline:true}
   starting=false;loadedAudio=i
   if(typeof prepareAudioCors==='function')prepareAudioCors(activeFile.url)
@@ -248,9 +251,10 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   audio.src=activeFile.url;playAudio();saveResume(true);draw();return
  }
  if(!retry&&fromSearch&&playable(track))delete track.match
- if(!retry&&track.source&&!track.match?.manual&&!(fromSearch&&playable(track))){
+ if(!retry&&!guest&&track.source&&!track.match?.manual&&!(fromSearch&&playable(track))){
   activeFile=localVersion(track)
   if(activeFile){
+   partyPrepare(track)
    starting=false;loadedAudio=i
    audio.onerror=()=>{if(id===i&&activeFile){activeFile=null;start(i,ids,w,true)}}
    prepareAudioCors(activeFile.url)
@@ -258,19 +262,20 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   }
   restoreSuccess(track)
  }
- const t=resolved(i)
- if(track.source&&(!t||(typeof youtubeBlocked==='function'&&youtubeBlocked()&&youtubeTrack(t))||(fromSearch&&track.source==='yt'&&!track.video)||(!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
+ const t=guest&&!retry&&playable(track)?track:resolved(i)
+ if(track.source&&(!t||(typeof youtubeBlocked==='function'&&youtubeBlocked()&&youtubeTrack(t))||(fromSearch&&track.source==='yt'&&!track.video)||(!guest&&!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
     (isFragment(t)&&(state.noClips||mix))||(!fromSearch&&failedRecently(t.key))))return resolveBeforePlay(i,queue,w)
  if(tracks[i].source){
   attempts.add(t.key)
   if(isFragment(t))notice('Доступен фрагмент · '+provider(t))
-  return playOnline(i)
+  return playOnline(i,t)
  }
  loadedAudio=i;prepareAudioCors(tracks[i].url);audio.src=tracks[i].url;playAudio();draw()
 }
-function playAudio(){audio.play().catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
+function playAudio(){partyLaunch(()=>audio.play()).catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
 function toggle(){
  if(starting){
+  if(typeof partyChanged==='function'){partyStart=0;partyChanged()}
   resolveJob++;starting=false;waitingWave=false;playNote.hidden=true
   closeOnline();audio.pause();loadedAudio=-1;draw();return
  }
@@ -300,11 +305,14 @@ audio.onplaying=()=>{
   try{audio.currentTime=pendingResumeTime}catch{}
  }
  pendingResumeTime=0
+ partyStarted()
  starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();saveResume(true);draw()
 }
-audio.onpause=()=>{saveResume(true);draw()};audio.onended=()=>repeatMode()==='one'?playAudio():advanceQueue()
+audio.addEventListener('seeked',()=>partyChanged(true))
+audio.addEventListener('ratechange',()=>partyChanged())
+audio.onpause=()=>{partyChanged();saveResume(true);draw()};audio.onended=()=>repeatMode()==='one'?playAudio():advanceQueue()
 audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)}
-seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
+seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 window.addEventListener('beforeunload',()=>saveResume(true))

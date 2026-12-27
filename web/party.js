@@ -1,5 +1,50 @@
 let partyState=null,partyTimer=null,partySyncBusy=false
-let listenerBusy=false
+let listenerBusy=false,partyPending=false,partyEventTimer,partyStart=0,partySeekId=0
+let partyCommand=0,partyCorrection=0,partyLoaded=false
+function partyPosition(room,now=Date.now()){
+ const elapsed=room.playing?Math.max(0,now-Math.max(room.sampledAt||now,room.startAt||0))/1000:0
+ return Math.min(room.duration||Infinity,(room.position||0)+elapsed*(room.rate||1))
+}
+function partyChanged(seeked=false){
+ if(!partyState?.isHost)return
+ if(seeked)partySeekId++
+ clearTimeout(partyEventTimer)
+ partyEventTimer=setTimeout(syncPartyHost,seeked?95:30)
+}
+function partyPrepare(track){
+ if(!partyState?.isHost)return
+ partyStart=track.source?Date.now()+2400:0
+ partySeekId++
+ partyChanged()
+}
+function partyDeadline(){
+ if(!partyState)return 0
+ return partyState.isHost?partyStart:partyState.startAt||0
+}
+// Resolve media immediately on each device, but hold playback until the common deadline.
+async function partyLaunch(play){
+ if(!partyState)return play()
+ const seq=playerSeq,track=id,code=partyState.code
+ const wait=Math.max(0,Math.min(5000,partyDeadline()-Date.now()))
+ if(wait){
+  if(typeof audio!=='undefined'&&usingAudio())audio.preload='auto'
+  starting=true;draw()
+  await new Promise(resolve=>setTimeout(resolve,wait))
+ }
+ if(seq!==playerSeq||track!==id)return
+ if(!partyState||partyState.code!==code){starting=false;draw();return}
+ if(!partyState.isHost){
+  if(!partyState.playing||partyState.track?.key!==tracks[id]?.key){starting=false;draw();return}
+  const at=partyPosition(partyState)
+  if(at>.12)jump(at)
+ }
+ return play()
+}
+function partyStarted(){
+ if(!partyState)return
+ if(partyState.isHost){partyStart=0;partyChanged()}
+ else{partyLoaded=true;partyCorrection=0}
+}
 function relayState(lost){
  if(!partyState||!!partyState.lost===lost)return
  partyState.lost=lost
@@ -9,14 +54,14 @@ function partyInfo(){
  if(!partyState?.code)return undefined
  return {code:partyState.code,size:partyState.members?.length||1}
 }
-function stopPartyLoop(){if(partyTimer){clearInterval(partyTimer);partyTimer=null}}
+function stopPartyLoop(){clearTimeout(partyEventTimer);partyStart=0;partyLoaded=false;partyPending=false;partyCorrection=0;if(partyTimer){clearInterval(partyTimer);partyTimer=null}}
 function startPartyLoop(){
  stopPartyLoop()
  if(!partyState?.code)return
  partyTimer=setInterval(()=>{
   if(partyState?.isHost)syncPartyHost()
   else pollPartyListener()
- },2500)
+ },partyState.isHost?45000:180)
 }
 async function createParty(){
  try{
@@ -43,24 +88,28 @@ async function joinParty(code){
 async function leaveParty(){
  if(!partyState?.code)return
  const old=partyState
- stopPartyLoop();partyState=null
+ stopPartyLoop();partyState=null;applySpeed()
  try{await fetch('/api/party/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:old.code,name:state.user||'Слушатель'})})}catch{}
  refreshIntegration(true);pop.close();draw()
  notice('Вы вышли из Jam-комнаты')
 }
 async function syncPartyHost(){
- if(!partyState?.code||!partyState.isHost||partySyncBusy)return
+ if(!partyState?.code||!partyState.isHost)return
+ if(partySyncBusy){partyPending=true;return}
  partySyncBusy=true
  try{
   const t=id>=0?tracks[id]:null
-  const dur=(usingAudio()&&Number.isFinite(audio.duration)&&audio.duration>0)?audio.duration:(t?.d||0)
+  const version=t?.source&&(!activeFile||activeFile.ytDirect)?resolved(id):null
+  const key=version?.key||t?.key||''
+  const dur=(!partyStart&&usingAudio()&&Number.isFinite(audio.duration)&&audio.duration>0)?audio.duration:(t?.d||0)
   const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*dur/1000)
   const payload={
    code:partyState.code,
-   playing:!!t&&isPlaying(),
-   position:Number.isFinite(pos)?pos:0,
+   playing:!!t&&(!!partyStart||isPlaying()),startAt:partyStart,seekId:partySeekId,
+   rate:usingAudio()?audio.playbackRate:remote?.setPlaybackRate?Number(state.speed)||1:1,
+   position:!partyStart&&Number.isFinite(pos)?pos:0,
    duration:Number.isFinite(dur)?dur:0,
-   track:t?{key:t.key||'',source:t.source||'',name:t.name||'',artist:t.artist||'',cover:artUrl(t),d:Math.round(dur)}:null
+   track:t?.source?{key,source:version?.source||t.source,name:t.name||'',artist:t.artist||'',cover:artUrl(t),d:Math.round(dur)}:null
   }
   const r=await fetch('/api/party/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
   const data=await r.json()
@@ -68,7 +117,7 @@ async function syncPartyHost(){
   if(!data.room)throw Error()
   relayState(false)
   partyState={...data.room,isHost:true}
- }catch{relayState(true)}finally{partySyncBusy=false}
+ }catch{relayState(true);if(partyState?.isHost){clearTimeout(partyEventTimer);partyEventTimer=setTimeout(syncPartyHost,5000)}}finally{partySyncBusy=false;if(partyPending){partyPending=false;syncPartyHost()}}
 }
 async function pollPartyListener(){
  if(!partyState?.code||partyState.isHost||listenerBusy)return
@@ -78,10 +127,12 @@ async function pollPartyListener(){
   const r=await fetch('/api/party?code='+encodeURIComponent(partyState.code),{cache:'no-store'})
   if(code!==partyState?.code)return
   if(!r.ok&&r.status!==404)throw Error()
-  if(!r.ok){stopPartyLoop();partyState=null;refreshIntegration(true);draw();notice('Комната закрыта');return}
+  if(!r.ok){stopPartyLoop();partyState=null;applySpeed();refreshIntegration(true);draw();notice('Комната закрыта');return}
   const {room}=await r.json()
   if(code!==partyState?.code||!room) return
   relayState(false)
+  const force=room.seekId!==partyState.seekId||room.track?.key!==partyState.track?.key||room.playing!==partyState.playing
+  const changed=room.updatedAt!==partyState.updatedAt||room.size!==partyState.size
   partyState={...room,isHost:false}
   const rt=room.track
   if(rt?.key&&(!tracks[id]||tracks[id].key!==rt.key)){
@@ -89,17 +140,31 @@ async function pollPartyListener(){
    const ref=parts.join(':')
    if(!['sc','yt','ya','sp','au','dz','ap'].includes(source))return
    const playable=source==='yt'&&/^[\w-]{11}$/.test(ref)||source==='sc'&&/^\/[\w-]+\/[\w-]+$/.test(ref)||source==='au'&&/^\w+$/.test(ref)
+   if(['yt','sc','au'].includes(source)&&!playable)return
    const idx=remember({key:rt.key,source,ref:playable?ref:undefined,name:rt.name,artist:rt.artist,cover:rt.cover,d:rt.d})
-   if(typeof pendingResumeTime!=='undefined'&&room.position>2)pendingResumeTime=room.position
-   if(room.playing)start(idx,[idx])
+   if(playable)tracks[idx].ref=ref
+   if(room.playing){
+    partyLoaded=false;pendingResumeTime=0
+    start(idx,[idx])
+   }else if(isPlaying()&&!starting)toggle()
   }else if(!starting&&tracks[id]&&tracks[id].key===rt?.key){
-   if(room.playing&&!isPlaying())toggle()
-   else if(!room.playing&&isPlaying())toggle()
-   if(usingAudio()&&Number.isFinite(audio.currentTime)&&Math.abs(audio.currentTime-room.position)>4){
-    try{audio.currentTime=room.position}catch{}
+   const now=Date.now()
+   if(room.startAt>now&&isPlaying()&&force)toggle()
+   if(now>=room.startAt&&!!room.playing!==isPlaying()&&now-partyCommand>800){
+    partyCommand=now
+    toggle()
    }
-  }
-  if(pop.open&&mode==='party')openParty()
+   const direct=usingAudio()
+   if(!direct&&changed&&room.rate)remote?.setPlaybackRate?.(room.rate)
+   if(direct&&room.rate&&audio.playbackRate!==room.rate)audio.playbackRate=room.rate
+   const target=partyPosition(room,now)
+   const current=direct?audio.currentTime:Number(seek.value)*(tracks[id].d||room.duration)/1000
+   if((force||now-partyCorrection>1000)&&Math.abs(current-target)>(force?.025:direct?.30:.8)){
+    jump(target)
+    partyCorrection=now
+   }
+  }else if(!rt&&partyLoaded&&isPlaying()&&!starting)toggle()
+  if(changed&&pop.open&&mode==='party')openParty()
  }catch{if(code===partyState?.code)relayState(true)}finally{listenerBusy=false}
 }
 async function copyPartyCode(){
@@ -120,7 +185,7 @@ function openParty(){
    +'<div class="partyCodeRow"><div><small>'+(partyState.isHost?'ВЫ ХОСТ КОМНАТЫ':'ВЫ СЛУШАЕТЕ ВМЕСТЕ')+'</small><strong class="partyCode">'+esc(partyState.code)+'</strong></div><div class="chips" style="margin:0;gap:6px"><button class="cta" onclick="copyPartyCode()">'+ic('copy')+'Код</button><button onclick="copyPartyLink()">Ссылка</button></div></div>'
    +'<p>Участники ('+(partyState.members?.length||1)+' / '+(partyState.maxSize||10)+'):</p>'
    +'<div class="partyMembers">'+members+'</div>'
-   +'<small>В Discord автоматически появляется нативная кнопка <b>«Присоединиться / Слушать вместе»</b> — друзья подключатся к вашему треку и таймкоду прямо через неё (или по ссылке <code>esllmusic://party/'+esc(partyState.code)+'</code>).</small>'
+   +'<small>Ведущий выбирает трек и управляет перемоткой. Перед запуском нового трека есть 2,4 секунды на загрузку. Для точной синхронизации включите автоматическую настройку времени Windows.</small>'
    +'<div class="fxFooter" style="margin-top:16px"><button onclick="leaveParty()">Выйти</button><button class="cta" onclick="pop.close()">Готово</button></div>'
    +'</div>'
   modal('Jam-комната',html,'party')

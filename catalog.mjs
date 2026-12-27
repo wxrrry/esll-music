@@ -104,7 +104,7 @@ export async function loadAppleAlbum(albumId,country='ru'){
  const id=String(albumId||'').replace(/\D/g,'')
  const cc=/^[a-z]{2}$/i.test(String(country||''))?String(country).toLowerCase():'ru'
  if(!id)throw Error('Неверный ID альбома')
- const r=await request('https://itunes.apple.com/lookup?'+new URLSearchParams({id,entity:'song',country:cc}))
+ const r=await request('https://itunes.apple.com/lookup?'+new URLSearchParams({id,entity:'song',country:cc,limit:200}))
  const data=await r.json()
  const results=data?.results||[]
  const col=results.find(x=>x.wrapperType==='collection')||results[0]
@@ -126,7 +126,7 @@ export async function loadAppleAlbum(albumId,country='ru'){
   releaseDate,
   url:col.collectionViewUrl||'',
   items:unique(items),
-  partial:false
+  total:col.trackCount||items.length,partial:items.length<col.trackCount
  }
 }
 function mapYandexTrack(raw){
@@ -326,6 +326,7 @@ export async function api(request,env=localEnv){
    const aid=(u.searchParams.get('id')||'').replace(/\D/g,'')
    const cc=(u.searchParams.get('country')||'ru').slice(0,2)
    if(!aid)throw Error('Не указан альбом')
+   if(src==='dz')return Response.json(await cached('dz-album:'+aid,()=>loadDeezerAlbum(aid)))
    return Response.json(await cached('ap-album:'+cc+':'+aid,()=>loadAppleAlbum(aid,cc)))
   }
   if(u.pathname==='/api/artists'){
@@ -418,9 +419,48 @@ async function spotifyToken(credentials){
  }
  return token.value
 }
+export async function loadDeezerAlbum(id){
+ if(!/^\d+$/.test(id))throw Error('Неверный ID альбома')
+ const root='https://api.deezer.com/album/'+id
+ const album=await (await request(root)).json()
+ if(!album.title||String(album.id)!==String(id))throw Error('Альбом недоступен')
+ const items=[],cover=album.cover_big||album.cover_medium||'',artist=album.artist?.name||''
+ let total=Number(album.nb_tracks)||0,partial=false
+ for(let page=0;page<50;page++){
+  try{
+   const list=await (await request(root+'/tracks?index='+items.length+'&limit=100')).json()
+   if(!Array.isArray(list.data)||!list.data.length){partial=true;break}
+   total=Math.max(total,Number(list.total)||0)
+   for(const t of list.data){
+    if(!t.id||!t.title)throw Error('Нет метаданных трека')
+    items.push({...record('dz',t.id,t.title,t.artist?.name||artist,t.duration),album:album.title,cover,link:t.link||'',clip:t.id})
+   }
+   if(total?items.length>=total:!list.next)break
+  }catch{
+   if(!items.length&&album.tracks?.data?.length){
+    for(const t of album.tracks.data)if(t.id&&t.title)items.push({...record('dz',t.id,t.title,t.artist?.name||artist,t.duration),album:album.title,cover,link:t.link||'',clip:t.id})
+   }
+   if(!items.length)throw Error('Не удалось получить треклист')
+   partial=!total||items.length<total
+   break
+  }
+ }
+ return {title:album.title,cover,artist,releaseDate:album.release_date,url:album.link||'https://www.deezer.com/album/'+id,items,total:total||items.length,partial:partial||items.length<total}
+}
+function artistKey(name){
+ return String(name||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,'')
+}
+export function rankArtists(artists,query){
+ const key=artistKey(query)
+ if(!key)return []
+ const rank=a=>artistKey(a.name)===key?3:artistKey(a.name).startsWith(key)?2:1
+ const sorted=artists.filter(a=>artistKey(a.name).includes(key)).sort((a,b)=>rank(b)-rank(a)||b.fans-a.fans)
+ return sorted.filter((a,i)=>!sorted.slice(0,i).some(b=>b.source!==a.source&&artistKey(b.name)===artistKey(a.name))).slice(0,8)
+}
 export async function searchArtists(q,env=localEnv){
  const query=String(q||'').trim().slice(0,120)
  if(query.length<2)return {artists:[]}
+ const spotify=(async()=>{
  const creds=configured(env,'sp')
  if(creds){
   try{
@@ -437,9 +477,12 @@ export async function searchArtists(q,env=localEnv){
     url:'https://open.spotify.com/artist/'+a.id,
     spotifyUrl:'https://open.spotify.com/artist/'+a.id
    }))
-   if(artists.length)return {artists}
+   return artists
   }catch{}
  }
+ return []
+ })()
+ let deezer=[]
  try{
   const r=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:query,limit:6}))
   const data=await r.json()
@@ -453,8 +496,9 @@ export async function searchArtists(q,env=localEnv){
    url:a.link||'https://open.spotify.com/search/'+encodeURIComponent(a.name),
    spotifyUrl:'https://open.spotify.com/search/'+encodeURIComponent(a.name)
   }))
-  return {artists}
- }catch{return {artists:[]}}
+  deezer=artists
+ }catch{}
+ return {artists:rankArtists([...deezer,...await spotify],query)}
 }
 export async function loadArtistProfile({id='',source='dz',name=''}={},env=localEnv){
  let artist=null,tracks=[],albums=[]
@@ -485,16 +529,17 @@ export async function loadArtistProfile({id='',source='dz',name=''}={},env=local
  let dzId=source==='dz'&&/^\d+$/.test(String(id))?String(id):''
  if(!dzId&&name){
   try{
-   const sr=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:name,limit:1}))
+   const sr=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:name,limit:12}))
    const sd=await sr.json()
-   if(sd.data?.[0]?.id)dzId=String(sd.data[0].id)
+   const match=sd.data?.find(a=>artistKey(a.name)===artistKey(name))
+   if(match?.id)dzId=String(match.id)
   }catch{}
  }
  if(dzId){
   const [infoRes,topRes,albRes]=await Promise.allSettled([
    request('https://api.deezer.com/artist/'+dzId).then(r=>r.json()),
    request('https://api.deezer.com/artist/'+dzId+'/top?limit=15').then(r=>r.json()),
-   request('https://api.deezer.com/artist/'+dzId+'/albums?limit=10').then(r=>r.json())
+   request('https://api.deezer.com/artist/'+dzId+'/albums?limit=100').then(r=>r.json())
   ])
   const info=infoRes.status==='fulfilled'?infoRes.value:null
   if(!artist&&info?.name){
@@ -523,7 +568,7 @@ export async function loadArtistProfile({id='',source='dz',name=''}={},env=local
   }
   if(albRes.status==='fulfilled'){
    albums=(albRes.value?.data||[]).filter(a=>a?.title).map(a=>({
-    id:String(a.id),
+    id:String(a.id),source:'dz',
     title:a.title,
     cover:a.cover_big||a.cover_medium||'',
     year:String(a.release_date||'').slice(0,4),

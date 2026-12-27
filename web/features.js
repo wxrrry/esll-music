@@ -106,11 +106,11 @@ async function openAppleAlbum(meta){
  albumStatus='Загружаем треклист альбома…'
  go('album')
  try{
-  const data=await callApi('album',{id:meta.id,country:'ru'})
+  const data=await callApi('album',{id:meta.id,country:'ru',src:meta.source||'ap'})
   if(token!==albumJob||page!=='album')return
   albumData={...albumData,title:data.title||meta.title,artist:data.artist||meta.artist,cover:data.cover||meta.cover,releaseDate:data.releaseDate||meta.releaseDate,url:data.url||meta.url}
   albumTracks=(data.items||[]).map(remember)
-  albumStatus=albumTracks.length?'':'Треки альбома не найдены'
+  albumStatus=data.partial?'Получено '+albumTracks.length+' из '+(data.total||'неизвестного числа')+' треков. Часть записей недоступна.':albumTracks.length?'':'Треки альбома не найдены'
   if(albumTracks.length)prepare(albumTracks.slice(0,4),true)
  }catch{
   if(token!==albumJob)return
@@ -131,10 +131,10 @@ function renderAlbum(){
   +(a.cover?'<div class="artistHeroBg" style="background-image:url('+esc(JSON.stringify(a.cover))+')"></div>':'')
   +'<div class="plHeader" style="margin:0;position:relative;z-index:1;width:100%">'+(a.cover?'<img class="art" referrerpolicy="no-referrer" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')
   +'<div class="plHeadInfo"><small>АЛЬБОМ'+(a.releaseDate?' · '+esc(a.releaseDate):'')+'</small><h2>'+esc(a.title)+'</h2>'
-  +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:&quot;'+esc(a.artist)+'&quot;,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
+  +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:albumData.artist,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
   +'<div class="actions" style="margin-top:14px">'
   +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button>':'')
-  +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">Apple Music ↗</a>':'')
+  +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">'+(a.source==='dz'?'Deezer':'Apple Music')+' ↗</a>':'')
   +'</div></div></div></div>'
  view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
 }
@@ -170,14 +170,14 @@ async function openArtistCard(artistObj,radio=false){
  }
  if(page==='artist')draw()
 }
-function playArtistAlbum(title){
- const q=(artistName+' '+title).trim()
- query.value=q;showFinder();runSearch(true)
+function playArtistAlbum(index){
+ const a=artistAlbums[index]
+ if(a?.id)return openAppleAlbum({...a,source:'dz',artist:artistName,url:a.link,releaseDate:a.year})
 }
 async function artistPage(i,radio=false){
  const t=tracks[i]
  if(!t)return
- return openArtistCard({id:'',source:'dz',name:t.artist,image:artUrl(t)},radio)
+ return openArtistCard({id:'',source:'dz',name:String(t.artist||'').split(/,\s+|\s+feat\.?\s+/i)[0],image:artUrl(t)},radio)
 }
 function renderArtist(){
  const p=artistProfile||{name:artistName,image:'',fans:0,source:'dz',spotifyUrl:''}
@@ -193,7 +193,7 @@ function renderArtist(){
   +(artistTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="openArtistCard(artistProfile,true)">'+ic('radio')+'Радио</button>':'')
   +(p.spotifyUrl?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(p.spotifyUrl)+'">Spotify ↗</a>':'')
   +'</div></div></div>'
- const albHtml=artistAlbums.length?'<div class="title"><h2>Альбомы <em>и релизы</em></h2></div><div class="cards artistAlbums">'+artistAlbums.slice(0,10).map(a=>'<button class="card real" onclick="playArtistAlbum(&quot;'+esc(a.title)+'&quot;)">'+(a.cover?'<img loading="lazy" referrerpolicy="no-referrer" class="art" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+'<b>'+esc(a.title)+'</b><small>'+esc(a.year||(a.type==='single'?'Сингл':'Альбом'))+'</small></button>').join('')+'</div>':''
+ const albHtml=artistAlbums.length?'<div class="title"><h2>Альбомы <em>и релизы</em></h2></div><div class="cards artistAlbums">'+artistAlbums.map((a,index)=>'<button class="card real" onclick="playArtistAlbum('+index+')">'+(a.cover?'<img loading="lazy" referrerpolicy="no-referrer" class="art" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+'<b>'+esc(a.title)+'</b><small>'+esc(a.year||(a.type==='single'?'Сингл':'Альбом'))+'</small></button>').join('')+'</div>':''
  view.innerHTML=hero+'<div class="title"><h2>Популярные <em>треки</em></h2></div>'+(artistStatus?'<p style="color:var(--sub)">'+esc(artistStatus)+'</p>':'')+rows(artistTracks)+albHtml
 }
 let wordsHtml='',wordSource='',geniusUrl='',directGenius=false,lastWordTime=0,lastWordStamp=0,wordRaf=0
@@ -325,7 +325,8 @@ function renderWords(){
 }
 function jump(t){
  if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
- else if(remote&&tracks[id].d)remote.seekTo(remote.toggle?t*1000:t,true)
+ else if(remote&&tracks[id].d){remote.seekTo(t*1000,true);updateTime(t,tracks[id].d)}
+ if(typeof partyChanged==='function')partyChanged(true)
  lastWordTime=t;lastWordStamp=performance.now()
  if(typeof refreshIntegration==='function')refreshIntegration(true)
 }

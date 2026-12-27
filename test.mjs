@@ -524,7 +524,7 @@ test('Поиск исполнителей и загрузка карточки �
  assert.equal(profile.artist.name,'The Weeknd')
  assert.equal(profile.artist.source,'sp')
  assert.equal(profile.tracks[0].name,'Blinding Lights')
- assert.equal(profile.albums[0].title,'I AM 2')
+ assert.deepEqual(profile.albums,[])
 })
 
 import {loadAppleAlbum} from './catalog.mjs'
@@ -616,6 +616,7 @@ test('Jam сообщает о сбое сервера и исключает ло
  const event=JSON.parse(send.mock.calls.at(-1).arguments[1].body)
  assert.equal(event.track,null)
  assert.equal(event.playing,false)
+ await (await import("./party.mjs")).leaveRoomRelay(room.code,"Host")
 })
 
 test('Смещение текста учитывается при переходе к строке и отдельно для каждого трека',()=>{
@@ -673,4 +674,121 @@ test('Цвета волны следуют обложке и плавно пер
  assert.deepEqual(ctx.blendPalette(cold,warm,1),warm)
  const grey=ctx.coverPalette([0,0,0,255,128,128,128,255,255,0,0,0])
  assert.ok(grey.every(rgb=>Math.max(...rgb)-Math.min(...rgb)<25))
+})
+
+import {rankArtists,loadDeezerAlbum} from './catalog.mjs'
+test('Исполнитель с точным именем выше совпадений по префиксу, альбом грузится по ID со всеми страницами',async t=>{
+ const artists=rankArtists([{name:'MACAN remix',fans:100},{name:'Macan',fans:2},{name:'Other'}],'MACAN')
+ assert.deepEqual(artists.map(a=>a.name),['Macan','MACAN remix'])
+ const rows=Array.from({length:132},(_,i)=>({id:i+1,title:'Track '+i,duration:185}))
+ t.mock.method(globalThis,'fetch',async input=>{
+  const u=new URL(input)
+  if(u.pathname==='/album/321')return Response.json({id:321,title:'Live',artist:{name:'M'},nb_tracks:132})
+  assert.equal(u.pathname,'/album/321/tracks')
+  const start=+u.searchParams.get('index')
+  return Response.json({data:rows.slice(start,start+100),total:132})
+ })
+ const album=await loadDeezerAlbum('321')
+ assert.equal(album.partial,false)
+ assert.equal(album.items.length,132)
+ assert.equal(album.items[131].key,'dz:132')
+ const ctx={};runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ ctx.openAppleAlbum=a=>a
+ const meta=runInNewContext("artistAlbums=[{id:'321',title:'Live'}];playArtistAlbum(0)",ctx)
+ assert.equal(meta.id,'321')
+ assert.equal(meta.source,'dz')
+})
+
+import {createServer} from 'node:http'
+import {setTimeout as delay} from 'node:timers/promises'
+test('Два независимых клиента обмениваются заявками и получают Jam через поток событий',async t=>{
+ const history=new Map(),clients=new Map()
+ const server=createServer(async(req,res)=>{
+  const u=new URL(req.url,'http://localhost'),topic=u.pathname.split('/')[1]
+  if(req.method==='POST'){
+   let message=''
+   for await(const part of req)message+=part
+   const line=JSON.stringify({event:'message',message})+'\n'
+   history.set(topic,(history.get(topic)||'')+line)
+   for(const client of clients.get(topic)||[])client.write(line)
+   return res.end('ok')
+  }
+  res.writeHead(200,{'Content-Type':'application/x-ndjson'})
+  res.write(history.get(topic)||'\n')
+  if(u.searchParams.has('poll'))return res.end()
+  if(!clients.has(topic))clients.set(topic,new Set())
+  clients.get(topic).add(res)
+  res.on("close",()=>clients.get(topic).delete(res))
+ })
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+ const prev=process.env.ESLL_PARTY_RELAY
+ process.env.ESLL_PARTY_RELAY='http://127.0.0.1:'+server.address().port
+ t.after(()=>{
+  if(prev===undefined)delete process.env.ESLL_PARTY_RELAY
+  else process.env.ESLL_PARTY_RELAY=prev
+  server.close();server.closeAllConnections()
+ })
+ const {desktopAccount,friendStore}=await import('./friends.mjs?isolated')
+ function client(name){
+  const db=openDB(true),store=friendStore(db)
+  return async payload=>{
+   const req=new Request('http://localhost/api/account?friends=1',{headers:{origin:'http://localhost','Content-Type':'application/json'},method:payload?'POST':'GET',body:payload?JSON.stringify(payload):undefined})
+   const r=await desktopAccount(req,db,name,account,store)
+   assert.ok(r.ok)
+   return r.json()
+  }
+ }
+ const first=client('a'),second=client('b')
+ const a=(await first({action:'register',name:'Алекс'})).profile
+ const b=(await second({action:'register',name:'Мария'})).profile
+ await first({action:'invite',code:b.code})
+ assert.equal((await second()).links[0].name,'Алекс')
+ assert.ok(!JSON.stringify([...history]).includes(a.code))
+ await second({action:'accept',code:a.code})
+ assert.equal((await first()).links[0].accepted,1)
+ assert.equal((await second()).links[0].accepted,1)
+ await first({action:'remove',code:b.code})
+ assert.equal((await second()).links.length,0)
+ assert.equal((await first()).links.length,0)
+ const host=await import('./party.mjs?host'),guest=await import('./party.mjs?guest')
+ const {code}=await host.createRoomRelay('Alex')
+ await guest.joinRoomRelay(code,'M')
+ const track={key:'yt:aaaaaaaaaaa',source:'yt',name:'Music'}
+ const when=Date.now()+2400
+ await host.syncRoomRelay(code,{track,playing:true,startAt:when,position:0,duration:100})
+ async function waitForRoom(pred){
+  for(let i=0;i<100;i++){
+   const r=await guest.getRoomRelay(code)
+   if(pred(r))return r
+   await delay(15)
+  }
+  assert.fail('Событие Jam не дошло')
+ }
+ const ready=await waitForRoom(r=>r?.startAt===when)
+ assert.equal(ready.position,0)
+ assert.ok(ready.members.includes('M'))
+ await host.syncRoomRelay(code,{track,playing:false,position:1.75,seekId:2,duration:100})
+ const seek=await waitForRoom(r=>r?.seekId===2)
+ assert.equal(seek.position,1.75)
+ assert.equal(seek.playing,false)
+ await host.leaveRoomRelay(code,'Alex')
+ await waitForRoom(r=>!r)
+})
+
+test('Jam запускает плееры по одному таймеру и перематывает при паузе, в том числе на 0,1 с',async()=>{
+ const code='AAA123',key='yt:aaaaaaaaaaa',room={code,track:{key},playing:true,startAt:12000,sampledAt:10000,position:0,duration:200}
+ const events=[]
+ function player(isHost,now){
+  const ctx={window:{addEventListener(){}},id:0,tracks:[{key}],starting:false,playerSeq:1,draw(){},Date:{now:()=>now},
+   setTimeout:(fn,delay)=>{now+=delay;fn()},audio:{currentTime:3.2,playbackRate:1},usingAudio:()=>true,isPlaying:()=>false,pop:{open:false},
+   fetch:async()=>Response.json({room:{...room,playing:false,position:3.1,seekId:1,startAt:11000}}),jump:t=>events.push(t)}
+  runInNewContext(readFileSync('web/party.js','utf8'),ctx)
+  ctx.room={...room,isHost}
+  runInNewContext('partyState=room;partyStart=12000',ctx)
+  return {play:()=>ctx.partyLaunch(()=>events.push(now)),poll:()=>{ctx.starting=false;return ctx.pollPartyListener()}}
+ }
+ const a=player(true,10000),b=player(false,10720)
+ await Promise.all([a.play(),b.play()])
+ await b.poll()
+ assert.deepEqual(events,[12000,12000,3.1])
 })

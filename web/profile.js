@@ -2,7 +2,7 @@ const onDevice=location.hostname==='127.0.0.1'
 async function profileApi(payload,restore=false){
  const headers={'Content-Type':'application/json'}
  if(onDevice){localStorage.deviceProfile||=crypto.randomUUID();headers['X-Local-Profile']=localStorage.deviceProfile}
- const r=await fetch('/api/account'+(restore?'?restore=1':''),{method:payload?'POST':'GET',headers,body:payload?JSON.stringify(payload):undefined})
+ const r=await fetch('/api/account'+(restore?'?restore=1':profilePane==='friends'&&page==='profile'?'?friends=1':''),{method:payload?'POST':'GET',headers,body:payload?JSON.stringify(payload):undefined})
  if(!r.headers.get('content-type')?.includes('json'))throw Error('Сервис профилей недоступен')
  const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка сервера')
  return data
@@ -45,12 +45,30 @@ async function getAccount(){
  accountBusy=false;if(['profile','settings'].includes(page))draw()
 }
 function profile(){profilePane='library';go('profile');getAccount()}
-function switchProfile(key){profilePane=key;draw()}
+function switchProfile(key){profilePane=key;draw();if(key==='friends')refreshFriends()}
+let checkingFriends=false
+async function refreshFriends(){
+ if(checkingFriends||page!=='profile'||profilePane!=='friends'||document.hidden)return
+ checkingFriends=true
+ try{
+  const fresh=await profileApi()
+  if(page!=='profile'||profilePane!=='friends'||accountBusy)return
+  if(JSON.stringify(fresh)===JSON.stringify(accountData))return
+  const draft=document.getElementById('friendCode')
+  const value=draft?.value,focused=draft&&document.activeElement===draft
+  accountData=fresh;draw()
+  const input=document.getElementById('friendCode')
+  if(value&&input)input.value=value
+  if(focused)input?.focus()
+ }catch(e){if(!accountProblem){accountProblem=e.message;notice(e.message)}}
+ finally{checkingFriends=false}
+}
+setInterval(refreshFriends,20000)
 function accountBlock(){
  if(accountBusy)return '<p>Загружаем профиль…</p>'
  const me=accountData?.profile,links=accountData?.links||[]
  if(!me)return '<div class="setting"><div><b>Профиль '+(onDevice?'на компьютере':'на сайте')+'</b><small>'+esc(accountProblem||'Создайте профиль для заявок в друзья и резервных копий.')+'</small></div><button class="cta" onclick="registerName()">Создать</button></div>'
- return '<div class="setting"><div><b>Код для друзей</b><small>'+esc(me.code)+'</small></div>'+btn('copy','Скопировать код','copyFriendCode()','dot')+'</div><form class="accountForm" onsubmit="event.preventDefault();accountAction(&quot;invite&quot;,this.code.value)"><input name="code" placeholder="Код друга" required maxlength="12"><button class="cta">Добавить</button></form><small>'+(onDevice?'Локально можно добавить другой профиль на этом компьютере.':'Для добавления друга ему нужен доступ к этому сайту.')+'</small>'+links.map(x=>'<div class="contact"><span><b>'+esc(x.name)+'</b><small>'+(x.accepted?'Друг':x.sender===me.code?'Заявка отправлена':'Входящая заявка')+'</small></span>'+(!x.accepted&&x.sender!==me.code?btn('check','Принять','accountAction(&quot;accept&quot;,&quot;'+x.code+'&quot;)'):'')+btn('x','Убрать контакт','accountAction(&quot;remove&quot;,&quot;'+x.code+'&quot;)')+'</div>').join('')
+ return '<div class="setting"><div><b>Код для друзей</b><small>'+esc(me.code)+'</small></div>'+btn('copy','Скопировать код','copyFriendCode()','dot')+'</div><form class="accountForm" onsubmit="event.preventDefault();accountAction(&quot;invite&quot;,this.code.value)"><input name="code" id="friendCode" placeholder="Код друга · 12 символов" required maxlength="40"><button class="cta">Добавить</button></form><small>'+(onDevice?'Для связи между ПК откройте эту вкладку на обоих устройствах с версией 1.3.0 или новее. Заявки передаются через сервер Jam и доступны для получения до 12 часов.':'Для добавления друга ему нужен доступ к этому сайту.')+'</small><button class="nav" onclick="refreshFriends()">Обновить заявки</button>'+(accountData.friendError?'<p>'+esc(accountData.friendError)+'</p>':'')+links.map(x=>'<div class="contact"><span><b>'+esc(x.name)+'</b><small>'+(x.accepted?'Друг':x.sender===me.code?(x.expired?'Истекла · отправьте повторно':'Заявка отправлена'):'Входящая заявка · '+esc(x.code))+'</small></span>'+(!x.accepted&&x.sender!==me.code?btn('check','Принять','accountAction(&quot;accept&quot;,&quot;'+x.code+'&quot;)'):'')+btn('x','Убрать контакт','accountAction(&quot;remove&quot;,&quot;'+x.code+'&quot;)')+'</div>').join('')
 }
 function renderProfile(){
  const friends=accountData?.links?.filter(x=>x.accepted)||[]
@@ -134,9 +152,14 @@ function loadWordsFile(){
 function profileError(e){notice(e.message)}
 async function accountAction(action,value){
  try{
- const result=await profileApi({action,name:action==='register'?value:undefined,code:action==='register'?undefined:value.trim().toLowerCase()})
+ const code=action==='register'?undefined:String(value||'').replace(/[\s-]/g,'').toLowerCase()
+ if(action==='invite'&&!/^[a-f0-9]{12}$/.test(code))return notice('Нужен код друга из 12 символов. Код Jam вводится в разделе Jam.')
+ if(code&&code===accountData?.profile?.code)return notice('Это ваш собственный код')
+ const result=await profileApi({action,name:action==='register'?value:undefined,code})
  if(result.profile){state.user=result.profile.name;save();draw()}
  await getAccount()
+ if(action==='invite')notice(accountData?.links?.find(x=>x.code===code)?.accepted?'Друг добавлен':'Заявка отправлена. Ждём подтверждения.')
+ if(action==='accept')notice('Друг добавлен')
  }catch(e){profileError(e)}
 }
 async function backup(){

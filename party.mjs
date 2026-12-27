@@ -22,14 +22,14 @@ function normalizeCode(code){
 function pruneRooms(){
  const now=Date.now()
  for(const [code,room] of rooms){
-  if(now-room.updatedAt>ROOM_TTL)rooms.delete(code)
+  if(now-room.updatedAt>ROOM_TTL){rooms.delete(code);hosted.delete(code)}
  }
 }
 
 function serializeRoom(room){
  if(!room)return null
  const now=Date.now()
- const elapsed=room.playing?(now-room.updatedAt)/1000:0
+ const elapsed=room.playing?Math.max(0,now-(room.startAt||room.updatedAt))/1000*(room.rate||1):0
  const pos=Math.max(0,room.duration>0?Math.min(room.duration,room.position+elapsed):room.position+elapsed)
  return {
   code:room.code,
@@ -39,7 +39,8 @@ function serializeRoom(room){
   maxSize:MAX_MEMBERS,
   track:room.track,
   playing:room.playing,
-  position:Math.round(pos*10)/10,
+  position:Math.round(pos*1000)/1000,
+  sampledAt:now,startAt:room.startAt||0,rate:room.rate||1,seekId:room.seekId||0,
   duration:room.duration,
   updatedAt:room.updatedAt
  }
@@ -61,10 +62,10 @@ async function publishEvent(code,event){
  }catch{return false}
 }
 
-export function parseRelayLines(ndjson,code=''){
+export function parseRelayLines(ndjson,code='',previous=null){
  const lines=String(ndjson||'').split(/\r?\n/).filter(Boolean)
- const members=new Set()
- let room=null
+ const members=new Set(previous?.members||[])
+ let room=previous
  for(const line of lines){
   let envelope
   try{envelope=JSON.parse(line)}catch{continue}
@@ -72,7 +73,9 @@ export function parseRelayLines(ndjson,code=''){
   let ev
   try{ev=typeof envelope.message==='string'?JSON.parse(envelope.message):envelope}catch{continue}
   if(!ev||typeof ev!=='object')continue
+  if(code&&ev.code&&ev.code!==code)continue
   const ts=Number(ev.updatedAt)||((Number(envelope.time)||0)*1000)||Date.now()
+  if(ev.type==='close'&&room&&ts>=room.updatedAt){room=null;members.clear();continue}
   if(ev.type==='join'&&ev.name){
    if(members.size<MAX_MEMBERS)members.add(String(ev.name).slice(0,32))
   }else if(ev.type==='leave'&&ev.name){
@@ -84,10 +87,18 @@ export function parseRelayLines(ndjson,code=''){
      code:normalizeCode(ev.code||code)||code,
      host:String(ev.host||room?.host||'Слушатель').slice(0,32),
      members:[...members],
-     track:ev.track&&typeof ev.track==='object'?ev.track:null,
+     track:typeof ev.track?.key==='string'?{
+      key:ev.track.key.slice(0,256),source:String(ev.track.source||'').slice(0,16),
+      name:String(ev.track.name||'').slice(0,160),artist:String(ev.track.artist||'').slice(0,160),
+      cover:typeof ev.track.cover==='string'&&ev.track.cover.startsWith('https://')?ev.track.cover.slice(0,512):'',
+      d:Math.max(0,Math.min(86400,Number(ev.track.d)||0))
+     }:null,
      playing:!!ev.playing,
      position:Math.max(0,Number(ev.position)||0),
      duration:Math.max(0,Number(ev.duration)||0),
+     startAt:Math.min(ts+5000,Math.max(ts,Number(ev.startAt)||ts)),
+     rate:Math.min(2,Math.max(.8,Number(ev.rate)||1)),
+     seekId:Number(ev.seekId)||0,
      updatedAt:ts
     }
    }
@@ -168,7 +179,10 @@ export function syncRoom(code,patch={}){
  if(typeof patch.playing==='boolean')room.playing=patch.playing
  if(Number.isFinite(Number(patch.position)))room.position=Math.max(0,Math.min(86400,Number(patch.position)))
  if(Number.isFinite(Number(patch.duration)))room.duration=Math.max(0,Math.min(86400,Number(patch.duration)))
- room.updatedAt=Date.now()
+ room.updatedAt=Math.max(Date.now(),room.updatedAt+1)
+ room.startAt=Math.min(room.updatedAt+5000,Math.max(room.updatedAt,Number(patch.startAt)||0))
+ room.rate=Math.max(.8,Math.min(2,Number(patch.rate)||1))
+ room.seekId=Number(patch.seekId)||0
  return serializeRoom(room)
 }
 
@@ -193,35 +207,85 @@ export function leaveRoom(code,userName){
 export async function createRoomRelay(hostName='Слушатель'){
  const room=createRoom(hostName)
  if(!await publishEvent(room.code,{type:'create',code:room.code,host:room.host,track:null,playing:false,position:0,duration:0,updatedAt:room.updatedAt})){rooms.delete(room.code);throw offline()}
+ hosted.add(room.code)
  return room
 }
 export async function joinRoomRelay(code,userName='Гость'){
  const key=normalizeCode(code)
  if(!key)throw Error('Неверный код комнаты')
  let room=rooms.get(key)
+ if(hosted.has(key))throw Error('Это ваша комната')
  if(!room)room=await fetchRemoteRoom(key)
  if(!room)throw Error('Комната не найдена')
  const before=[...room.members]
  const joined=joinRoom(key,userName)
  if(!await publishEvent(key,{type:'join',code:key,name:String(userName||'Гость').trim().slice(0,32),updatedAt:Date.now()})){room.members=before;throw offline()}
+ watchRoom(key)
  return joined
 }
 export async function syncRoomRelay(code,patch={}){
  const shared=patch.track&&/^(sc|yt|ya|sp|au|dz|ap):/.test(patch.track.key)
  const room=syncRoom(code,shared?patch:{track:null,playing:false,position:0,duration:0})
 
- if(!await publishEvent(room.code,{type:'state',code:room.code,host:room.host,track:room.track,playing:room.playing,position:room.position,duration:room.duration,updatedAt:room.updatedAt}))throw offline()
+ if(hosted.has(room.code))watchRoom(room.code)
+ if(!await publishEvent(room.code,{type:'state',code:room.code,host:room.host,track:room.track,playing:room.playing,position:rooms.get(room.code).position,duration:room.duration,updatedAt:room.updatedAt,startAt:room.startAt,rate:room.rate,seekId:room.seekId}))throw offline()
  return room
+}
+// One upstream subscription per listener. Local reads never download the history again.
+const streams=new Map()
+const hosted=new Set()
+function watchRoom(key){
+ const existing=streams.get(key)
+ if(existing){existing.read=Date.now();return existing}
+ const sub={read:Date.now(),lost:false,controller:new AbortController()}
+ streams.set(key,sub)
+ const {signal}=sub.controller
+ const timer=setInterval(()=>{
+  if(Date.now()-sub.read>100000||!rooms.has(key))sub.controller.abort()
+ },10000)
+ timer.unref()
+ signal.addEventListener('abort',()=>{clearInterval(timer);streams.delete(key)},{once:true})
+ async function connect(){
+  if(signal.aborted)return
+  try{
+   const r=await fetch(topicUrl(key)+'/json?since=2m',{signal})
+   if(!r.ok||!r.body)throw offline()
+   sub.lost=false
+   const decoder=new TextDecoder()
+   let pending=''
+   for await(const chunk of r.body){
+    if(signal.aborted)return
+    pending+=decoder.decode(chunk,{stream:true})
+    if(pending.length>1000000)throw offline()
+    const lines=pending.split('\n')
+    pending=lines.pop()
+    if(!lines.length)continue
+    const current=rooms.get(key)
+    const next=parseRelayLines(lines.join('\n'),key,current)
+    if(hosted.has(key)){if(next&&current)current.members=next.members;continue}
+    if(!next){rooms.delete(key);sub.controller.abort();return}
+    rooms.set(key,next)
+   }
+  }catch{}
+  if(!signal.aborted){sub.lost=true;setTimeout(connect,2000).unref()}
+ }
+ connect()
+ return sub
 }
 export async function getRoomRelay(code){
  const key=normalizeCode(code)
  if(!key)return null
- const room=await fetchRemoteRoom(key)
- return room?serializeRoom(room):null
+ const room=getRoom(key)
+ if(!room)return null
+ if(watchRoom(key).lost)throw offline()
+ return room
 }
 export async function leaveRoomRelay(code,userName){
  const key=normalizeCode(code)
+ const hosting=hosted.delete(key)
+ streams.get(key)?.controller.abort()
  const ok=leaveRoom(key,userName)
- if(key)publishEvent(key,{type:'leave',code:key,name:String(userName||'').trim().slice(0,32),updatedAt:Date.now()})
+ rooms.delete(key)
+ if(key)await publishEvent(key,{type:hosting?'close':'leave',code:key,name:String(userName||'').trim().slice(0,32),updatedAt:Date.now()})
  return ok
 }

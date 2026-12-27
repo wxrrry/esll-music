@@ -77,8 +77,10 @@ async function runSearch(explicit=true){
  const sources=state.audioOnly?['sc','sp','au','ya']:['sc','sp','video','au','ya','yt']
  callApi('artists',{q},signal).then(res=>{
   if(signal.aborted)return
+  const before=foundArtists.length
   foundArtists=res?.artists||[]
-  if(foundArtists.length)renderResults()
+  if(focusIndex>=before)focusIndex+=foundArtists.length-before
+  renderResults()
  }).catch(()=>{})
  const fetchSource=src=>{
   const task=new AbortController(),abort=()=>task.abort()
@@ -97,18 +99,21 @@ async function runSearch(explicit=true){
    regionBlock=part.region
    yaMissing=failed.includes('ya')
    if(!part.items.length){if(spotifySetup)renderResults();return}
-   const focused=found[focusIndex]
+   const focused=resultIds[focusIndex-foundArtists.length]
    found=part.items.map(remember)
-   focusIndex=found.indexOf(focused)
+   if(focusIndex>=foundArtists.length)focusIndex=-1
    searchStatus=''
    renderResults()
+   if(focused!==undefined&&resultIds.includes(focused)){focusIndex=foundArtists.length+resultIds.indexOf(focused);highlightSearch()}
   })
   if(signal.aborted)return
   if(!found.length){
    searchStatus="Проверяем Deezer…";renderResults()
    const fallback=await fetchSource('dz').catch(()=>null)
    if(signal.aborted)return
-   found=(fallback?.items||[]).map(remember)
+   const {mergeResults}=await import('./matching.js')
+   if(signal.aborted)return
+   found=mergeResults([fallback?.items||[]],q).map(remember)
   }
   if(found.length){
    searchStatus=''
@@ -149,8 +154,9 @@ function renderResults(){
   const local=tracks.map((_,i)=>i).filter(i=>!tracks[i].source&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(q))
   resultIds=[...local,...found]
   const artistHtml=foundArtists.length?'<div class="artistStripHead"><b>Исполнители</b></div><div class="artistStrip">'+foundArtists.map((a,k)=>'<button class="artistChip" onclick="pickFoundArtist('+k+')">'+(a.image?'<img loading="lazy" referrerpolicy="no-referrer" src="'+esc(a.image)+'" alt="">':'<span class="artistFallback">'+ic('user-round')+'</span>')+'<span class="cut"><b>'+esc(a.name)+'</b><small>'+(a.source==='sp'?'Spotify':'Исполнитель')+(a.fans?' · '+formatFans(a.fans):'')+'</small></span></button>').join('')+'</div>':''
-  results.innerHTML=artistHtml+(searchStatus?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
+  results.innerHTML=artistHtml+(searchStatus&&(!foundArtists.length||found.length)?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
  }
+ if(focusIndex>=0)highlightSearch()
  icons()
 }
 function formatFans(n){
@@ -165,13 +171,17 @@ function pickFoundArtist(k){
  hideFinder()
  openArtistCard(a)
 }
+function highlightSearch(){
+ const items=[...results.querySelectorAll('.artistChip,.hitMain')]
+ items.forEach((b,k)=>(b.classList.contains('artistChip')?b:b.parentElement).classList.toggle('highlight',k===focusIndex))
+}
 function finderKey(e){
  if(e.key==='Escape'){e.preventDefault();hideFinder();return}
- const items=[...results.querySelectorAll('.hitMain')]
+ const items=[...results.querySelectorAll('.artistChip,.hitMain')]
  if(e.key==='Enter'){e.preventDefault();if(items[focusIndex])items[focusIndex].click();else runSearch();return}
  if(!items.length||!['ArrowUp','ArrowDown'].includes(e.key))return
- e.preventDefault();focusIndex=(focusIndex+(e.key==='ArrowDown'?1:-1)+items.length)%items.length
- items.forEach((b,k)=>b.parentElement.classList.toggle('highlight',k===focusIndex))
+ e.preventDefault();focusIndex=focusIndex<0&&e.key==='ArrowUp'?items.length-1:(focusIndex+(e.key==='ArrowDown'?1:-1)+items.length)%items.length
+ highlightSearch()
  items[focusIndex].scrollIntoView({block:'nearest'})
 }
 
@@ -280,7 +290,7 @@ async function startClip(i,t,token){
  const data=await loadClip(t.clip)
  if(token!==playerSeq)return
  if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
- loadedAudio=i;audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await audio.play()
+ loadedAudio=i;audio.src=data.url;audio.onerror=()=>{if(token===playerSeq){closeOnline();retryRecording(i,t)}};await (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play())
  }catch(e){if(token!==playerSeq)return
  if(e.name==="NotAllowedError"){starting=false;clearTimeout(clockTimer);draw();notice("Нажмите «Играть», чтобы разрешить звук");return}
  closeOnline();retryRecording(i,t)}
@@ -329,6 +339,7 @@ function closeOnline(){
 function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
+ if(typeof partyChanged==='function'){if(value)partyStarted();else partyChanged()}
  if(value){rememberSuccess(id);starting=false;playNote.hidden=true;prepareNext();
  recordListen()
  }
@@ -354,8 +365,9 @@ function sourceCredit(i){
  if(!t||t.source!=='sc')return ''
  return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">SoundCloud · '+(t.access==='SNIP'?'Фрагмент':esc(t.artist))+'</a>'
 }
-async function playOnline(i){
- closeOnline();const token=playerSeq,t=resolved(i),valid=()=>token===playerSeq
+async function playOnline(i,t=resolved(i)){
+ closeOnline();const token=playerSeq,valid=()=>token===playerSeq
+ if(typeof partyPrepare==='function'&&t)partyPrepare(t)
  if(audiusTrack(t)){
   draw();loadedAudio=i
   const fail=()=>{if(valid()){closeOnline();audio.pause();retryRecording(i,t)}}
@@ -363,7 +375,7 @@ async function playOnline(i){
   const url='https://api.audius.co/v1/tracks/'+t.ref+'/stream?app_name=esll-music'
   if(typeof prepareAudioCors==='function')prepareAudioCors(url)
   audio.src=url
-  return audio.play().catch(fail)
+  return (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play()).catch(fail)
  }
  if(youtubeTrack(t))return playYouTube(i,t,token)
  if(t?.clip){draw();return startClip(i,t,token)}
@@ -401,7 +413,7 @@ async function playOnline(i){
  if(item.permalink_url?.startsWith('https://soundcloud.com/'))t.ref=new URL(item.permalink_url).pathname
  draw();save()
  })
- w.play()
+ if(typeof partyLaunch==='function')partyLaunch(()=>w.play());else w.play()
  if(w.getPosition)positionPoll=setInterval(()=>{
   if(!valid()||began){clearInterval(positionPoll);return}
   w.getPosition(ms=>{if(valid()&&!began&&ms>=100)progress({currentPosition:ms})})

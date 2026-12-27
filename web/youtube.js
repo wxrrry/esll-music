@@ -69,7 +69,7 @@ async function tryDirectYouTubeAudio(i,t,valid){
   audio.onerror=fail
   clockTimer=setTimeout(fail,12000)
   audio.src=data.url
-  await audio.play()
+  await (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play())
   return true
  }catch{return false}
 }
@@ -123,15 +123,16 @@ async function playYouTube(i,t,token){
   frame.id='videoFrame';frame.title='YouTube'
   frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'
   frame.referrerPolicy='no-referrer-when-downgrade'
-  frame.src='https://www.youtube.com/embed/'+t.ref+'?'+new URLSearchParams({enablejsapi:'1',autoplay:'1',origin:location.origin,playsinline:'1',rel:'0'})
+  const autoplay=typeof partyDeadline==='function'&&partyDeadline()>Date.now()?0:1
+  frame.src='https://www.youtube.com/embed/'+t.ref+'?'+new URLSearchParams({enablejsapi:'1',autoplay:String(autoplay),origin:location.origin,playsinline:'1',rel:'0'})
   document.getElementById('videoFrame').replaceWith(frame)
   player=new yt.Player(frame,{
    width:'100%',height:'100%',videoId:t.ref,
-   playerVars:{autoplay:1,origin:location.origin,playsinline:1,controls:1,rel:0},
+   playerVars:{autoplay,origin:location.origin,playsinline:1,controls:1,rel:0},
    events:{
     onReady:()=>{
      if(!valid())return
-     ready=true;syncVolume();if(typeof state!=='undefined'&&player.setPlaybackRate)try{player.setPlaybackRate(Math.max(0.8,Math.min(2,Number(state.speed)||1)))}catch{};player.playVideo()
+     ready=true;syncVolume();if(typeof state!=='undefined'&&player.setPlaybackRate)try{player.setPlaybackRate(Math.max(0.8,Math.min(2,Number(state.speed)||1)))}catch{};if(typeof partyLaunch==='function')partyLaunch(()=>player.playVideo());else player.playVideo()
     },
     onAutoplayBlocked:blocked,onStateChange:change,onError:fail
    }

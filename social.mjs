@@ -32,6 +32,7 @@ export async function account(req,db,owner){
  }
  if(typeof code!=='string'||!/^[a-f0-9]{12}$/.test(code)||code===me.code||!await stmt('SELECT code FROM profiles WHERE code=?',code).first())return reply({error:'Проверьте код друга'},400)
  if(action==='invite'){
+  await stmt('UPDATE contacts SET accepted=1 WHERE sender=? AND recipient=?',code,me.code).run()
   await stmt('INSERT OR IGNORE INTO contacts(sender,recipient) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM contacts WHERE sender=? AND recipient=?)',me.code,code,code,me.code).run()
  }else if(action==='accept'){
   await stmt('UPDATE contacts SET accepted=1 WHERE recipient=? AND sender=?',me.code,code).run()

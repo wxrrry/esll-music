@@ -1,4 +1,5 @@
 import {presence,consumePendingJoin} from './presence.mjs'
+import {desktopAccount,friendStore} from './friends.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
@@ -11,6 +12,7 @@ import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {existsSync} from 'node:fs'
 const database=openDB()
+const friends=friendStore(database)
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {api,autoResolve} from './catalog.mjs'
@@ -169,7 +171,7 @@ createServer(async(req,res)=>{
    req.setEncoding('utf8')
    for await(const part of req){body+=part;if(body.length>900000){res.writeHead(413);return res.end()}}
    const key=req.headers['x-local-profile']
-   result=await account(new Request(url,{method:req.method,headers:req.headers,body:body||undefined}),database,/^[a-f0-9-]{36}$/.test(key)?key:null)
+   result=await desktopAccount(new Request(url,{method:req.method,headers:req.headers,body:body||undefined}),database,/^[a-f0-9-]{36}$/.test(key)?key:null,account,friends)
   }else result=await api(new Request(url,{method:req.method}))
   res.writeHead(result.status,{'Content-Type':'application/json','Cache-Control':'no-store'})
   return res.end(await result.text())
