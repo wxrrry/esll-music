@@ -979,3 +979,40 @@ test('ESLL ID openAccount opens issuer and profile friends hub separates incomin
  assert.match(html,/111122223333/)
  assert.match(html,/Скопировать Jam/)
 })
+
+import crypto from 'node:crypto'
+import {verifyTelegramInitData,createSessionCookie,readSessionCookie} from './telegram-auth.mjs'
+test('Telegram initData HMAC-SHA256 verification and signed session cookies',()=>{
+ const botToken='123456:TEST_TOKEN_XYZ'
+ const authDate=Math.floor(Date.now()/1000)
+ const params=new URLSearchParams({
+  auth_date:String(authDate),
+  query_id:'AAHdF6IQAAAAAN0XohDhrOrc',
+  start_param:'party_AB12CD',
+  user:JSON.stringify({id:42,first_name:'Алекс',username:'alex'})
+ })
+ const pairs=[...params.entries()].map(([k,v])=>`${k}=${v}`).sort().join('\n')
+ const secretKey=crypto.createHmac('sha256','WebAppData').update(botToken).digest()
+ const hash=crypto.createHmac('sha256',secretKey).update(pairs).digest('hex')
+ params.set('hash',hash)
+ const ok=verifyTelegramInitData(params.toString(),botToken)
+ assert.equal(ok.ok,true)
+ assert.equal(ok.user.id,42)
+ assert.equal(ok.startParam,'party_AB12CD')
+ const bad=verifyTelegramInitData(params.toString().replace('party_AB12CD','party_ZZZZZZ'),botToken)
+ assert.equal(bad.ok,false)
+ const expParams=new URLSearchParams(params)
+ expParams.set('auth_date',String(authDate-999999))
+ const expPairs=[...expParams.entries()].filter(([k])=>k!=='hash').map(([k,v])=>`${k}=${v}`).sort().join('\n')
+ expParams.set('hash',crypto.createHmac('sha256',secretKey).update(expPairs).digest('hex'))
+ assert.equal(verifyTelegramInitData(expParams.toString(),botToken).ok,false)
+ const cookie=createSessionCookie({sid:'s-123'},'secret-key',{secure:true})
+ assert.match(cookie,/HttpOnly/)
+ assert.match(cookie,/SameSite=None; Secure/)
+ assert.deepEqual(readSessionCookie(cookie,'secret-key'),{sid:'s-123'})
+ assert.equal(readSessionCookie(cookie,'wrong-key'),null)
+ const html=readFileSync('web/index.html','utf8')
+ assert.match(html,/mobile\.css/)
+ assert.match(html,/telegram\.js/)
+ assert.match(html,/id="mobileTabs"/)
+})

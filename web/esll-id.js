@@ -164,7 +164,8 @@ function ensureAuthGateEl(){
 
 function renderEsllAuthGate(message='',busy=false){
  const el=ensureAuthGateEl()
- if(isEsllIdReady()){
+ const tgReady=typeof isTelegramApp==='function'&&isTelegramApp()&&Boolean(window.telegramUser)
+ if(isEsllIdReady()||tgReady){
   el.hidden=true
   document.body.classList.remove('authLocked')
   return
@@ -200,7 +201,10 @@ async function startEsllLogin(){
   const r=await fetch('/api/esll-id/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
   const data=await r.json().catch(()=>({}))
   if(!r.ok)throw Error(data.error||'Не удалось начать вход через ESLL ID')
-  if(!data.opened&&data.authUrl)window.open(data.authUrl,'_blank','noopener')
+  if(!data.opened&&data.authUrl){
+   if(typeof isTelegramApp==='function'&&isTelegramApp()&&window.Telegram?.WebApp?.openLink)window.Telegram.WebApp.openLink(data.authUrl)
+   else window.open(data.authUrl,'_blank','noopener')
+  }
   esllIdStatus={...esllIdStatus,pending:true,error:''}
   renderEsllAuthGate('Завершите вход в открывшемся окне браузера…',false)
   startEsllPoll()

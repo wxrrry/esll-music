@@ -209,6 +209,17 @@ side.innerHTML=[
  '<button class="avatar railAvatar'+((typeof incomingFriendRequests==='function'&&incomingFriendRequests().length)?' hasBadge':'')+'" onclick="profile()" title="'+esc((state.user||'Профиль')+(typeof isEsllIdReady==='function'&&isEsllIdReady()?' · ESLL ID':''))+'" aria-label="Профиль">А</button>'
 ].join('')
 renderAvatar();syncNavArrows();if(typeof updateFxButton==='function')updateFxButton()
+const mobileTabsEl=document.getElementById('mobileTabs')
+if(mobileTabsEl){
+ const inc=typeof incomingFriendRequests==='function'?incomingFriendRequests().length:0
+ mobileTabsEl.innerHTML=[
+  '<button class="'+(page==='home'?'active':'')+'" onclick="go(&quot;home&quot;)">'+ic('home')+'<span>Главная</span></button>',
+  '<button onclick="showFinder()">'+ic('search')+'<span>Поиск</span></button>',
+  '<button class="'+(page==='library'||page==='fav'||page==='recent'||typeof page==='number'?'active':'')+'" onclick="library()">'+ic('library')+'<span>Медиатека</span></button>',
+  '<button class="'+(page==='profile'?'active':'')+(inc?' hasBadge':'')+'" onclick="profile()">'+ic('user-round')+'<span>Профиль</span></button>'
+ ].join('')
+}
+if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist();else if(page==='album')renderAlbum()
 else if(page==='home')renderHome()
@@ -335,4 +346,4 @@ document.addEventListener('drop',e=>{
  if(audioFiles.length)importFiles(audioFiles)
  else notice('Поддерживаются только аудиофайлы')
 })
-audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initEsllId==='function')initEsllId()
+audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initTelegramApp==='function')Promise.resolve(initTelegramApp()).finally(()=>{if(typeof initEsllId==='function')initEsllId()});else if(typeof initEsllId==='function')initEsllId()
