@@ -454,3 +454,12 @@ test('YouTube использует www.youtube.com/embed и переключае
  await ctx.retryRecording(0,ytTrack)
  assert.equal(ctx.started,'sc:/artist/test-song')
 })
+
+import {isEmbeddableYouTube} from './catalog.mjs'
+test('isEmbeddableYouTube отклоняет HTTP 401/403 и тихо переключает при ошибке 101/150',async t=>{
+ const ytSrc=readFileSync('web/youtube.js','utf8')
+ assert.doesNotMatch(ytSrc,/Встраивание запрещено/)
+ t.mock.method(globalThis,'fetch',async url=>({status:url.includes('blockedId12')?401:200}))
+ assert.equal(await isEmbeddableYouTube('blockedId12'),false)
+ assert.equal(await isEmbeddableYouTube('allowedId12'),true)
+})

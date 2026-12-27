@@ -117,9 +117,12 @@ async function resolveBeforePlay(i,ids,w){
  if(!next&&t.source==='yt'&&attempts.size<7&&!w){
   try{
    const cleanName=String(t.name||'').replace(/\s*[\[(][^\]\)]*(?:official|video|clip|lyrics|audio|mv|hd|4k|prod\.?[^\]\)]*)[^\]\)]*[\])]/gi,'').trim()
-   const fallbackQuery=((t.artist&&!/topic|vevo/i.test(t.artist)?t.artist.replace(/\s*-\s*Topic$/i,'')+' ':'')+cleanName).trim().slice(0,160)
-   if(fallbackQuery.length>=2){
-    const {matchQuality}=await import('./matching.js')
+   const artistPart=t.artist&&!/topic|vevo/i.test(t.artist)?t.artist.replace(/\s*-\s*Topic$/i,'').trim():''
+   const queries=[((artistPart?artistPart+' ':'')+cleanName).trim().slice(0,160)]
+   if(artistPart&&cleanName.length>=3)queries.push(cleanName.slice(0,160))
+   const {matchQuality}=await import('./matching.js')
+   for(const fallbackQuery of queries){
+    if(fallbackQuery.length<2)continue
     const results=await Promise.allSettled([
      callApi('search',{q:fallbackQuery,src:'sc'}),
      callApi('search',{q:fallbackQuery,src:'au'})
@@ -128,9 +131,9 @@ async function resolveBeforePlay(i,ids,w){
     const pool=results.flatMap(r=>r.status==='fulfilled'?(r.value?.items||[]):[])
      .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&x.access!=='SNIP')
      .map(x=>({...x,score:matchQuality({name:cleanName,artist:t.artist,d:t.d||0},x)}))
-     .filter(x=>x.score>=0.55)
+     .filter(x=>x.score>=0.45)
      .sort((a,b)=>b.score-a.score)
-    next=pool[0]||null
+    if(pool[0]){next=pool[0];break}
    }
   }catch{}
  }

@@ -250,7 +250,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   restoreSuccess(track)
  }
  const t=resolved(i)
- if(track.source&&(!t||(typeof youtubeBlocked==='function'&&youtubeBlocked()&&youtubeTrack(t))||(!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
+ if(track.source&&(!t||(typeof youtubeBlocked==='function'&&youtubeBlocked()&&youtubeTrack(t))||(fromSearch&&track.source==='yt'&&!track.video)||(!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
     (isFragment(t)&&(state.noClips||mix))||(!fromSearch&&failedRecently(t.key))))return resolveBeforePlay(i,queue,w)
  if(tracks[i].source){
   attempts.add(t.key)

@@ -36,7 +36,6 @@ async function playYouTube(i,t,token){
   if(!valid())return
   const code=reason?.data||reason?.message||'тайм-аут'
   console.warn('YouTube playback:',code)
-  notice([101,150].includes(code)?'Встраивание запрещено. Ищем другую запись…':'YouTube недоступен. Ищем другую запись…')
   closeOnline()
   retryRecording(i,t)
  }

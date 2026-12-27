@@ -441,6 +441,15 @@ export async function findCover(u){
  return {}
 }
 
+export async function isEmbeddableYouTube(id){
+ if(!/^[\w-]{11}$/.test(String(id||'')))return false
+ try{
+  return await cached('embed:'+id,async()=>{
+   const r=await fetch('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+id),{signal:AbortSignal.timeout(2500)})
+   return ![401,403,404,410].includes(r.status)
+  })
+ }catch{return true}
+}
 export async function autoResolve(url,engine=async()=>null,env=localEnv){
  const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
  const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
@@ -463,13 +472,7 @@ export async function autoResolve(url,engine=async()=>null,env=localEnv){
   return meta?{...x,...meta,artist:meta.by||x.artist}:x
  }))
  const yt=unique([music,video].flatMap(r=>ranked(r.value?.items||[]).filter(x=>x.rank>=.86).slice(0,3)))
- const checked=await Promise.all(yt.map(async x=>{
-  const ok=await cached('embed:'+x.ref,async()=>{
-   const r=await fetch('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+x.ref),{signal:AbortSignal.timeout(3000)})
-   return ![401,403,404,410].includes(r.status)
-  }).catch(()=>true)
-  return ok?x:null
- }))
+ const checked=await Promise.all(yt.map(async x=>(await isEmbeddableYouTube(x.ref))?x:null))
  const items=ranked([...records,...(au.value?.items||[]),...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
  .filter(x=>x.rank>=.86&&x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
  items.sort((a,b)=>recordPriority(b)-recordPriority(a))
