@@ -70,7 +70,7 @@ function discordSettings(){
  const enabled=state.discordEnabled!==false
  const showPaused=state.discordShowPaused!==false
  const current=state.discordId||DEFAULT_DISCORD_ID
- return '<section class="discord"><div class="discordHead"><div><h3>Discord Rich Presence</h3><p>Показывать название, исполнителя и обложку в профиле Discord. Подключено приложение esll // music.</p></div><button class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Discord Rich Presence" aria-checked="'+enabled+'" onclick="toggleDiscord()"><i></i></button></div><form onsubmit="event.preventDefault();setDiscord(this.client.value)"><input name="client" aria-label="Discord Application ID" placeholder="'+DEFAULT_DISCORD_ID+'" pattern="[0-9]{17,20}" value="'+esc(current)+'"><button class="cta">Сохранить</button>'+(state.discordId?'<button type="button" onclick="resetDiscord()">По умолчанию</button>':'')+'</form><div class="fxToggle"><span>Показывать статус на паузе</span><button type="button" class="switch '+(showPaused?'checked':'')+'" role="switch" aria-checked="'+showPaused+'" onclick="toggleDiscordPaused()"><i></i></button></div><small id="discordStatus">'+esc(desktopMode?(enabled?discordStatus||'Ожидание подключения…':'Выключено'):'Для подключения нужен esll//music для Windows')+'</small></section>'
+ return '<section class="discord"><div class="discordHead"><div><h3>Discord Rich Presence</h3><p>Показывать название, исполнителя и обложку в профиле Discord. Подключено приложение esll // music.</p></div><button class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Discord Rich Presence" aria-checked="'+enabled+'" onclick="toggleDiscord()"><i></i></button></div><form onsubmit="event.preventDefault();setDiscord(this.client.value)"><input name="client" aria-label="Discord Application ID" placeholder="'+DEFAULT_DISCORD_ID+'" pattern="[0-9]{17,20}" value="'+esc(current)+'"><button class="cta">Сохранить</button>'+(state.discordId?'<button type="button" onclick="resetDiscord()">По умолчанию</button>':'')+'</form><div class="fxToggle"><span>Показывать статус на паузе</span><button type="button" class="switch '+(showPaused?'checked':'')+'" role="switch" aria-checked="'+showPaused+'" onclick="toggleDiscordPaused()"><i></i></button></div><small id="discordStatus">'+esc(desktopMode?(enabled?discordStatus||'Ожидание подключения…':'Выключено'):'Для подключения нужен esll//music для Windows')+'</small><small>Кнопки «Слушать вместе» и «Скачать» Discord скрывает в вашем собственном профиле — другие пользователи видят их и могут нажимать.</small></section>'
 }
 function toggleDiscord(){
  state.discordEnabled=state.discordEnabled===false
@@ -151,7 +151,7 @@ async function installUpdate(){
  }
 }
 function updateSettings(){
- const ver=updateInfo?.current||'0.6.2'
+ const ver=updateInfo?.current||'0.6.3'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

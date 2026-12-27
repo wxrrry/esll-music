@@ -475,7 +475,7 @@ dialog:has(.fxSection){
 .fxSection .chips button{font-size:12.5px;padding:6px 10px;border-radius:8px;background:#ffffff0c}
 .fxSection .chips button.selected{background:var(--red);color:#fff}
 .fxToggle{display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:13px;color:#c4c4ce}
-.fxSection .switch,.discordHead .switch{
+.fxSection .switch,.discord .switch{
  display:flex;
  align-items:center;
  justify-content:flex-start;
@@ -486,9 +486,10 @@ dialog:has(.fxSection){
  border-radius:999px;
  flex:none;
 }
-.fxSection .switch i,.discordHead .switch i{width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s;display:block}
-.fxSection .switch.checked,.discordHead .switch.checked{background:var(--red)}
-.fxSection .switch.checked i,.discordHead .switch.checked i{transform:translateX(18px)}
+.fxSection .switch i,.discord .switch i{width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s;display:block}
+.fxSection .switch.checked,.discord .switch.checked{background:var(--red)}
+.fxSection .switch.checked i,.discord .switch.checked i{transform:translateX(18px)}
+.discord .fxToggle{margin-top:14px;padding-top:12px;border-top:1px solid #ffffff12;gap:12px}
 .eqPresets{margin-bottom:14px!important}
 .eqGrid{
  display:grid;
