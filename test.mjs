@@ -978,6 +978,13 @@ test('ESLL ID openAccount opens issuer and profile friends hub separates incomin
  assert.match(html,/Слушать вместе/)
  assert.match(html,/111122223333/)
  assert.match(html,/Скопировать Jam/)
+ const friendAvatarHtml=ctx.contactAvatar({name:'Аня',avatarUrl:'/uploads/a.png'})
+ assert.match(friendAvatarHtml,/src="https:\/\/id\.esllstudio\.ru\/uploads\/a\.png"/)
+ let modalHtml=''
+ ctx.modal=(title,body)=>{modalHtml=body}
+ ctx.editProfile()
+ assert.match(modalHtml,/openEsllAccount\(\)/)
+ assert.match(modalHtml,/Сменить аватар в ESLL ID/)
 })
 
 import crypto from 'node:crypto'

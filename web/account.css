@@ -55,7 +55,9 @@ aside .hasBadge::after{content:'';position:absolute;top:5px;right:5px;width:9px;
 .friendSectionTitle{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#a8a8b5;margin:18px 0 10px}
 .contact{display:flex;align-items:center;gap:14px;padding:12px 14px;margin-bottom:8px;border-radius:14px;background:#101013;border:1px solid #ffffff12}
 .contact.incoming{border-color:color-mix(in srgb,var(--red) 45%,transparent);background:color-mix(in srgb,var(--red) 8%,#101013)}
-.contactAvatar{width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 16px/1 Inter,Arial,sans-serif;color:#fff;background:linear-gradient(140deg,color-mix(in srgb,var(--red) 78%,#1a1a22),#23232c)}
+.contactAvatar{position:relative;overflow:hidden;width:42px;height:42px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 16px/1 Inter,Arial,sans-serif;color:#fff;background:linear-gradient(140deg,color-mix(in srgb,var(--red) 78%,#1a1a22),#23232c)}
+.contactAvatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%}
+.profileCover .portrait[onclick]{cursor:pointer}
 .contact .cut{flex:1;min-width:0;display:flex;flex-direction:column}
 .contact .cut b{font-size:14.5px;color:#fff}
 .contact .cut small{font-size:12.5px;color:var(--sub);margin:2px 0 0;white-space:normal}
