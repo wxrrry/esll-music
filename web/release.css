@@ -749,4 +749,6 @@ dialog:has(.fxSection){
  #song,.control{width:48%}
  .eqGrid{grid-template-columns:repeat(5,minmax(0,1fr));row-gap:16px}
 }
-
+/* Keep the animated field continuous at the edges of the hero. */
+#ribbon{filter:none;opacity:1;width:71%;right:-1%;height:100%;top:0;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 89%,transparent)}
+@media(max-width:760px){#ribbon{width:85%;right:-26%;opacity:.8}}

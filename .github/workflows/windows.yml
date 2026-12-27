@@ -25,11 +25,28 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
           ./scripts/package.ps1 -Compiler $iscc
+      - name: Verify setup and render installer screens
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'esll smoke'
+          $setup = Get-ChildItem artifacts/*-Setup.exe
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="' + $dest + '"') -Wait -WindowStyle Hidden -PassThru
+          if ($proc.ExitCode -ne 0) { throw 'Installation failed' }
+          foreach ($file in 'esll-music.exe','node.exe','yt-dlp.exe','web/ribbon.js','package.json') {
+            if (!(Test-Path "$dest/$file")) { throw "Missing $file" }
+          }
+          ./installer/build.ps1 -Preview -Output "$PWD/artifacts/engine/render.exe"
+          $render = Start-Process -FilePath "$PWD/artifacts/engine/render.exe" -ArgumentList '--render' -WindowStyle Hidden -Wait -PassThru
+          if ($render.ExitCode -ne 0) { throw 'Preview failed' }
+          foreach ($screen in 'setup','progress','finish') {
+            if (!(Test-Path "artifacts/engine/$screen.png")) { throw "Missing $screen" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: esll-music-windows
           path: |
-            artifacts/*.exe
+            artifacts/*-Setup.exe
             artifacts/*.zip
             artifacts/SHA256SUMS.txt
           if-no-files-found: error
@@ -40,7 +57,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $files = Get-ChildItem artifacts -Include *.exe,*.zip,SHA256SUMS.txt -File -Recurse | ForEach-Object { $_.FullName }
+          $files = Get-ChildItem artifacts/* -Include *-Setup.exe,esll-windows.zip,SHA256SUMS.txt -File | ForEach-Object { $_.FullName }
+          if ($files.Count -ne 3 -or !(Test-Path "artifacts/esll-music-$($tag.Substring(1))-Setup.exe")) { throw 'Check release assets' }
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber

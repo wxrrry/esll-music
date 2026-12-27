@@ -20,9 +20,10 @@ function trackArt(t,i){
 }
 function updateArt(i){
  const bg=document.querySelector('.atmosphere')
- if(bg&&i===id&&artUrl(tracks[i])){
+ if(bg&&i===id){
   const url=artUrl(tracks[i])
   if(typeof applyLyricsAurora==='function')applyLyricsAurora(url)
+  else if(!url){bg.classList.add('noCover');bg.style.removeProperty('--cover-url')}
   else{bg.classList.remove('noCover');bg.style.setProperty('--cover-url','url('+JSON.stringify(url)+')')}
  }
  const t=tracks[i];if(!t)return

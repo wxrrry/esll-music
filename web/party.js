@@ -1,4 +1,10 @@
 let partyState=null,partyTimer=null,partySyncBusy=false
+let listenerBusy=false
+function relayState(lost){
+ if(!partyState||!!partyState.lost===lost)return
+ partyState.lost=lost
+ notice(lost?'Связь с Jam прервана. Переподключаемся…':'Связь с Jam восстановлена')
+}
 function partyInfo(){
  if(!partyState?.code)return undefined
  return {code:partyState.code,size:partyState.members?.length||1}
@@ -58,22 +64,35 @@ async function syncPartyHost(){
   }
   const r=await fetch('/api/party/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
   const data=await r.json()
-  if(data.room)partyState={...data.room,isHost:true}
- }catch{}finally{partySyncBusy=false}
+  if(partyState?.code!==payload.code)return
+  if(!data.room)throw Error()
+  relayState(false)
+  partyState={...data.room,isHost:true}
+ }catch{relayState(true)}finally{partySyncBusy=false}
 }
 async function pollPartyListener(){
- if(!partyState?.code||partyState.isHost)return
+ if(!partyState?.code||partyState.isHost||listenerBusy)return
+ listenerBusy=true
+ const code=partyState.code
  try{
   const r=await fetch('/api/party?code='+encodeURIComponent(partyState.code),{cache:'no-store'})
+  if(code!==partyState?.code)return
+  if(!r.ok&&r.status!==404)throw Error()
   if(!r.ok){stopPartyLoop();partyState=null;refreshIntegration(true);draw();notice('Комната закрыта');return}
   const {room}=await r.json()
+  if(code!==partyState?.code||!room) return
+  relayState(false)
   partyState={...room,isHost:false}
   const rt=room.track
   if(rt?.key&&(!tracks[id]||tracks[id].key!==rt.key)){
-   const idx=remember({key:rt.key,source:rt.source||'sc',name:rt.name,artist:rt.artist,cover:rt.cover,d:rt.d})
+   const [source,...parts]=String(rt.key).split(':')
+   const ref=parts.join(':')
+   if(!['sc','yt','ya','sp','au','dz','ap'].includes(source))return
+   const playable=source==='yt'&&/^[\w-]{11}$/.test(ref)||source==='sc'&&/^\/[\w-]+\/[\w-]+$/.test(ref)||source==='au'&&/^\w+$/.test(ref)
+   const idx=remember({key:rt.key,source,ref:playable?ref:undefined,name:rt.name,artist:rt.artist,cover:rt.cover,d:rt.d})
    if(typeof pendingResumeTime!=='undefined'&&room.position>2)pendingResumeTime=room.position
    if(room.playing)start(idx,[idx])
-  }else if(tracks[id]&&tracks[id].key===rt?.key){
+  }else if(!starting&&tracks[id]&&tracks[id].key===rt?.key){
    if(room.playing&&!isPlaying())toggle()
    else if(!room.playing&&isPlaying())toggle()
    if(usingAudio()&&Number.isFinite(audio.currentTime)&&Math.abs(audio.currentTime-room.position)>4){
@@ -81,7 +100,7 @@ async function pollPartyListener(){
    }
   }
   if(pop.open&&mode==='party')openParty()
- }catch{}
+ }catch{if(code===partyState?.code)relayState(true)}finally{listenerBusy=false}
 }
 async function copyPartyCode(){
  if(!partyState?.code)return
@@ -108,7 +127,7 @@ function openParty(){
   return
  }
  const html='<div class="partyBox">'
-  +'<p>Создайте комнату с 6-значным кодом, чтобы слушать треки синхронно с друзьями и показывать группу в Discord.</p>'
+  +'<p>Слушайте вместе по коду из 6 символов. Сервер Jam (по умолчанию ntfy.sh) получает имя, сведения о треке и позицию. Код открывает доступ к комнате.</p>'
   +'<button class="cta" style="width:100%;margin:10px 0 18px" onclick="createParty()">'+ic('radio')+'Создать Jam-комнату</button>'
   +'<form class="accountForm" onsubmit="event.preventDefault();joinParty(this.code.value)"><input name="code" placeholder="Код комнаты (6 символов)" maxlength="6" required style="text-transform:uppercase"><button class="cta">Войти</button></form>'
   +'</div>'

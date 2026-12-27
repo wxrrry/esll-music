@@ -579,3 +579,41 @@ test('Импортированный трек Spotify/Apple ищет анало�
  assert.equal(ctx.started,'sc:/cool/track')
  assert.ok(calls.some(([r,p])=>r==='search'&&p.src==='sc'))
 })
+
+import {verifySetup} from './update.mjs'
+test('Поиск исключает одноимённый трек другого исполнителя даже без точного результата',()=>{
+ const wrong={key:'ya:1',name:'День рождения',artist:'Эффект & Лина Миллер'}
+ assert.deepEqual(mergeResults([[wrong]],'день рождения лина лифонова'),[])
+})
+test('Волна сохраняет фазу на паузе и при смене частоты кадров',()=>{
+ const ctx={}
+ runInNewContext(readFileSync('web/ribbon.js','utf8'),ctx)
+ function animate(fps){
+  const s={phase:0,speed:.46,bass:0,mid:0,high:0}
+  for(let i=0;i<fps*3;i++)ctx.advanceRibbon(s,1/fps,true,{bass:1,mid:.7,high:.4})
+  const prev=s.phase
+  ctx.advanceRibbon(s,40,false,null)
+  assert.ok(s.phase>prev&&s.phase-prev<.08&&s.bass<1)
+  return prev
+ }
+ assert.ok(Math.abs(animate(30)-animate(60))<.012)
+})
+test('Обновление проверяет размер и SHA-256 до запуска',()=>{
+ const release={size:3,digest:'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'}
+ assert.ok(verifySetup(Buffer.from('abc'),release))
+ assert.ok(!verifySetup(Buffer.from('abd'),release))
+ assert.ok(!verifySetup(Buffer.from('abc'),{...release,size:4}))
+ assert.ok(!verifySetup(Buffer.from('abc'),{}))
+})
+
+import {createRoomRelay,syncRoomRelay} from './party.mjs'
+test('Jam сообщает о сбое сервера и исключает локальные файлы',async t=>{
+ const send=t.mock.method(globalThis,'fetch',async()=>new Response('',{status:503}))
+ await assert.rejects(createRoomRelay('Гость'),{status:503})
+ send.mock.mockImplementation(async()=>new Response('ok'))
+ const room=await createRoomRelay('Host')
+ await syncRoomRelay(room.code,{playing:true,track:{key:'local:1',name:'private.mp3'}})
+ const event=JSON.parse(send.mock.calls.at(-1).arguments[1].body)
+ assert.equal(event.track,null)
+ assert.equal(event.playing,false)
+})

@@ -1,4 +1,6 @@
-import {readFileSync,writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {once} from 'node:events'
+import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawn} from 'node:child_process'
@@ -41,16 +43,20 @@ export function isTrustedSetupUrl(url){
 
 export function shapeUpdate(release,current=currentVersion()){
  const latest=String(release?.tag_name||'').trim().replace(/^v/i,'')
- const asset=pickSetupAsset(release?.assets)
+ const stable=/^\d+\.\d+\.\d+$/.test(latest)&&!release?.prerelease&&!release?.draft
+ const name='esll-music-'+latest+'-Setup.exe'
+ const asset=stable&&release?.assets?.find(a=>a?.name===name&&a.browser_download_url===DOWNLOAD_PREFIX+'v'+latest+'/'+name)
  const releaseUrl=typeof release?.html_url==='string'&&release.html_url.startsWith(`https://github.com/${REPO}/`)
   ?release.html_url
   :`https://github.com/${REPO}/releases/latest`
  return {
   current,
   latest:latest||current,
-  available:!!latest&&compareSemver(latest,current)>0,
+  available:stable&&compareSemver(latest,current)>0,
   releaseUrl,
   downloadUrl:asset?.browser_download_url||'',
+  digest:asset?.digest||'',
+  size:asset?.size||0,
   assetName:asset?.name||'',
   notes:typeof release?.body==='string'?release.body.slice(0,1200):''
  }
@@ -75,24 +81,27 @@ export async function checkUpdate(force=false){
  }
 }
 
-export async function downloadAndInstall(downloadUrl,releaseUrl){
- const fallbackUrl=typeof releaseUrl==='string'&&releaseUrl.startsWith(`https://github.com/${REPO}/`)
-  ?releaseUrl
-  :`https://github.com/${REPO}/releases/latest`
- if(process.platform!=='win32'||!process.env.ESLL_ENGINE||!isTrustedSetupUrl(downloadUrl)){
-  return {started:false,releaseUrl:fallbackUrl}
- }
- const r=await fetch(downloadUrl,{
+export function verifySetup(bytes,release){
+ return bytes.length===release.size&&release.digest==='sha256:'+createHash('sha256').update(bytes).digest('hex')
+}
+
+export async function downloadAndInstall(version){
+ const releaseUrl='https://github.com/'+REPO+'/releases/latest'
+ if(process.platform!=='win32'||!process.env.ESLL_ENGINE)return {started:false,releaseUrl}
+ const release=await checkUpdate(true)
+ if(!release.available||release.latest!==version||!release.downloadUrl||!release.digest)
+  return {started:false,releaseUrl,error:'Не удалось подтвердить версию или контрольную сумму обновления'}
+ const r=await fetch(release.downloadUrl,{
   headers:{'User-Agent':'esll-music/'+currentVersion()},
   signal:AbortSignal.timeout(120000)
  })
  if(!r.ok)throw Error('Не удалось скачать установщик')
  const buf=Buffer.from(await r.arrayBuffer())
- if(buf.length<100000)throw Error('Повреждённый файл установщика')
- const fileName='esll-music-update-'+Date.now()+'-Setup.exe'
- const dest=join(tmpdir(),fileName)
- writeFileSync(dest,buf)
+ if(!verifySetup(buf,release))return {started:false,releaseUrl,error:'Контрольная сумма не совпала. Установка отменена'}
+ const dest=join(mkdtempSync(join(tmpdir(),'esll-')),release.assetName)
+ writeFileSync(dest,buf,{flag:'wx'})
  const child=spawn(dest,['/CLOSEAPPLICATIONS'],{detached:true,stdio:'ignore',windowsHide:false})
+ await once(child,'spawn')
  child.unref()
  setTimeout(()=>{
   if(process.env.ESLL_ENGINE&&process.env.ESLL_TOKEN){

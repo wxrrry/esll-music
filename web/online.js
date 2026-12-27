@@ -135,7 +135,7 @@ function resultRow(i,k){
 function searchLinks(term){
  if(term.length<2)return ''
  const q=encodeURIComponent(term)
- return '<div class="catalogLinks"><a target="_blank" rel="noopener noreferrer" href="https://soundcloud.com/search/sounds?q='+q+'">SoundCloud ↗</a><a target="_blank" rel="noopener noreferrer" href="https://open.spotify.com/search/'+q+'">Spotify ↗</a>'+(spotifySetup&&!found.length?'<small>Поиск Spotify доступен по ссылке</small>':'')+'</div>'
+ return '<div class="catalogLinks"><a target="_blank" rel="noopener noreferrer" href="https://soundcloud.com/search/sounds?q='+q+'">SoundCloud ↗</a><a target="_blank" rel="noopener noreferrer" href="https://open.spotify.com/search/'+q+'">Spotify ↗</a>'+(spotifySetup?'<small>Поиск Spotify доступен по ссылке</small>':'')+'</div>'
 }
 function renderResults(){
  if(results.hidden)return

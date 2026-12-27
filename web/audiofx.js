@@ -124,8 +124,8 @@ function ensureEqGraph(){
   compressor.release.value=0.18
   panner=eqCtx.createStereoPanner?eqCtx.createStereoPanner():null
   analyser=eqCtx.createAnalyser()
-  analyser.fftSize=128
-  analyser.smoothingTimeConstant=0.82
+  analyser.fftSize=1024
+  analyser.smoothingTimeConstant=0.65
   analyserData=new Uint8Array(analyser.frequencyBinCount)
 
   dryGain.gain.value=1
@@ -222,10 +222,11 @@ function getAudioEnergy(){
  if(typeof isPlaying==='function'&&!isPlaying())return null
  try{
   analyser.getByteFrequencyData(analyserData)
-  const n=analyserData.length
+  const binHz=eqCtx.sampleRate/analyser.fftSize
+  const n=Math.min(analyserData.length,Math.floor(12000/binHz))
   let bass=0,mid=0,high=0
-  const bEnd=Math.max(1,Math.floor(n*0.18))
-  const mEnd=Math.max(bEnd+1,Math.floor(n*0.55))
+  const bEnd=Math.max(1,Math.round(220/binHz))
+  const mEnd=Math.max(bEnd+1,Math.round(2400/binHz))
   for(let i=0;i<n;i++){
    const v=analyserData[i]/255
    if(i<bEnd)bass+=v

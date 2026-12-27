@@ -315,6 +315,7 @@ export async function api(request,env=localEnv){
  const u=new URL(request.url),q=(u.searchParams.get('q')||'').trim(),src=u.searchParams.get('src')
  try{
   if(request.method!=='GET'||q.length>1000)return new Response(null,{status:400})
+  if(u.pathname==='/api/sources')return Response.json({spotify:!!configured(env,'sp'),soundcloud:!!configured(env,'sc')})
   if(u.pathname==='/api/cover')return Response.json(await findCover(u))
   if(u.pathname==='/api/resolve')return Response.json(await autoResolve(u,undefined,env))
   if(u.pathname==='/api/versions'&&q.length<=180)return Response.json(await versionSearch(q,u.searchParams.get('extra'),u.searchParams.get('alt')))

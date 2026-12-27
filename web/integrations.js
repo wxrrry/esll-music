@@ -135,8 +135,9 @@ async function installUpdate(){
  if(!updateInfo||updateBusy)return
  updateBusy=true;renderUpdateBanner()
  try{
-  const r=await fetch('/api/update/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({downloadUrl:updateInfo.downloadUrl||'',releaseUrl:updateInfo.releaseUrl||''})})
+  const r=await fetch('/api/update/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:updateInfo.latest})})
   const data=await r.json()
+  if(data.error){notice(data.error);return}
   if(data.started){
    notice('Запускаем установщик обновления…')
    const bar=document.getElementById('updateBanner')
@@ -153,18 +154,21 @@ async function installUpdate(){
   if(page==='settings')draw()
  }
 }
+let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'0.9.1'
+ const ver=updateInfo?.current||'1.0.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
  const action=updateInfo?.available
   ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновиться до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
   :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
- return settingRow('Обновления · v'+esc(ver),desc,action)
+ const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
+ return sources+settingRow('Обновления · v'+esc(ver),desc,action)
 }
 
 async function diagnose(){
+ callApi('sources',{}).then(info=>{catalogueStatus=info;if(page==='settings')draw()}).catch(()=>{})
  const bar=document.getElementById('connectivity')
  let failed
  try{failed=(await callApi('health',{})).failed}catch{failed=['Сервер esll//music']}

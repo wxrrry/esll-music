@@ -47,15 +47,18 @@ function serializeRoom(room){
 
 function topicUrl(code){return RELAY_BASE+'/'+TOPIC_PREFIX+code}
 
+function offline(){return Object.assign(Error('Сервер Jam недоступен. Проверьте подключение и повторите попытку.'),{status:503})}
+
 async function publishEvent(code,event){
  try{
-  await fetch(topicUrl(code),{
+  const r=await fetch(topicUrl(code),{
    method:'POST',
    headers:{'Content-Type':'application/json','Cache':'yes'},
    body:JSON.stringify(event),
    signal:AbortSignal.timeout(4000)
   })
- }catch{}
+  return r.ok
+ }catch{return false}
 }
 
 export function parseRelayLines(ndjson,code=''){
@@ -72,7 +75,6 @@ export function parseRelayLines(ndjson,code=''){
   const ts=Number(ev.updatedAt)||((Number(envelope.time)||0)*1000)||Date.now()
   if(ev.type==='join'&&ev.name){
    if(members.size<MAX_MEMBERS)members.add(String(ev.name).slice(0,32))
-   if(room)room.updatedAt=Math.max(room.updatedAt,ts)
   }else if(ev.type==='leave'&&ev.name){
    members.delete(String(ev.name).slice(0,32))
   }else if(ev.type==='state'||ev.type==='create'){
@@ -100,7 +102,7 @@ async function fetchRemoteRoom(code){
  if(!key)return null
  try{
   const r=await fetch(topicUrl(key)+'/json?poll=1&since=2h',{signal:AbortSignal.timeout(4500)})
-  if(!r.ok)return null
+  if(!r.ok)throw offline()
   const text=await r.text()
   const remote=parseRelayLines(text,key)
   if(!remote)return null
@@ -112,7 +114,7 @@ async function fetchRemoteRoom(code){
    return remote
   }
   return local
- }catch{return rooms.get(key)||null}
+ }catch{throw offline()}
 }
 
 export function createRoom(hostName='Слушатель'){
@@ -152,6 +154,7 @@ export function syncRoom(code,patch={}){
  const key=normalizeCode(code)
  const room=rooms.get(key)
  if(!room)throw Error('Комната не найдена')
+ if(patch.track===null)room.track=null
  if(patch.track&&typeof patch.track==='object'){
   room.track={
    key:String(patch.track.key||'').slice(0,256),
@@ -189,7 +192,7 @@ export function leaveRoom(code,userName){
 // Cross-PC relay wrappers
 export async function createRoomRelay(hostName='Слушатель'){
  const room=createRoom(hostName)
- await publishEvent(room.code,{type:'create',code:room.code,host:room.host,track:null,playing:false,position:0,duration:0,updatedAt:room.updatedAt})
+ if(!await publishEvent(room.code,{type:'create',code:room.code,host:room.host,track:null,playing:false,position:0,duration:0,updatedAt:room.updatedAt})){rooms.delete(room.code);throw offline()}
  return room
 }
 export async function joinRoomRelay(code,userName='Гость'){
@@ -198,20 +201,23 @@ export async function joinRoomRelay(code,userName='Гость'){
  let room=rooms.get(key)
  if(!room)room=await fetchRemoteRoom(key)
  if(!room)throw Error('Комната не найдена')
+ const before=[...room.members]
  const joined=joinRoom(key,userName)
- await publishEvent(key,{type:'join',code:key,name:String(userName||'Гость').trim().slice(0,32),updatedAt:Date.now()})
+ if(!await publishEvent(key,{type:'join',code:key,name:String(userName||'Гость').trim().slice(0,32),updatedAt:Date.now()})){room.members=before;throw offline()}
  return joined
 }
 export async function syncRoomRelay(code,patch={}){
- const room=syncRoom(code,patch)
- publishEvent(room.code,{type:'state',code:room.code,host:room.host,track:room.track,playing:room.playing,position:room.position,duration:room.duration,updatedAt:room.updatedAt})
+ const shared=patch.track&&/^(sc|yt|ya|sp|au|dz|ap):/.test(patch.track.key)
+ const room=syncRoom(code,shared?patch:{track:null,playing:false,position:0,duration:0})
+
+ if(!await publishEvent(room.code,{type:'state',code:room.code,host:room.host,track:room.track,playing:room.playing,position:room.position,duration:room.duration,updatedAt:room.updatedAt}))throw offline()
  return room
 }
 export async function getRoomRelay(code){
  const key=normalizeCode(code)
  if(!key)return null
  const room=await fetchRemoteRoom(key)
- return room?serializeRoom(room):getRoom(key)
+ return room?serializeRoom(room):null
 }
 export async function leaveRoomRelay(code,userName){
  const key=normalizeCode(code)

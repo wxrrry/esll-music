@@ -85,7 +85,7 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/update/install'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const payload=await readJson(req,2000)
-   result=Response.json(await downloadAndInstall(payload.downloadUrl,payload.releaseUrl))
+   result=Response.json(await downloadAndInstall(payload.version))
   }else if(url.pathname==='/api/party/open'){
    if(req.method!=='POST'){res.writeHead(405);return res.end()}
    const {code}=await readJson(req,200)
@@ -95,17 +95,18 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/party/create'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {name}=await readJson(req,500)
-   result=Response.json({room:await createRoomRelay(name)})
+   try{result=Response.json({room:await createRoomRelay(name)})}
+   catch(e){result=Response.json({error:e.message},{status:e.status||503})}
   }else if(url.pathname==='/api/party/join'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {code,name}=await readJson(req,500)
    try{result=Response.json({room:await joinRoomRelay(code,name)})}
-   catch(e){result=Response.json({error:e.message},{status:404})}
+   catch(e){result=Response.json({error:e.message},{status:e.status||404})}
   }else if(url.pathname==='/api/party/sync'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const payload=await readJson(req,4000)
    try{result=Response.json({room:await syncRoomRelay(payload.code,payload)})}
-   catch(e){result=Response.json({error:e.message},{status:404})}
+   catch(e){result=Response.json({error:e.message},{status:e.status||404})}
   }else if(url.pathname==='/api/party/leave'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const {code,name}=await readJson(req,500)

@@ -47,14 +47,13 @@ export function mergeResults(groups,q){
   const words=new Set((title+' '+artist).split(' '))
   const exact=parts.filter(w=>words.has(w)).length
   const joined=artist.replaceAll(' ','')===parts.join('')
-  const hit=joined?1:parts.filter(w=>words.has(w)||w.length>=3&&[...words].some(x=>x.startsWith(w))).length/parts.length
+  const hit=joined?1:parts.filter((w,index)=>words.has(w)||index===parts.length-1&&w.length>=3&&[...words].some(x=>x.startsWith(w))).length/parts.length
   const rank=hit*8+3*exact/parts.length+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
   return {t,rank,k,i,hit}
  }))
  ranked.sort((a,b)=>b.hit-a.hit||b.rank-a.rank||a.k-b.k)
- const cutoff=ranked[0]?.hit===1?1:.75
  const items=[],seen=new Set()
- for(const {t,hit} of ranked)if(hit>=cutoff&&!seen.has(t.key)&&!['BLOCK','SNIP'].includes(t.access)){seen.add(t.key);items.push(t)}
+ for(const {t,hit} of ranked)if(hit===1&&!seen.has(t.key)&&!['BLOCK','SNIP'].includes(t.access)){seen.add(t.key);items.push(t)}
  return items
 }
 
