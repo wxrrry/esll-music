@@ -203,7 +203,7 @@ side.innerHTML=[
 ].join('')
 renderAvatar();syncNavArrows();if(typeof updateFxButton==='function')updateFxButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()
-if(page==='words')renderWords();else if(page==='artist')renderArtist()
+if(page==='words')renderWords();else if(page==='artist')renderArtist();else if(page==='album')renderAlbum()
 else if(page==='home')renderHome()
 else if(page==='profile')renderProfile()
 else if(page==='settings')renderSettings()

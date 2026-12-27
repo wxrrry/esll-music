@@ -513,3 +513,20 @@ test('Поиск исполнителей и загрузка карточки �
  assert.equal(profile.tracks[0].name,'Blinding Lights')
  assert.equal(profile.albums[0].title,'I AM 2')
 })
+
+import {loadAppleAlbum} from './catalog.mjs'
+test('Альбом Apple Music открывается по URL и ID через iTunes Lookup',async t=>{
+ assert.deepEqual(identify('https://music.apple.com/ru/album/i-am-2/6847547122'),['ap-album','6847547122','ru'])
+ t.mock.method(globalThis,'fetch',async()=>Response.json({
+  results:[
+   {wrapperType:'collection',collectionName:'I AM 2',artistName:'MACAN',releaseDate:'2026-12-18T08:00:00Z',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg',collectionViewUrl:'https://music.apple.com/ru/album/i-am-2/6847547122'},
+   {wrapperType:'track',trackId:111,trackName:'Terminal C',artistName:'MACAN',trackTimeMillis:185000,artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg'}
+  ]
+ }))
+ const album=await loadAppleAlbum('6847547122','ru')
+ assert.equal(album.title,'I AM 2')
+ assert.equal(album.artist,'MACAN')
+ assert.equal(album.items.length,1)
+ assert.equal(album.items[0].name,'Terminal C')
+ assert.equal(album.items[0].d,185)
+})

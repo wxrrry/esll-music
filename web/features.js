@@ -92,7 +92,52 @@ function exportList(){
  const text=ids.map(i=>tracks[i].artist+' — '+tracks[i].name+(resolved(i)?' '+original(resolved(i)):'')).join('\n')
  const a=document.createElement('a');a.download=title+'.txt';a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
-let artistProfile=null,artistAlbums=[]
+let artistProfile=null,artistAlbums=[],albumData=null,albumTracks=[],albumStatus='',albumJob=0
+function openReleaseAlbum(k){
+ const a=releasesData?.albums?.[k]
+ if(!a)return
+ if(a.id)return openAppleAlbum({id:a.id,title:a.name,artist:a.artist,cover:a.cover,releaseDate:a.releaseDate,url:a.url})
+ if(a.url)return preview(a.url)
+}
+async function openAppleAlbum(meta){
+ const token=++albumJob
+ albumData={...meta}
+ albumTracks=[]
+ albumStatus='Загружаем треклист альбома…'
+ go('album')
+ try{
+  const data=await callApi('album',{id:meta.id,country:'ru'})
+  if(token!==albumJob||page!=='album')return
+  albumData={...albumData,title:data.title||meta.title,artist:data.artist||meta.artist,cover:data.cover||meta.cover,releaseDate:data.releaseDate||meta.releaseDate,url:data.url||meta.url}
+  albumTracks=(data.items||[]).map(remember)
+  albumStatus=albumTracks.length?'':'Треки альбома не найдены'
+  if(albumTracks.length)prepare(albumTracks.slice(0,4),true)
+ }catch{
+  if(token!==albumJob)return
+  albumStatus='Не удалось загрузить альбом'
+ }
+ if(page==='album')draw()
+}
+function saveAlbumAsPlaylist(){
+ if(!albumTracks.length||!albumData)return
+ const name=(albumData.artist?albumData.artist+' — ':'')+(albumData.title||'Альбом')
+ state.lists.push([name,...albumTracks])
+ if(albumData.cover){state.listMeta??={};state.listMeta[name]={desc:'Альбом · '+(albumData.releaseDate||''),cover:''}}
+ save();go(state.lists.length-1);notice('Альбом добавлен в плейлисты')
+}
+function renderAlbum(){
+ const a=albumData||{title:'Альбом',artist:'',cover:'',releaseDate:'',url:''}
+ const hero='<div class="artistHero">'
+  +(a.cover?'<div class="artistHeroBg" style="background-image:url('+esc(JSON.stringify(a.cover))+')"></div>':'')
+  +'<div class="plHeader" style="margin:0;position:relative;z-index:1;width:100%">'+(a.cover?'<img class="art" referrerpolicy="no-referrer" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')
+  +'<div class="plHeadInfo"><small>АЛЬБОМ'+(a.releaseDate?' · '+esc(a.releaseDate):'')+'</small><h2>'+esc(a.title)+'</h2>'
+  +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:&quot;'+esc(a.artist)+'&quot;,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
+  +'<div class="actions" style="margin-top:14px">'
+  +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button>':'')
+  +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">Apple Music ↗</a>':'')
+  +'</div></div></div></div>'
+ view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
+}
 async function openArtistCard(artistObj,radio=false){
  const token=++artistJob
  artistProfile={

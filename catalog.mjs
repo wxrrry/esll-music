@@ -90,10 +90,41 @@ export function identify(value){
  if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?artist\/([a-zA-Z0-9]{22})$/)))return ['sp-artist',m[1]]
  if(host==='deezer.com'&&(m=path.match(/^(?:\/[a-z]{2})?\/playlist\/(\d+)$/)))return ['dz',m[1]]
  if(host==='music.apple.com'&&/^\/[a-z]{2}\/playlist\/(?:[^/]+\/)?pl\.[\w.-]+$/.test(path))return ['ap',path]
+ if(host==='music.apple.com'&&(m=path.match(/^\/([a-z]{2})\/album\/(?:[^/]+\/)?(\d+)$/)))return ['ap-album',m[2],m[1]]
  throw Error('Вставьте полную ссылку на открытый плейлист. Короткие ссылки нужно сначала открыть в браузере.')
 }
 function record(source,ref,name,artist,d){return {source,key:source+':'+ref,name,artist,d:Math.round(d||0)}}
+export async function loadAppleAlbum(albumId,country='ru'){
+ const id=String(albumId||'').replace(/\D/g,'')
+ const cc=/^[a-z]{2}$/i.test(String(country||''))?String(country).toLowerCase():'ru'
+ if(!id)throw Error('Неверный ID альбома')
+ const r=await request('https://itunes.apple.com/lookup?'+new URLSearchParams({id,entity:'song',country:cc}))
+ const data=await r.json()
+ const results=data?.results||[]
+ const col=results.find(x=>x.wrapperType==='collection')||results[0]
+ if(!col)throw Error('Альбом не найден')
+ const title=col.collectionName||'Альбом'
+ const artist=col.artistName||''
+ const cover=String(col.artworkUrl100||'').replace(/\/\d+x\d+bb\./,'/500x500bb.')
+ const releaseDate=String(col.releaseDate||'').slice(0,10)
+ const items=results.filter(x=>x.wrapperType==='track'&&x.trackName).map(t=>({
+  ...record('ap',String(t.trackId),t.trackName,t.artistName||artist,(t.trackTimeMillis||0)/1000),
+  album:title,
+  cover:String(t.artworkUrl100||cover||'').replace(/\/\d+x\d+bb\./,'/500x500bb.'),
+  link:t.trackViewUrl||col.collectionViewUrl||''
+ }))
+ return {
+  title,
+  artist,
+  cover,
+  releaseDate,
+  url:col.collectionViewUrl||'',
+  items:unique(items),
+  partial:false
+ }
+}
 async function loadList(source,ref,single){
+ if(source==='ap-album')return loadAppleAlbum(ref,typeof single==='string'?single:'ru')
  if(source==='yt')return youtube(ref,true)
  if(source==='sc')return soundcloud(ref,true)
  if(source==='video'){
@@ -240,6 +271,12 @@ export async function api(request,env=localEnv){
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
   if(u.pathname==='/api/releases')return Response.json(await cached('releases',fetchFridayReleases))
+  if(u.pathname==='/api/album'){
+   const aid=(u.searchParams.get('id')||'').replace(/\D/g,'')
+   const cc=(u.searchParams.get('country')||'ru').slice(0,2)
+   if(!aid)throw Error('Не указан альбом')
+   return Response.json(await cached('ap-album:'+cc+':'+aid,()=>loadAppleAlbum(aid,cc)))
+  }
   if(u.pathname==='/api/artists'){
    if(q.length<2)return Response.json({artists:[]})
    return Response.json(await cached('artists:'+q.toLowerCase(),()=>searchArtists(q,env)))
@@ -284,6 +321,7 @@ export function shapeReleases(albumsRaw=[],tracksRaw=[],now=new Date()){
   const url=typeof x?.url==='string'&&x.url.startsWith('https://music.apple.com/')?x.url:''
   if(!name||!artist)return null
   return {
+   id:String(x?.id||''),
    key:'ap:'+kind+':'+String(x?.id||name+':'+artist),
    source:'ap',
    name,
