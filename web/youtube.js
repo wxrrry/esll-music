@@ -50,14 +50,14 @@ async function playYouTube(i,t,token){
   }
   const blocked=()=>{
    if(!valid()||remotePlaying)return
-   clearTimeout(clockTimer);starting=false;draw()
+   clearTimeout(clockTimer);starting=false;dock.classList?.add?.('videoReveal');draw()
    notice('Для запуска нажмите ▶ в видео YouTube')
   }
   const change=({data})=>{
    if(!valid())return
    clearInterval(positionPoll)
    if(data===1){
-    clearTimeout(clockTimer);onlineState(true);tick();positionPoll=setInterval(tick,400)
+    clearTimeout(clockTimer);dock.classList?.remove?.('videoReveal');onlineState(true);tick();positionPoll=setInterval(tick,400)
    }else if(data===2){
     clearTimeout(clockTimer);starting=false;onlineState(false);tick();draw()
    }else if(data===0){
