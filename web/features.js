@@ -262,15 +262,25 @@ function tickWordLoop(){
  syncWords(est,true)
  wordRaf=requestAnimationFrame(tickWordLoop)
 }
+function applyLyricsAurora(url,root=document){
+ const bg=root.querySelector('.atmosphere')
+ if(!bg)return
+ if(url){
+  bg.classList.remove('noCover')
+  bg.style.setProperty('--cover-url','url('+JSON.stringify(url)+')')
+ }else{
+  bg.classList.add('noCover')
+  bg.style.removeProperty('--cover-url')
+ }
+}
 function renderWords(){
  const t=tracks[id]
  if(!t)return
  const ver=resolved(id)
  const audioSource=activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
  const empty=!lines.length&&(!wordsHtml.includes('class="lyrics"')||/Текст не найден|Инструментальная композиция/.test(wordsHtml))
- view.innerHTML='<div class="atmosphere"></div><div class="nowBar">'+btn('chevron-down','Вернуться','go(previousPage)','dot')+'<div class="credits"><span>'+ic('music-2')+esc(audioSource)+'</span><span>'+ic('file-text')+esc(wordSource)+'</span><a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'+btn('file-text','Открыть текст','loadWordsFile()','dot')+btn('settings','Вид текста','textSettings()','dot')+'</div><div class="listening '+(empty?'instrumental':'')+'"><div class="sleeve">'+art(id)+'<div class="trackCaption">'+info(id)+heart(id)+btn('ellipsis','Управление треком','options(id)')+'</div></div><div id="words">'+wordsHtml+'</div></div>'
- const url=artUrl(t)
- if(url)view.querySelector('.atmosphere').style.backgroundImage='url('+JSON.stringify(url)+')'
+ view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div><div class="nowBar">'+btn('chevron-down','Вернуться','go(previousPage)','dot')+'<div class="credits"><span>'+ic('music-2')+esc(audioSource)+'</span><span>'+ic('file-text')+esc(wordSource)+'</span><a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'+btn('file-text','Открыть текст','loadWordsFile()','dot')+btn('settings','Вид текста','textSettings()','dot')+'</div><div class="listening '+(empty?'instrumental':'')+'"><div class="sleeve">'+art(id)+'<div class="trackCaption">'+info(id)+heart(id)+btn('ellipsis','Управление треком','options(id)')+'</div></div><div id="words">'+wordsHtml+'</div></div>'
+ applyLyricsAurora(artUrl(t),view)
  activeLine=-1
  if(lines.length){
   syncWords((Number(seek.value)||0)*(t.d||0)/1000)

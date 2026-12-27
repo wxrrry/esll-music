@@ -12,10 +12,24 @@ body:not(.finding) .searchSlot{display:none}
 .expanded header,.expanded aside{display:none}
 .expanded main{margin:0;padding:0;height:100dvh;overflow:hidden}
 .expanded #view{height:100%;padding:0;position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 10% 70%,#2f1017,transparent),#08090e}
-.atmosphere{position:absolute;inset:-22%;background-size:cover;background-position:center;filter:blur(68px) saturate(1.6) brightness(.48);animation:drift 20s ease-in-out infinite alternate;z-index:-2;pointer-events:none}
-.expanded #view:before{content:'';position:absolute;inset:0;background:linear-gradient(115deg,#05050a26,#03030777),linear-gradient(transparent 62%,#020204ad);z-index:-1}
-@keyframes drift{from{transform:translate(-5%,4%) scale(1.08) rotate(-6deg)}to{transform:translate(6%,-5%) scale(1.23) rotate(12deg)}}
-@media(prefers-reduced-motion:reduce){.atmosphere{animation:none}}
+.atmosphere{position:absolute;inset:0;overflow:hidden;isolation:isolate;z-index:-2;pointer-events:none;background:#09080c;transform:scale(var(--beat,1));transition:transform .18s ease-out}
+.atmosphere .orb{position:absolute;width:72vmax;height:72vmax;border-radius:46% 54% 58% 42% / 44% 52% 48% 56%;background-image:var(--cover-url);background-size:260% 260%;background-repeat:no-repeat;filter:blur(88px) saturate(2.15) contrast(1.12) brightness(.72);mix-blend-mode:screen;will-change:transform;opacity:.88}
+.atmosphere .o1{top:-28%;left:-22%;background-position:0% 0%;animation:orbFlow1 19s ease-in-out infinite alternate}
+.atmosphere .o2{top:-26%;right:-22%;background-position:100% 0%;animation:orbFlow2 24s ease-in-out infinite alternate}
+.atmosphere .o3{bottom:-28%;left:-20%;background-position:0% 100%;animation:orbFlow3 29s ease-in-out infinite alternate}
+.atmosphere .o4{bottom:-26%;right:-20%;background-position:100% 100%;animation:orbFlow4 35s ease-in-out infinite alternate}
+.atmosphere.noCover .orb{background-size:100% 100%;mix-blend-mode:screen;opacity:.75}
+.atmosphere.noCover .o1{background-image:radial-gradient(circle,#7a1d32 0%,transparent 70%)}
+.atmosphere.noCover .o2{background-image:radial-gradient(circle,#2f1b57 0%,transparent 70%)}
+.atmosphere.noCover .o3{background-image:radial-gradient(circle,#4e1435 0%,transparent 70%)}
+.atmosphere.noCover .o4{background-image:radial-gradient(circle,#172b52 0%,transparent 70%)}
+.expanded #view:before{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at 50% 42%,#05050a22 0%,#0303076e 68%,#020204ad 100%),linear-gradient(transparent 62%,#020204a6);z-index:-1;pointer-events:none}
+@keyframes orbFlow1{0%{transform:translate3d(0%,0%,0) scale(1) rotate(0deg)}50%{transform:translate3d(28%,22%,0) scale(1.18) rotate(14deg)}100%{transform:translate3d(12%,38%,0) scale(.96) rotate(-10deg)}}
+@keyframes orbFlow2{0%{transform:translate3d(0%,0%,0) scale(1.06) rotate(0deg)}50%{transform:translate3d(-30%,24%,0) scale(.94) rotate(-18deg)}100%{transform:translate3d(-14%,40%,0) scale(1.16) rotate(12deg)}}
+@keyframes orbFlow3{0%{transform:translate3d(0%,0%,0) scale(.98) rotate(0deg)}50%{transform:translate3d(26%,-26%,0) scale(1.15) rotate(16deg)}100%{transform:translate3d(42%,-10%,0) scale(1.04) rotate(-12deg)}}
+@keyframes orbFlow4{0%{transform:translate3d(0%,0%,0) scale(1.08) rotate(0deg)}50%{transform:translate3d(-26%,-22%,0) scale(.95) rotate(-15deg)}100%{transform:translate3d(-38%,-34%,0) scale(1.14) rotate(10deg)}}
+.less .atmosphere .orb{animation:none!important}
+@media(prefers-reduced-motion:reduce){.atmosphere .orb{animation:none}}
 .nowBar{height:68px;padding:0 2vw;position:relative}
 .credits{margin:auto;gap:0;flex-wrap:wrap;justify-content:center;font-size:12px;background:#09090955;border:1px solid #ffffff0f;border-radius:16px;padding:4px 6px}
 .credits span,.credits a{padding:5px 10px;gap:6px;color:#fffd}

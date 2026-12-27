@@ -20,7 +20,11 @@ function trackArt(t,i){
 }
 function updateArt(i){
  const bg=document.querySelector('.atmosphere')
- if(bg&&i===id&&artUrl(tracks[i]))bg.style.backgroundImage='url('+JSON.stringify(artUrl(tracks[i]))+')'
+ if(bg&&i===id&&artUrl(tracks[i])){
+  const url=artUrl(tracks[i])
+  if(typeof applyLyricsAurora==='function')applyLyricsAurora(url)
+  else{bg.classList.remove('noCover');bg.style.setProperty('--cover-url','url('+JSON.stringify(url)+')')}
+ }
  const t=tracks[i];if(!t)return
  document.querySelectorAll('[data-cover="'+i+'"]').forEach(el=>{
  if(el.getAttribute('src')===artUrl(t))return
