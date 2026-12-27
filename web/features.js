@@ -9,7 +9,7 @@ function refreshMedia(){
 }
 function shortcuts(e){
  if(pop.open)return
- if(e.key==='Escape'){if(!results.hidden)hideFinder();else if(page==='words')go(previousPage);return}
+ if(e.key==='Escape'){if(queueDrawerOpen)toggleQueueDrawer(false);else if(!results.hidden)hideFinder();else if(page==='words')go(previousPage);return}
  if(e.target.matches('input,textarea,select')||e.metaKey||e.ctrlKey||e.altKey)return
  if(e.key==='/'){e.preventDefault();findTracks()}
  if(e.code==='Space'&&!e.target.closest('button,a')){e.preventDefault();toggle()}
@@ -17,7 +17,7 @@ function shortcuts(e){
  if(e.key==='ArrowLeft')step(-1)
  if(id>=0&&e.code==='KeyL')like(id)
  if(e.code==='KeyM')audio.muted=!audio.muted
- if(e.code==='KeyQ')go('queue')
+ if(e.code==='KeyQ')toggleQueueDrawer()
 }
 let pendingQueue=[]
 function extraTools(i){
@@ -138,6 +138,152 @@ function moveTrack(i,dir){
  if(!dir)arr.splice(k,1)
  else [arr[k],arr[k+dir]]=[arr[k+dir],arr[k]]
  save();draw()
+}
+let queueDrawerOpen=false,qDragIdx=-1
+function upcomingQueue(){
+ const curIdx=id>=0?queue.indexOf(id):-1
+ const slice=curIdx>=0?queue.slice(curIdx+1):queue
+ return slice.filter(i=>Number.isInteger(i)&&i>=0&&tracks[i])
+}
+function syncQueueState(){
+ if(typeof saveResume==='function')saveResume(true)
+ renderQueueDrawer()
+ if(typeof draw==='function'&&page==='queue')draw()
+}
+function enqueueNext(i){
+ if(!tracks[i])return
+ if(i!==id){
+  queue=queue.filter(x=>x!==i)
+  const at=id>=0?queue.indexOf(id):-1
+  if(at>=0)queue.splice(at+1,0,i)
+  else if(id>=0)queue.unshift(id,i)
+  else queue.unshift(i)
+ }
+ if(typeof pop!=='undefined'&&pop?.close&&pop.open)pop.close()
+ syncQueueState()
+ if(typeof notice==='function')notice('Играет следующим: '+tracks[i].name)
+}
+function enqueueLast(i){
+ if(!tracks[i])return
+ if(i!==id){
+  const curIdx=id>=0?queue.indexOf(id):-1
+  queue=queue.filter((x,pos)=>x!==i||pos<=curIdx)
+  if(id>=0&&curIdx<0)queue.unshift(id)
+  queue.push(i)
+ }
+ if(typeof pop!=='undefined'&&pop?.close&&pop.open)pop.close()
+ syncQueueState()
+ if(typeof notice==='function')notice('Добавлено в очередь: '+tracks[i].name)
+}
+function moveQueueTrack(i,dir){
+ const curIdx=id>=0?queue.indexOf(id):-1
+ const minPos=curIdx>=0?curIdx+1:0
+ const k=queue.indexOf(i,minPos)
+ if(k<0)return
+ if(!dir){
+  if(i!==id)queue.splice(k,1)
+ }else{
+  const target=k+dir
+  if(target<minPos||target>=queue.length)return
+  ;[queue[k],queue[target]]=[queue[target],queue[k]]
+ }
+ syncQueueState()
+}
+function reorderQueueTrack(from,to){
+ if(from===to||from===id||to===id)return
+ const curIdx=id>=0?queue.indexOf(id):-1
+ const minPos=curIdx>=0?curIdx+1:0
+ const fromPos=queue.indexOf(from,minPos)
+ const toPos=queue.indexOf(to,minPos)
+ if(fromPos<minPos||toPos<minPos)return
+ const [moved]=queue.splice(fromPos,1)
+ queue.splice(toPos,0,moved)
+ syncQueueState()
+}
+function shuffleQueue(){
+ const curIdx=id>=0?queue.indexOf(id):-1
+ const startAt=curIdx>=0?curIdx+1:0
+ const rest=queue.slice(startAt)
+ if(rest.length<2)return
+ for(let j=rest.length-1;j>0;j--){
+  const r=Math.floor(Math.random()*(j+1))
+  ;[rest[j],rest[r]]=[rest[r],rest[j]]
+ }
+ queue=[...queue.slice(0,startAt),...rest]
+ syncQueueState()
+ if(typeof notice==='function')notice('Очередь перемешана')
+}
+function clearQueue(){
+ queue=id>=0&&tracks[id]?[id]:[]
+ syncQueueState()
+ if(typeof notice==='function')notice('Очередь очищена')
+}
+function saveQueueAsPlaylist(){
+ const items=queue.filter(i=>Number.isInteger(i)&&i>=0&&tracks[i])
+ if(!items.length)return
+ const now=new Date()
+ const label='Очередь · '+now.toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
+ state.lists.push([label,...items])
+ if(typeof save==='function')save()
+ if(typeof draw==='function')draw()
+ if(typeof notice==='function')notice('Очередь сохранена в плейлист')
+}
+function onQDragStart(e,i){qDragIdx=i;if(e.dataTransfer)e.dataTransfer.effectAllowed='move';e.currentTarget?.classList?.add('dragging')}
+function onQDragOver(e){if(qDragIdx<0)return;e.preventDefault();e.currentTarget?.classList?.add('dragOver')}
+function onQDragLeave(e){e.currentTarget?.classList?.remove('dragOver')}
+function onQDrop(e,target){e.preventDefault();e.currentTarget?.classList?.remove('dragOver');const from=qDragIdx;qDragIdx=-1;if(from>=0)reorderQueueTrack(from,target)}
+function onQDragEnd(){qDragIdx=-1;document.querySelectorAll?.('.qItem.dragging,.qItem.dragOver').forEach(el=>el.classList.remove('dragging','dragOver'))}
+function ensureQueueDrawer(){
+ let el=document.getElementById('queueDrawer')
+ if(!el){
+  el=document.createElement('aside')
+  el.id='queueDrawer'
+  el.className='queueDrawer'
+  el.setAttribute('aria-label','Очередь треков')
+  el.hidden=true
+  document.body.appendChild(el)
+ }
+ return el
+}
+function toggleQueueDrawer(force){
+ queueDrawerOpen=typeof force==='boolean'?force:!queueDrawerOpen
+ renderQueueDrawer()
+}
+function renderQueueDrawer(){
+ const up=upcomingQueue()
+ const qBtn=document.getElementById('queueBtn')
+ if(qBtn){
+  qBtn.classList.toggle('on',queueDrawerOpen)
+  qBtn.title=up.length?'Очередь · '+up.length+' (Q)':'Очередь (Q)'
+  qBtn.dataset.count=up.length>0?String(Math.min(up.length,99)):''
+ }
+ const existing=document.getElementById('queueDrawer')
+ if(!queueDrawerOpen){if(existing)existing.hidden=true;return}
+ const el=existing||ensureQueueDrawer()
+ const artHtml=i=>typeof art==='function'?art(i):'<span class="art neutral">'+ic('music-2')+'</span>'
+ const nowTrack=id>=0&&tracks[id]?tracks[id]:null
+ const nowHtml=nowTrack?'<div class="qSection"><small class="qLabel">СЕЙЧАС ИГРАЕТ</small><div class="qNow">'+artHtml(id)+'<span class="cut"><b>'+esc(nowTrack.name)+'</b><small>'+esc(nowTrack.artist||'')+'</small></span></div></div>':''
+ const listHtml=up.length?'<div class="qSection"><div class="qSectionHead"><small class="qLabel">ДАЛЕЕ В ОЧЕРЕДИ</small><small>'+up.length+'</small></div><div class="qList">'
+  +up.map((i,pos)=>{
+   const t=tracks[i]
+   return '<div class="qItem" draggable="true" ondragstart="onQDragStart(event,'+i+')" ondragover="onQDragOver(event)" ondragleave="onQDragLeave(event)" ondrop="onQDrop(event,'+i+')" ondragend="onQDragEnd()">'
+    +'<button class="qItemMain" onclick="start('+i+',queue,mix)">'+artHtml(i)+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></button>'
+    +'<div class="qItemActions">'
+    +(pos>0?btn('chevron-up','Выше','moveQueueTrack('+i+',-1)'):'')
+    +(pos<up.length-1?btn('chevron-down','Ниже','moveQueueTrack('+i+',1)'):'')
+    +btn('x','Убрать из очереди','moveQueueTrack('+i+',0)')
+    +'</div></div>'
+  }).join('')+'</div></div>'
+  :'<div class="qEmpty">'+ic('list-music')+'<b>Очередь пуста</b><small>Добавляйте треки через меню «⋯» или запустите Мою волну.</small><button class="cta" onclick="toggleQueueDrawer(false);wave()">Включить Мою волну</button></div>'
+ const toolsHtml='<div class="qTools">'
+  +(up.length>1?btn('shuffle','Перемешать очередь','shuffleQueue()'):'')
+  +(queue.length?btn('list-plus','Сохранить в плейлист','saveQueueAsPlaylist()'):'')
+  +(up.length?btn('trash-2','Очистить очередь','clearQueue()'):'')
+  +btn('x','Закрыть','toggleQueueDrawer(false)')
+  +'</div>'
+ el.innerHTML='<div class="qHead"><div><b>Очередь</b><small>'+(up.length?'Далее: '+up.length:'Нет следующих треков')+'</small></div>'+toolsHtml+'</div>'+nowHtml+listHtml
+ el.hidden=false
+ if(typeof icons==='function')icons()
 }
 function manageList(){return '<div class="chips"><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
 let newPlCover=''

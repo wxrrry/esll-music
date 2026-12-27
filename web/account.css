@@ -104,3 +104,45 @@ button.friendNowPlaying:hover{border-color:color-mix(in srgb,var(--red) 60%,#fff
 .stats>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:0 8px;border-right:1px solid #ffffff14}
 .stats>div:last-child{border:0}
 @media(max-width:550px){.stats>div:nth-child(2){border:none}.friendTopCount{font-size:11px;padding:3px 7px}.friendNowPlaying .art{width:46px;height:46px}}
+#queueBtn{position:relative}
+#queueBtn.on{color:var(--red)}
+#queueBtn[data-count]:not([data-count=""])::after{content:attr(data-count);position:absolute;top:-3px;right:-4px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;background:var(--red);color:#fff;font:700 9.5px/15px Inter,Arial,sans-serif;text-align:center;pointer-events:none}
+.queueDrawer{position:fixed;top:0;right:0;bottom:92px;width:min(380px,100vw);z-index:120;display:flex;flex-direction:column;gap:14px;padding:18px 16px 20px;background:rgba(13,13,17,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-left:1px solid #ffffff16;box-shadow:-18px 0 48px #000a;overflow:auto;scrollbar-width:thin}
+.queueDrawer[hidden]{display:none!important}
+.qHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:1px solid #ffffff12}
+.qHead>div:first-child{display:flex;flex-direction:column;min-width:0}
+.qHead b{font-size:19px;letter-spacing:-.035em;color:#fff}
+.qHead small{font-size:12.5px;color:var(--sub);margin:2px 0 0}
+.qTools{display:flex;align-items:center;gap:4px;flex:none}
+.qTools button{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:#d6d6e0;background:#ffffff0b}
+.qTools button:hover{background:#ffffff1a;color:#fff}
+.qTools svg{width:16px;height:16px}
+.qSection{display:flex;flex-direction:column;gap:8px}
+.qSectionHead{display:flex;align-items:center;justify-content:space-between}
+.qLabel{font-size:11px;font-weight:700;letter-spacing:.12em;color:var(--sub);margin:0}
+.qNow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:13px;background:linear-gradient(120deg,color-mix(in srgb,var(--red) 18%,#15151a),#121216 72%);border:1px solid color-mix(in srgb,var(--red) 35%,#ffffff14)}
+.qNow .art{width:46px;height:46px;border-radius:9px;flex:none;object-fit:cover;display:grid;place-items:center}
+.qNow .cut{display:flex;flex-direction:column;min-width:0;flex:1}
+.qNow .cut b{font-size:14.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qNow .cut small{font-size:12.5px;color:#d5c6c9;margin:1px 0 0}
+.qList{display:flex;flex-direction:column;gap:4px}
+.qItem{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:11px;background:#ffffff05;border:1px solid transparent;transition:background .12s,border-color .12s}
+.qItem:hover{background:#ffffff0e}
+.qItem.dragging{opacity:.45}
+.qItem.dragOver{border-color:var(--red);background:color-mix(in srgb,var(--red) 10%,#141418)}
+.qItemMain{display:flex;align-items:center;gap:10px;flex:1;min-width:0;padding:0;background:none;text-align:left;color:inherit;cursor:pointer}
+.qItemMain .art{width:38px;height:38px;border-radius:8px;flex:none;object-fit:cover;display:grid;place-items:center}
+.qItemMain .cut{display:flex;flex-direction:column;min-width:0;flex:1}
+.qItemMain .cut b{font-size:13.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qItemMain .cut small{font-size:12px;color:var(--sub);margin:1px 0 0}
+.qItemActions{display:flex;align-items:center;gap:2px;flex:none;opacity:.65}
+.qItem:hover .qItemActions{opacity:1}
+.qItemActions button{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:#d2d2dc}
+.qItemActions button:hover{background:#ffffff1a;color:#fff}
+.qItemActions svg{width:14px;height:14px}
+.qEmpty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:34px 16px;border-radius:15px;background:#ffffff04;border:1px dashed #ffffff18}
+.qEmpty svg{width:30px;height:30px;color:var(--sub)}
+.qEmpty b{font-size:15px;color:#fff}
+.qEmpty small{font-size:13px;color:var(--sub);line-height:1.45;white-space:normal}
+.qEmpty .cta{margin-top:4px}
+@media(max-width:720px){.queueDrawer{width:100vw;bottom:128px;border-left:0}}

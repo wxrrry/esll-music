@@ -1392,3 +1392,67 @@ test('share links use esllmusic:// protocol URLs on desktop',()=>{
  runInNewContext(readFileSync('web/party.js','utf8'),pCtx)
  assert.equal(pCtx.buildPartyShareLink('AB12CD'),'esllmusic://party/AB12CD')
 })
+
+test('queue drawer manages enqueueNext, enqueueLast, move, shuffle, clear, and saveQueueAsPlaylist',()=>{
+ const qBtn={title:'',dataset:{},classList:{vals:new Set(),toggle(c,v){v?this.vals.add(c):this.vals.delete(c)}}}
+ const drawer={id:'queueDrawer',hidden:true,innerHTML:'',setAttribute(){}}
+ const els={queueBtn:qBtn}
+ const notices=[]
+ const ctx={
+  tracks:[
+   {key:'sc:0',name:'Первый',artist:'А'},
+   {key:'sc:1',name:'Второй',artist:'Б'},
+   {key:'sc:2',name:'Третий',artist:'В'},
+   {key:'sc:3',name:'Четвёртый',artist:'Г'}
+  ],
+  id:0,
+  queue:[0,1],
+  state:{lists:[]},
+  page:'home',
+  pop:{open:false,close(){this.open=false}},
+  esc:s=>String(s??''),
+  ic:n=>'<svg data-ic="'+n+'"></svg>',
+  btn:(i,l,fn)=>'<button onclick="'+fn+'">'+l+'</button>',
+  art:()=>'<img class="art">',
+  icons(){},
+  save(){},
+  draw(){},
+  saveResume(){},
+  notice:m=>notices.push(m),
+  document:{
+   getElementById:id=>els[id]||null,
+   createElement:()=>drawer,
+   body:{appendChild:el=>{els[el.id]=el}},
+   querySelectorAll:()=>[]
+  }
+ }
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ ctx.enqueueNext(2)
+ assert.deepEqual([...ctx.queue],[0,2,1])
+ ctx.enqueueLast(3)
+ assert.deepEqual([...ctx.queue],[0,2,1,3])
+ ctx.moveQueueTrack(3,-1)
+ assert.deepEqual([...ctx.queue],[0,2,3,1])
+ ctx.moveQueueTrack(2,0)
+ assert.deepEqual([...ctx.queue],[0,3,1])
+ ctx.toggleQueueDrawer()
+ assert.equal(drawer.hidden,false)
+ assert.equal(qBtn.classList.vals.has('on'),true)
+ assert.equal(qBtn.dataset.count,'2')
+ assert.match(drawer.innerHTML,/СЕЙЧАС ИГРАЕТ/)
+ assert.match(drawer.innerHTML,/Первый/)
+ assert.match(drawer.innerHTML,/ДАЛЕЕ В ОЧЕРЕДИ/)
+ assert.match(drawer.innerHTML,/Четвёртый/)
+ ctx.shuffleQueue()
+ assert.equal(ctx.queue[0],0)
+ assert.equal(ctx.queue.length,3)
+ ctx.saveQueueAsPlaylist()
+ assert.equal(ctx.state.lists.length,1)
+ assert.equal(ctx.state.lists[0].length,4)
+ ctx.clearQueue()
+ assert.deepEqual([...ctx.queue],[0])
+ assert.match(drawer.innerHTML,/Очередь пуста/)
+ ctx.toggleQueueDrawer(false)
+ assert.equal(drawer.hidden,true)
+ assert.ok(notices.length>=4)
+})
