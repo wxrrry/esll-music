@@ -3,22 +3,131 @@ import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 
 const base=String(process.env.ESLL_PARTY_RELAY||'https://ntfy.sh').replace(/\/+$/,'')
 const keyFor=(code,purpose)=>createHash('sha256').update('esll-friends-v1/'+purpose+'/'+code).digest()
 const inbox=code=>base+'/esll-friends-'+keyFor(code,'topic').toString('hex')
+const profileTopic=code=>base+'/esll-profile-'+keyFor(code,'profile-topic').toString('hex')
 const valid=code=>typeof code==='string'&&/^[a-f0-9]{12}$/.test(code)
 const failure=()=>Error('Сервер заявок недоступен. Проверьте сеть и обновите список.')
 const lifetime=12*3600*1000
+const profileCardCache=new Map()
+const remoteKeyRe=/^(sc|yt|ya|sp|au|dz|ap):/
+
+const safeUrl=(raw,max=512)=>{
+ const s=String(raw||'').trim().slice(0,max)
+ return /^(https?:\/\/|\/)/i.test(s)?s:''
+}
+const nonNegInt=v=>{
+ const n=Number(v)
+ return Number.isFinite(n)&&n>0?Math.floor(n):0
+}
+function sanitizeRemoteTrack(t){
+ if(!t||typeof t!=='object')return null
+ const key=String(t.key||'').trim().slice(0,160)
+ const name=String(t.name||'').trim().slice(0,120)
+ if(!remoteKeyRe.test(key)||!name)return null
+ return {
+  key,
+  source:String(t.source||key.split(':')[0]||'').slice(0,16),
+  name,
+  artist:String(t.artist||'').trim().slice(0,120),
+  cover:safeUrl(t.cover,512),
+  d:nonNegInt(t.d)
+ }
+}
+export function sanitizeProfileCard(raw){
+ const c=raw&&typeof raw==='object'?raw:{}
+ const nowPlaying=sanitizeRemoteTrack(c.nowPlaying)
+ const st=c.stats&&typeof c.stats==='object'?c.stats:{}
+ const topTracks=(Array.isArray(c.topTracks)?c.topTracks:[]).slice(0,8).map(t=>{
+  if(!t||typeof t!=='object')return null
+  const name=String(t.name||'').trim().slice(0,120)
+  if(!name)return null
+  const key=String(t.key||'').trim().slice(0,160)
+  const validKey=remoteKeyRe.test(key)?key:''
+  return {
+   key:validKey,
+   source:validKey?String(t.source||validKey.split(':')[0]||'').slice(0,16):'',
+   name,
+   artist:String(t.artist||'').trim().slice(0,120),
+   cover:safeUrl(t.cover,512),
+   d:nonNegInt(t.d),
+   count:nonNegInt(t.count)
+  }
+ }).filter(Boolean)
+ const topArtists=(Array.isArray(c.topArtists)?c.topArtists:[]).slice(0,5).map(a=>{
+  if(!a||typeof a!=='object')return null
+  const name=String(a.name||'').trim().slice(0,80)
+  if(!name)return null
+  return {name,count:nonNegInt(a.count),image:safeUrl(a.image,512)}
+ }).filter(Boolean)
+ const favTracks=(Array.isArray(c.favTracks)?c.favTracks:[]).map(sanitizeRemoteTrack).filter(Boolean).slice(0,10)
+ const playlists=(Array.isArray(c.playlists)?c.playlists:[]).slice(0,6).map(p=>{
+  if(!p||typeof p!=='object')return null
+  const name=String(p.name||'').trim().slice(0,80)
+  if(!name)return null
+  return {name,count:nonNegInt(p.count),cover:safeUrl(p.cover,512)}
+ }).filter(Boolean)
+ return {
+  name:String(c.name||'').trim().slice(0,32),
+  bio:String(c.bio||'').trim().slice(0,180),
+  avatarUrl:safeUrl(c.avatarUrl,512),
+  waveMood:String(c.waveMood||'').trim().slice(0,40),
+  updatedAt:Number.isFinite(Number(c.updatedAt))&&Number(c.updatedAt)>0?Number(c.updatedAt):Date.now(),
+  nowPlaying,
+  stats:{
+   seconds:nonNegInt(st.seconds),
+   listens:nonNegInt(st.listens),
+   favCount:nonNegInt(st.favCount),
+   listsCount:nonNegInt(st.listsCount),
+   artistsCount:nonNegInt(st.artistsCount)
+  },
+  topTracks,
+  topArtists,
+  favTracks,
+  playlists
+ }
+}
 
 // The invitation code is shared out of band. Keep names and codes out of relay logs.
-function seal(code,event){
+function seal(code,event,purpose='message'){
  const iv=randomBytes(12)
- const cipher=createCipheriv('aes-256-gcm',keyFor(code,'message'),iv)
+ const cipher=createCipheriv('aes-256-gcm',keyFor(code,purpose),iv)
  const data=Buffer.concat([cipher.update(JSON.stringify(event),'utf8'),cipher.final()])
  return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64')
 }
-function open(code,message){
+function open(code,message,purpose='message'){
  const bytes=Buffer.from(message,'base64')
- const cipher=createDecipheriv('aes-256-gcm',keyFor(code,'message'),bytes.subarray(0,12))
+ const cipher=createDecipheriv('aes-256-gcm',keyFor(code,purpose),bytes.subarray(0,12))
  cipher.setAuthTag(bytes.subarray(12,28))
  return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString())
+}
+export async function publishProfileCard(code,card){
+ if(!valid(code))throw Error('Некорректный код профиля')
+ const clean=sanitizeProfileCard(card)
+ const message=seal(code,clean,'profile-card')
+ const r=await fetch(profileTopic(code),{method:'POST',headers:{'Cache':'yes'},body:message,signal:AbortSignal.timeout(4500)}).catch(()=>null)
+ if(!r?.ok)throw Error('Не удалось опубликовать карточку профиля')
+ profileCardCache.set(code,{card:clean,at:Date.now()})
+ return {ok:true,card:clean}
+}
+export async function fetchProfileCard(code){
+ if(!valid(code))return null
+ const cached=profileCardCache.get(code)
+ if(cached&&Date.now()-cached.at<30000)return cached.card
+ const r=await fetch(profileTopic(code)+'/json?poll=1&since=12h',{signal:AbortSignal.timeout(4500)}).catch(()=>null)
+ if(!r?.ok)return cached?.card||null
+ let best=null
+ for(const line of (await r.text()).split('\n')){
+  if(!line.trim())continue
+  let parsed
+  try{
+   const msg=JSON.parse(line).message
+   if(!msg)continue
+   parsed=open(code,msg,'profile-card')
+  }catch{continue}
+  const clean=sanitizeProfileCard(parsed)
+  if(!best||clean.updatedAt>=best.updatedAt)best=clean
+ }
+ profileCardCache.set(code,{card:best,at:Date.now()})
+ return best
 }
 export function friendStore(db){
  const sql=(q,...args)=>db.prepare(q).bind(...args)

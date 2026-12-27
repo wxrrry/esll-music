@@ -1232,24 +1232,44 @@ test('ESLL ID fetchAvatar proxies issuer images with Bearer auth and rejects oth
 test('openFriendProfile and renderFriendProfile show friend avatar, bio, code, and Jam invite',async()=>{
  const view={innerHTML:''}
  let curPage='profile'
+ const tracks=[]
  const ctx={
   location:{hostname:'127.0.0.1'},
   localStorage:{},
   page:'profile',
   profilePane:'friends',
   state:{user:'Алекс',fav:[],recent:[],lists:[]},
-  tracks:[],
+  tracks,
   partyState:{code:'AB12CD'},
   view,
   esc:s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   ic:name=>'<svg data-ic="'+name+'"></svg>',
   btn:(icon,label,click)=>'<button onclick="'+click+'">'+label+'</button>',
+  remember:t=>{const i=tracks.findIndex(x=>x.key===t.key);if(i>=0)return i;tracks.push(t);return tracks.length-1},
+  heart:i=>'<button data-like="'+i+'">like</button>',
+  rows:ids=>'<div class="rowsMock">'+ids.map(i=>tracks[i].name).join(',')+'</div>',
   setInterval(){},
   isEsllIdReady:()=>true,
   esllIdStatus:{authenticated:true,issuer:'https://id.esllstudio.ru',user:{email:'alex@esllstudio.ru'}},
   go:p=>{curPage=p;ctx.page=p},
   draw:()=>{},
-  fetch:async()=>({ok:false}),
+  fetch:async url=>{
+   if(String(url).includes('/api/friend/card?code=bbbb11112222')){
+    return {ok:true,json:async()=>({card:{
+     name:'Аня',
+     bio:'Люблю инди',
+     avatarUrl:'/uploads/anya.png',
+     waveMood:'Спокойное',
+     nowPlaying:{key:'sc:np1',source:'sc',name:'Ночной город',artist:'Луна',cover:'https://img.example/np.jpg',d:180},
+     stats:{seconds:7500,listens:42,favCount:12,listsCount:3,artistsCount:9},
+     topTracks:[{key:'sc:t1',source:'sc',name:'Осень',artist:'Кино',cover:'https://img.example/t1.jpg',d:200,count:11}],
+     topArtists:[{name:'Кино',count:15,image:'https://img.example/a1.jpg'}],
+     favTracks:[{key:'dz:f1',source:'dz',name:'Звезда',artist:'Цой',cover:'https://img.example/f1.jpg',d:210}],
+     playlists:[{name:'Вечер',count:8,cover:'https://img.example/p1.jpg'}]
+    }})}
+   }
+   return {ok:false}
+  },
   document:{hidden:false,activeElement:null,getElementById:()=>null,querySelectorAll:()=>[]}
  }
  runInNewContext(readFileSync('web/profile.js','utf8'),ctx)
@@ -1267,6 +1287,67 @@ test('openFriendProfile and renderFriendProfile show friend avatar, bio, code, a
  assert.match(view.innerHTML,/\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fuploads%2Fanya\.png/)
  assert.match(view.innerHTML,/Слушать вместе/)
  assert.match(view.innerHTML,/К друзьям/)
+ assert.match(view.innerHTML,/СЕЙЧАС СЛУШАЕТ/)
+ assert.match(view.innerHTML,/Ночной город/)
+ assert.match(view.innerHTML,/2 ч 5 мин/)
+ assert.match(view.innerHTML,/42/)
+ assert.match(view.innerHTML,/Самые <em>прослушиваемые<\/em>/)
+ assert.match(view.innerHTML,/Осень/)
+ assert.match(view.innerHTML,/11 раз/)
+ assert.match(view.innerHTML,/Топ <em>исполнителей<\/em>/)
+ assert.match(view.innerHTML,/Кино/)
+ assert.match(view.innerHTML,/Избранное <em>друга<\/em>/)
+ assert.match(view.innerHTML,/Звезда/)
+ assert.match(view.innerHTML,/Плейлисты <em>друга<\/em>/)
+ assert.match(view.innerHTML,/Вечер/)
+})
+
+test('publishProfileCard and fetchProfileCard encrypt and decrypt friend profile cards via relay',async t=>{
+ const {publishProfileCard,fetchProfileCard}=await import('./friends.mjs?cardtest')
+ const inbox=new Map()
+ const oldFetch=globalThis.fetch
+ t.after(()=>{globalThis.fetch=oldFetch})
+ globalThis.fetch=async(url,opts={})=>{
+  const u=new URL(url)
+  if(opts.method==='POST'){
+   const body=String(opts.body||'')
+   assert.ok(!body.includes('Секретный трек'),'plaintext track leaked to relay')
+   assert.ok(!body.includes('Секретный артист'),'plaintext artist leaked to relay')
+   assert.ok(!body.includes('Аня'),'plaintext name leaked to relay')
+   inbox.set(u.pathname,[...(inbox.get(u.pathname)||[]),JSON.stringify({message:body})])
+   return new Response('ok',{status:200})
+  }
+  const topic=u.pathname.replace(/\/json$/,'')
+  return new Response((inbox.get(topic)||[]).join('\n'),{status:200})
+ }
+ const code='abcdef123456'
+ const pub=await publishProfileCard(code,{
+  name:'Аня',
+  bio:'Привет',
+  avatarUrl:'https://id.esllstudio.ru/uploads/a.png',
+  waveMood:'Бодрое',
+  updatedAt:Date.now()-5000,
+  nowPlaying:{key:'sc:1',source:'sc',name:'Секретный трек',artist:'Секретный артист',cover:'https://img.example/1.jpg',d:150},
+  stats:{seconds:3600,listens:10,favCount:2,listsCount:1,artistsCount:3},
+  topTracks:[{key:'sc:1',source:'sc',name:'Секретный трек',artist:'Секретный артист',cover:'https://img.example/1.jpg',d:150,count:5}],
+  topArtists:[{name:'Секретный артист',count:5,image:'https://img.example/a.jpg'}],
+  favTracks:[{key:'dz:2',source:'dz',name:'Любимая',artist:'Автор',cover:'',d:200},{key:'local:9',source:'local',name:'Локальный',artist:'Я',d:100}],
+  playlists:[{name:'Ночь',count:4,cover:''}]
+ })
+ assert.equal(pub.ok,true)
+ assert.equal(pub.card.favTracks.length,1)
+ const code2='fedcba654321'
+ await publishProfileCard(code2,{name:'Борис',topTracks:[{name:'Трек',artist:'Исп',count:3}],updatedAt:1000})
+ // Test decryption from relay using a fresh module import (empty cache)
+ const fresh=await import('./friends.mjs?cardread')
+ const loaded=await fresh.fetchProfileCard(code)
+ assert.equal(loaded.name,'Аня')
+ assert.equal(loaded.nowPlaying.name,'Секретный трек')
+ assert.equal(loaded.topTracks[0].count,5)
+ assert.equal(loaded.topArtists[0].name,'Секретный артист')
+ assert.equal(loaded.favTracks.length,1)
+ assert.equal(loaded.playlists[0].name,'Ночь')
+ assert.equal(await fresh.fetchProfileCard('bad'),null)
 })
 
 test('share links use clickable https://esllstudio.ru/cases/esll-music URLs on desktop',()=>{

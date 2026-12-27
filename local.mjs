@@ -1,5 +1,5 @@
 import {presence,consumePendingJoin} from './presence.mjs'
-import {desktopAccount,friendStore} from './friends.mjs'
+import {desktopAccount,friendStore,publishProfileCard,fetchProfileCard} from './friends.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
@@ -211,6 +211,34 @@ createServer(async(req,res)=>{
    }else{
     try{result=Response.json(await esllId.pullSync())}
     catch(e){result=Response.json({error:e.message},{status:e.status||502})}
+   }
+  }else if(url.pathname==='/api/friend/card'){
+   if(req.method==='POST'){
+    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
+    const body=await readJson(req,64000)
+    try{result=Response.json(await publishProfileCard(String(body.code||'').trim().toLowerCase(),body.card))}
+    catch(e){result=Response.json({error:e.message},{status:e.status||400})}
+   }else{
+    const code=String(url.searchParams.get('code')||'').trim().toLowerCase()
+    const [relayCard,esllCard]=await Promise.all([
+     fetchProfileCard(code).catch(()=>null),
+     esllId.getFriendProfile(code).catch(()=>null)
+    ])
+    const card=esllCard?{
+     ...(relayCard||{}),
+     ...(esllCard.profile||{}),
+     name:esllCard.profile?.name||esllCard.name||relayCard?.name||'',
+     bio:esllCard.profile?.bio??esllCard.bio??relayCard?.bio??'',
+     avatarUrl:esllCard.profile?.avatarUrl||esllCard.avatarUrl||esllCard.avatar||relayCard?.avatarUrl||'',
+     waveMood:esllCard.waveMood||relayCard?.waveMood||'',
+     stats:relayCard?.stats||esllCard.stats||null,
+     nowPlaying:relayCard?.nowPlaying||esllCard.currentTrack||null,
+     topTracks:relayCard?.topTracks?.length?relayCard.topTracks:[],
+     topArtists:relayCard?.topArtists?.length?relayCard.topArtists:[],
+     favTracks:relayCard?.favTracks?.length?relayCard.favTracks:(Array.isArray(esllCard.favTracks)?esllCard.favTracks:[]),
+     playlists:relayCard?.playlists?.length?relayCard.playlists:(Array.isArray(esllCard.playlists)?esllCard.playlists:[])
+    }:relayCard
+    result=card?Response.json({card}):Response.json({error:'Карточка профиля не найдена'},{status:404})
    }
   }else if(url.pathname==='/api/esll-id/friend'&&req.method==='GET'){
    try{result=Response.json(await esllId.getFriendProfile(url.searchParams.get('code')||''))}

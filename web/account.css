@@ -78,3 +78,29 @@ aside .hasBadge::after{content:'';position:absolute;top:5px;right:5px;width:9px;
 .friendBackBtn{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:10px;background:#ffffff0d;color:#dcdce6;font-size:13.5px}
 .friendBackBtn:hover{background:#ffffff1a;color:#fff}
 .friendBackBtn svg{width:16px;height:16px}
+.friendNowPlaying{display:flex;align-items:center;gap:14px;width:100%;margin:16px 0 6px;padding:14px 16px;border-radius:16px;background:linear-gradient(120deg,color-mix(in srgb,var(--red) 18%,#141418),#101013 70%);border:1px solid color-mix(in srgb,var(--red) 34%,#ffffff18);text-align:left;color:#fff}
+button.friendNowPlaying{cursor:pointer;transition:border-color .15s,background .15s}
+button.friendNowPlaying:hover{border-color:color-mix(in srgb,var(--red) 60%,#fff);background:linear-gradient(120deg,color-mix(in srgb,var(--red) 24%,#16161b),#131317 70%)}
+.friendNowPlaying .art{width:54px;height:54px;border-radius:11px;flex:none;object-fit:cover;display:grid;place-items:center}
+.friendNowPlaying .cut{flex:1;min-width:0;display:flex;flex-direction:column}
+.friendNpLabel{font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--red);margin:0 0 2px}
+.friendNowPlaying .cut b{font-size:15.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.friendNowPlaying .cut small:not(.friendNpLabel){font-size:13px;color:var(--sub);margin:2px 0 0}
+.friendNpPlay{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;flex:none;background:var(--red);color:#fff}
+.friendNpPlay svg{width:17px;height:17px;margin-left:1px}
+.friendTopList{display:grid;gap:6px;margin-bottom:8px}
+.friendTopRow{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:12px;background:#ffffff06;border:1px solid #ffffff0c}
+.friendTopRow:hover{background:#ffffff0d}
+.friendTopRank{width:22px;text-align:center;flex:none;font:700 14px/1 Inter,Arial,sans-serif;color:var(--sub);font-variant-numeric:tabular-nums}
+.friendTopRow .track{display:flex;align-items:center;gap:12px;flex:1;min-width:0;padding:0;background:none;text-align:left;color:inherit}
+.friendTopRow .art{width:40px;height:40px;border-radius:8px;flex:none;object-fit:cover;display:grid;place-items:center}
+.friendTopRow .cut{min-width:0;display:flex;flex-direction:column}
+.friendTopRow .cut b{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.friendTopRow .cut small{font-size:12.5px;color:var(--sub);margin:1px 0 0}
+.friendTopCount{flex:none;padding:4px 9px;border-radius:999px;background:#ffffff0c;color:#d6d6e0;font-size:12px;font-weight:560;white-space:nowrap;font-variant-numeric:tabular-nums}
+.friendListCard{display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;background:#ffffff08;min-width:0;text-align:left;font-size:14px}
+.friendListCard .art{width:52px;height:52px;border-radius:9px;flex:none;object-fit:cover}
+.friendListCard .cut{display:flex;flex-direction:column;min-width:0}
+.stats>div{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:0 8px;border-right:1px solid #ffffff14}
+.stats>div:last-child{border:0}
+@media(max-width:550px){.stats>div:nth-child(2){border:none}.friendTopCount{font-size:11px;padding:3px 7px}.friendNowPlaying .art{width:46px;height:46px}}

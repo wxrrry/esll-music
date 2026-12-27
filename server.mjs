@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { api, autoResolve } from './catalog.mjs'
 import { openDB } from './db.mjs'
 import { account } from './social.mjs'
+import { publishProfileCard, fetchProfileCard } from './friends.mjs'
 import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair, resilientFetch } from './esll-id.mjs'
 import { createRoomRelay, joinRoomRelay, syncRoomRelay, getRoomRelay, leaveRoomRelay } from './party.mjs'
 import { resolveYoutubeAudio, streamYoutubeAudio } from './ytstream.mjs'
@@ -376,6 +377,38 @@ createServer(async (req, res) => {
         } catch (e) {
           return sendJson(res, { error: e.message }, e.status || 502)
         }
+      }
+
+      if (url.pathname === '/api/friend/card') {
+        if (req.method === 'POST') {
+          const body = await readJson(req, 64000)
+          try {
+            return sendJson(res, await publishProfileCard(String(body.code || '').trim().toLowerCase(), body.card))
+          } catch (e) {
+            return sendJson(res, { error: e.message }, e.status || 400)
+          }
+        }
+        const code = String(url.searchParams.get('code') || '').trim().toLowerCase()
+        const sid = getSid(req)
+        const [relayCard, esllCard] = await Promise.all([
+          fetchProfileCard(code).catch(() => null),
+          sid && /^[a-f0-9]{12}$/.test(code) ? esllApiCall(sid, '/api/apps/esll-music/friends/' + encodeURIComponent(code)).catch(() => null) : Promise.resolve(null),
+        ])
+        const card = esllCard ? {
+          ...(relayCard || {}),
+          ...(esllCard.profile || {}),
+          name: esllCard.profile?.name || esllCard.name || relayCard?.name || '',
+          bio: esllCard.profile?.bio ?? esllCard.bio ?? relayCard?.bio ?? '',
+          avatarUrl: esllCard.profile?.avatarUrl || esllCard.avatarUrl || esllCard.avatar || relayCard?.avatarUrl || '',
+          waveMood: esllCard.waveMood || relayCard?.waveMood || '',
+          stats: relayCard?.stats || esllCard.stats || null,
+          nowPlaying: relayCard?.nowPlaying || esllCard.currentTrack || null,
+          topTracks: relayCard?.topTracks?.length ? relayCard.topTracks : [],
+          topArtists: relayCard?.topArtists?.length ? relayCard.topArtists : [],
+          favTracks: relayCard?.favTracks?.length ? relayCard.favTracks : (Array.isArray(esllCard.favTracks) ? esllCard.favTracks : []),
+          playlists: relayCard?.playlists?.length ? relayCard.playlists : (Array.isArray(esllCard.playlists) ? esllCard.playlists : []),
+        } : relayCard
+        return card ? sendJson(res, { card }) : sendJson(res, { error: 'Карточка профиля не найдена' }, 404)
       }
 
       if (url.pathname === '/api/esll-id/friend' && req.method === 'GET') {

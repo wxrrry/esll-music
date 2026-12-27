@@ -160,6 +160,7 @@ async function manualEsllSync(){
   if(typeof notice==='function')notice('Синхронизация с ESLL ID…')
   await pushEsllSync()
   await pullEsllSync()
+  if(typeof publishMyProfileCard==='function')publishMyProfileCard(true)
   if(typeof notice==='function')notice('Профиль, треки и волна синхронизированы')
  }catch(e){
   if(typeof notice==='function')notice(e.message||'Ошибка синхронизации')
