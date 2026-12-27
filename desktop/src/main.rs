@@ -172,7 +172,7 @@ fn main(){
             None=>url.trim().to_string()
         };
         let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(target_url.parse()?))
-            .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(860.,560.);
+            .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(240.,240.);
         // Only the native SMTC session should own the Windows media flyout.
         #[cfg(windows)]
         {

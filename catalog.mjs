@@ -14,12 +14,12 @@ async function request(url,options={}){
  return r
 }
 const memo=new Map()
-async function cached(key,load){
+async function cached(key,load,shouldCache=()=>true){
  const hit=memo.get(key)
  if(hit&&Date.now()-hit.at<300000)return hit.result
  if(memo.size>=100)memo.delete(memo.keys().next().value)
  const result=await load()
- memo.set(key,{at:Date.now(),result})
+ if(shouldCache(result))memo.set(key,{at:Date.now(),result})
  return result
 }
 const unique=items=>Array.from(new Map(items.filter(t=>t.name&&t.key).map(t=>[t.key,t])).values())
@@ -338,7 +338,7 @@ export async function api(request,env=localEnv){
    const source=(u.searchParams.get('source')||'dz').slice(0,16)
    const name=(u.searchParams.get('name')||'').slice(0,160)
    if(!id&&!name)throw Error('Не указан исполнитель')
-   return Response.json(await cached('artist:'+JSON.stringify([source,id,name.toLowerCase()]),()=>loadArtistProfile({id,source,name},env)))
+   return Response.json(await cached('artist:'+JSON.stringify([source,id,name.toLowerCase()]),()=>loadArtistProfile({id,source,name},env),r=>(r?.tracks?.length||0)>0))
   }
   if(u.pathname==='/api/search')return Response.json(await search(q,src,env))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
@@ -500,40 +500,57 @@ export async function searchArtists(q,env=localEnv){
  }catch{}
  return {artists:rankArtists([...deezer,...await spotify],query)}
 }
+function primaryArtistName(raw){
+ return String(raw||'').split(/\s*(?:,|;|\/|\bfeat\.?|\bft\.?|&|×)\s*/i)[0].trim()
+}
+function artistMatches(candidate,target){
+ const ck=artistKey(candidate),tk=artistKey(target)
+ if(!ck||!tk)return false
+ return ck===tk||ck.includes(tk)||tk.includes(ck)
+}
 export async function loadArtistProfile({id='',source='dz',name=''}={},env=localEnv){
  let artist=null,tracks=[],albums=[]
  if(source==='sp'&&/^[a-zA-Z0-9]{22}$/.test(String(id))){
-  const html=await (await request('https://open.spotify.com/embed/artist/'+id)).text()
-  const e=JSON.parse(html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1]||'{}').props?.pageProps?.state?.data?.entity
-  if(e?.name){
-   const imgs=e.visualIdentity?.image||[]
-   const img=imgs.sort((a,b)=>(b.maxWidth||0)-(a.maxWidth||0))[0]?.url||''
-   artist={
-    id,
-    source:'sp',
-    name:e.name,
-    image:img,
-    fans:0,
-    genres:[],
-    url:'https://open.spotify.com/artist/'+id,
-    spotifyUrl:'https://open.spotify.com/artist/'+id
+  try{
+   const html=await (await request('https://open.spotify.com/embed/artist/'+id)).text()
+   const e=JSON.parse(html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1]||'{}').props?.pageProps?.state?.data?.entity
+   if(e?.name){
+    const imgs=e.visualIdentity?.image||[]
+    const img=imgs.sort((a,b)=>(b.maxWidth||0)-(a.maxWidth||0))[0]?.url||''
+    artist={
+     id,
+     source:'sp',
+     name:e.name,
+     image:img,
+     fans:0,
+     genres:[],
+     url:'https://open.spotify.com/artist/'+id,
+     spotifyUrl:'https://open.spotify.com/artist/'+id
+    }
+    tracks=(e.trackList||[]).map(t=>({
+     ...record('sp',String(t.uri||t.title).replace(/^spotify:track:/,''),t.title,t.subtitle||e.name,(t.duration||0)/1000),
+     cover:img,
+     link:t.uri?.startsWith('spotify:track:')?'https://open.spotify.com/track/'+t.uri.slice(14):''
+    }))
+    name=e.name
    }
-   tracks=(e.trackList||[]).map(t=>({
-    ...record('sp',String(t.uri||t.title).replace(/^spotify:track:/,''),t.title,t.subtitle||e.name,(t.duration||0)/1000),
-    cover:img,
-    link:t.uri?.startsWith('spotify:track:')?'https://open.spotify.com/track/'+t.uri.slice(14):''
-   }))
-   name=e.name
-  }
+  }catch{}
  }
  let dzId=source==='dz'&&/^\d+$/.test(String(id))?String(id):''
  if(!dzId&&name){
-  try{
-   const sr=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:name,limit:12}))
-   const sd=await sr.json()
-   const match=sd.data?.find(a=>artistKey(a.name)===artistKey(name))
-   if(match?.id)dzId=String(match.id)
-  }catch{}
+  const primary=primaryArtistName(name)
+  const queries=primary&&primary!==name?[name,primary]:[name]
+  for(const q of queries){
+   if(dzId)break
+   try{
+    const sr=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q,limit:12}))
+    const sd=await sr.json()
+    const key=artistKey(q)
+    const list=Array.isArray(sd.data)?sd.data:[]
+    const match=list.find(a=>artistKey(a.name)===key)||list.find(a=>key&&(artistKey(a.name).includes(key)||key.includes(artistKey(a.name))))
+    if(match?.id)dzId=String(match.id)
+   }catch{}
+  }
  }
  if(dzId){
   const [infoRes,topRes,albRes]=await Promise.allSettled([
@@ -577,6 +594,40 @@ export async function loadArtistProfile({id='',source='dz',name=''}={},env=local
    }))
   }
  }
+ const lookupName=String(artist?.name||name||'').trim()
+ if(dzId&&!tracks.length&&lookupName){
+  try{
+   const dr=await request('https://api.deezer.com/search?q='+encodeURIComponent('artist:"'+lookupName+'"')+'&limit=15')
+   const dd=await dr.json()
+   tracks=(dd.data||[]).filter(t=>t?.title&&artistMatches(t.artist?.name,lookupName)).map(t=>({
+    ...record('dz',String(t.id),t.title,t.artist?.name||lookupName,t.duration),
+    album:t.album?.title||'',
+    cover:t.album?.cover_big||t.album?.cover_medium||artist?.image||'',
+    clip:t.id,
+    link:t.link||''
+   }))
+  }catch{}
+ }
+ if(!tracks.length&&lookupName){
+  try{
+   const ir=await request('https://itunes.apple.com/search?'+new URLSearchParams({term:lookupName,entity:'song',country:'ru',limit:15}))
+   const idata=await ir.json()
+   tracks=(idata.results||[]).filter(r=>r?.trackId&&r?.trackName&&artistMatches(r.artistName,lookupName)).map(r=>({
+    ...record('ap',String(r.trackId),r.trackName,r.artistName,Math.round((r.trackTimeMillis||0)/1000)),
+    album:r.collectionName||'',
+    cover:String(r.artworkUrl100||'').replace(/\/\d+x\d+bb\./,'/500x500bb.'),
+    link:r.trackViewUrl||''
+   }))
+  }catch{}
+ }
+ if(!tracks.length&&lookupName.length>=2){
+  try{
+   const found=await search(lookupName,'match',env)
+   const items=Array.isArray(found?.items)?found.items:[]
+   const matched=items.filter(t=>artistMatches(t.artist,lookupName))
+   tracks=(matched.length?matched:items).slice(0,12)
+  }catch{}
+ }
  if(!artist){
   artist={
    id:id||name,
@@ -589,6 +640,7 @@ export async function loadArtistProfile({id='',source='dz',name=''}={},env=local
    spotifyUrl:'https://open.spotify.com/search/'+encodeURIComponent(name||'')
   }
  }
+ if(!artist.image&&tracks[0]?.cover)artist.image=tracks[0].cover
  return {artist,tracks:unique(tracks),albums}
 }
 function requestLyrics(artist,q){return request('https://lrclib.net/api/get?'+new URLSearchParams({artist_name:artist,track_name:q}),{headers:{'User-Agent':'esll-music/1.0'}})}

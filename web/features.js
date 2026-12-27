@@ -177,7 +177,7 @@ function playArtistAlbum(index){
 async function artistPage(i,radio=false){
  const t=tracks[i]
  if(!t)return
- return openArtistCard({id:'',source:'dz',name:String(t.artist||'').split(/,\s+|\s+feat\.?\s+/i)[0],image:artUrl(t)},radio)
+ return openArtistCard({id:'',source:'dz',name:String(t.artist||'').split(/\s*(?:,|;|\/|\bfeat\.?|\bft\.?|&|×)\s*/i)[0].trim(),image:artUrl(t)},radio)
 }
 function renderArtist(){
  const p=artistProfile||{name:artistName,image:'',fans:0,source:'dz',spotifyUrl:''}
@@ -306,7 +306,7 @@ function renderWords(){
  if(stage?.dataset.stamp!==stamp){
   view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
    '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
-   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'"><div class="sleeve">'+art(id)+
+   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+art(id)+
    '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
   stage=view.querySelector('.listening')
   stage.querySelector('.trackDeck').append(playerFooter)

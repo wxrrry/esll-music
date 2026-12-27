@@ -138,6 +138,14 @@ body.expanded footer{display:flex;position:static;flex-direction:column;align-it
  .expanded .instrumental .sleeve .art{width:36dvh}
  .instrumental .trackDeck{width:48vw}
 }
+@media(max-width:520px),(max-height:400px){
+ .expanded #words,.expanded .trackDeck,.expanded .trackCaption,body.expanded footer,.expanded #playNote,.expanded .credits{display:none!important}
+ .expanded .nowBar,html[data-desktop] body.expanded header{opacity:0;pointer-events:none;transition:opacity .18s}
+ body.expanded:hover .nowBar,html[data-desktop] body.expanded:hover header{opacity:1;pointer-events:auto}
+ .expanded .listening,.expanded .instrumental{display:grid;place-items:center;padding:14px;gap:0;height:100%;width:100%}
+ .expanded .sleeve,.expanded .instrumental .sleeve{display:grid;place-items:center;width:100%;height:100%}
+ .expanded .sleeve .art,.expanded .instrumental .sleeve .art{position:static;width:min(calc(100vw - 28px),calc(100dvh - 28px));height:min(calc(100vw - 28px),calc(100dvh - 28px));max-width:100%;max-height:100%;margin:0;border-radius:clamp(10px,4vmin,22px);box-shadow:0 18px 56px #0008}
+}
 @media(prefers-reduced-motion:reduce){.expanded #words *{transition:none!important;transform:none!important}}
 
 #connectivity>div{min-width:0;white-space:normal;overflow-wrap:anywhere}

@@ -836,3 +836,31 @@ test('only browser builds register navigator media session handlers',()=>{
   assert.deepEqual(actions,desktop?[]:['nexttrack','previoustrack','play','pause','seekto'])
  }
 })
+
+test('loadArtistProfile falls back to iTunes when Spotify embed fails and Deezer top is empty',async t=>{
+ t.mock.method(globalThis,'fetch',async input=>{
+  const u=new URL(input)
+  if(u.hostname==='open.spotify.com')return new Response('blocked',{status:403})
+  if(u.hostname==='api.deezer.com'){
+   if(u.pathname==='/search/artist')return Response.json({data:[{id:777,name:'Test Artist'}]})
+   if(u.pathname==='/artist/777')return Response.json({id:777,name:'Test Artist',nb_fan:1234})
+   if(u.pathname==='/artist/777/top')return Response.json({data:[]})
+   if(u.pathname==='/artist/777/albums')return Response.json({data:[]})
+   if(u.pathname==='/search')return Response.json({data:[]})
+  }
+  if(u.hostname==='itunes.apple.com'){
+   return Response.json({results:[
+    {trackId:101,trackName:'Hit One',artistName:'Test Artist',collectionName:'Debut',trackTimeMillis:195000,artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg',trackViewUrl:'https://music.apple.com/track/101'},
+    {trackId:102,trackName:'Unrelated',artistName:'Someone Else',collectionName:'Other',trackTimeMillis:180000,artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg'}
+   ]})
+  }
+  return new Response('',{status:404})
+ })
+ const profile=await loadArtistProfile({id:'1234567890123456789012',source:'sp',name:'Test Artist'})
+ assert.equal(profile.tracks.length,1)
+ assert.equal(profile.tracks[0].key,'ap:101')
+ assert.equal(profile.tracks[0].name,'Hit One')
+ assert.equal(profile.tracks[0].d,195)
+ assert.equal(profile.tracks[0].cover,'https://is1-ssl.mzstatic.com/image/thumb/500x500bb.jpg')
+ assert.equal(profile.artist.image,'https://is1-ssl.mzstatic.com/image/thumb/500x500bb.jpg')
+})
