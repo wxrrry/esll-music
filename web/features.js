@@ -76,7 +76,7 @@ function buildTrackShareLink(i){
  if(!t)return ''
  const token=encodeSharedTrack(t)
  const isWeb=(typeof isWebMode==='function'&&isWebMode())||location.hostname!=='127.0.0.1'
- return isWeb?(location.origin+'/?track='+token):('https://esllstudio.ru/cases/esll-music?track='+token)
+ return isWeb?(location.origin+'/?track='+token):('esllmusic://track/'+token)
 }
 async function shareTrack(i){
  const t=tracks[i]

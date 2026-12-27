@@ -174,7 +174,7 @@ async function copyPartyCode(){
 }
 function buildPartyShareLink(code){
  const isWeb=(typeof isWebMode==='function'&&isWebMode())||location.hostname!=='127.0.0.1'
- return isWeb?(location.origin+'/?party='+code):('https://esllstudio.ru/cases/esll-music?party='+code)
+ return isWeb?(location.origin+'/?party='+code):('esllmusic://party/'+code)
 }
 async function copyPartyLink(){
  if(!partyState?.code)return
