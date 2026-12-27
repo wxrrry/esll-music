@@ -6,9 +6,12 @@ if(Test-Path .package){throw "Staging directory .package already exists. Move it
 $stage=(New-Item .package -ItemType Directory).FullName
 $out=(New-Item artifacts -ItemType Directory -Force).FullName
 Copy-Item web,drizzle -Destination $stage -Recurse
-Copy-Item catalog.mjs,presence.mjs,social.mjs,local.mjs,db.mjs,update.mjs,offline.mjs,party.mjs,package.json,README.md,start.cmd,"desktop/target/$Profile/esll-music.exe" -Destination $stage
+Copy-Item catalog.mjs,presence.mjs,social.mjs,local.mjs,db.mjs,update.mjs,offline.mjs,party.mjs,ytstream.mjs,package.json,README.md,start.cmd,"desktop/target/$Profile/esll-music.exe" -Destination $stage
 $loader="desktop/target/$Profile/WebView2Loader.dll"
 if(Test-Path $loader){Copy-Item $loader $stage}
+try{
+ Invoke-WebRequest "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "$stage/yt-dlp.exe" -UseBasicParsing
+}catch{Write-Warning "yt-dlp.exe download skipped: $_"}
 Copy-Item (Get-Command node.exe).Source "$stage/node.exe"
 $nodeVersion=node -p "process.version"
 Invoke-WebRequest "https://raw.githubusercontent.com/nodejs/node/$nodeVersion/LICENSE" -OutFile "$stage/NODE_LICENSE.txt"

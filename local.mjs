@@ -4,6 +4,7 @@ import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
 import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoom,joinRoom,syncRoom,getRoom,leaveRoom} from './party.mjs'
+import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {existsSync} from 'node:fs'
@@ -104,6 +105,12 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/party'){
    const room=getRoom(url.searchParams.get('code'))
    result=room?Response.json({room}):Response.json({error:'Комната не найдена'},{status:404})
+  }else if(url.pathname==='/api/yt-audio'){
+   const vid=url.searchParams.get('id')||''
+   const info=await resolveYoutubeAudio(vid)
+   result=Response.json(info?{ok:true,url:'/api/yt-stream?id='+encodeURIComponent(vid)}:{ok:false})
+  }else if(url.pathname==='/api/yt-stream'){
+   return streamYoutubeAudio(req,res,url.searchParams.get('id')||'')
   }else if(url.pathname==='/api/offline'){
    result=Response.json({items:listOffline()})
   }else if(url.pathname==='/api/offline/save'){

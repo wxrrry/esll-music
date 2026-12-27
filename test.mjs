@@ -463,3 +463,30 @@ test('isEmbeddableYouTube отклоняет HTTP 401/403 и тихо перек
  assert.equal(await isEmbeddableYouTube('blockedId12'),false)
  assert.equal(await isEmbeddableYouTube('allowedId12'),true)
 })
+
+import {resolveYoutubeAudio} from './ytstream.mjs'
+test('Боковая панель рендерит все разделы без NaN и ytstream отклоняет невалидные ID',async()=>{
+ const appSrc=readFileSync('web/app.js','utf8')
+ const start=appSrc.indexOf('side.innerHTML=[')
+ const end=appSrc.indexOf("].join('')",start)+"].join('')".length
+ assert.ok(start>0&&end>start,'side.innerHTML array missing')
+ const snippet=appSrc.slice(start,end)
+ const ctx={
+  side:{innerHTML:''},
+  BRAND_MARK:'<svg></svg>',
+  page:'home',
+  partyState:{code:'ABCDEF'},
+  state:{lists:[['Мой плейлист',0]]},
+  nav:p=>'<nav>'+p+'</nav>',
+  btn:(icon,title)=>'<button>'+title+'</button>',
+  esc:s=>s,
+  playlistArt:n=>'<img alt="'+n+'">'
+ }
+ runInNewContext(snippet,ctx)
+ for(const label of ['Профиль','Поиск','Плейлисты','Jam-комната','Настройки','fav','recent','local','Мой плейлист','Создать плейлист']){
+  assert.ok(ctx.side.innerHTML.includes(label),'Missing sidebar item: '+label)
+ }
+ assert.doesNotMatch(ctx.side.innerHTML,/NaN/)
+ assert.equal(await resolveYoutubeAudio('../../etc/passwd'),null)
+ assert.equal(await resolveYoutubeAudio('short'),null)
+})

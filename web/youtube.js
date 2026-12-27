@@ -55,8 +55,28 @@ function dismissVideo(){
  if(!document.getElementById('videoDock'))return
  resolveJob++;starting=false;playNote.hidden=true;closeOnline();draw()
 }
+async function tryDirectYouTubeAudio(i,t,valid){
+ if(typeof fetch!=='function'||typeof audio==='undefined'||!t?.ref)return false
+ try{
+  const r=await fetch('/api/yt-audio?id='+encodeURIComponent(t.ref),{signal:AbortSignal.timeout(17000)})
+  if(!r.headers?.get?.('content-type')?.includes('json'))return false
+  const data=await r.json()
+  if(!valid()||!data?.ok||!data.url)return false
+  activeFile={url:data.url,ytDirect:true}
+  loadedAudio=i
+  if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
+  const fail=()=>{if(valid()&&activeFile?.ytDirect){activeFile=null;closeOnline();retryRecording(i,t)}}
+  audio.onerror=fail
+  clockTimer=setTimeout(fail,12000)
+  audio.src=data.url
+  await audio.play()
+  return true
+ }catch{return false}
+}
 async function playYouTube(i,t,token){
  const valid=()=>token===playerSeq&&i===id
+ if(await tryDirectYouTubeAudio(i,t,valid))return
+ if(!valid())return
  const dock=document.createElement('section')
  dock.id='videoDock'
  dock.innerHTML='<div class="videoBar"><a href="'+esc(original(t))+'" target="_blank" rel="noopener noreferrer">YouTube ↗</a>'+btn('x','Закрыть видео','dismissVideo()')+'</div><div id="videoFrame"></div>'

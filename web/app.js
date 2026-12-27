@@ -180,25 +180,27 @@ function draw(){
  if(page!=='words'&&typeof stopWordLoop==='function')stopWordLoop()
 renderAvatar()
 
-side.innerHTML='<button class="brand" title="esll // music" aria-label="esll // music" onclick="go(&quot;home&quot;)">'+BRAND_MARK+'</button>'
- +'<div class="railGroup">'
- +nav('home')
- +btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))
- +btn('search','Поиск','findTracks()','nav')
-btn('library','Плейлисты','library()','nav')+
-(typeof partyState==='object'?btn('radio','Jam-комната','openParty()','nav '+(partyState?.code?'active':'')):'')+
-btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':''))+
-'</div>'+
-'<div class="line"></div>'+
-'<div class="railTiles">'+
-nav('fav')+
-nav('recent')+
-nav('local')+
-state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+playlistArt(n,i)+'</button>').join('')+
-btn('plus','Создать плейлист','createList()','nav addTile')+
- +'</div>'
- +'<div class="railSpacer"></div>'
- +'<button class="avatar railAvatar" onclick="profile()" title="Профиль" aria-label="Профиль">А</button>'
+side.innerHTML=[
+ '<button class="brand" title="esll // music" aria-label="esll // music" onclick="go(&quot;home&quot;)">',BRAND_MARK,'</button>',
+ '<div class="railGroup">',
+ nav('home'),
+ btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':'')),
+ btn('search','Поиск','findTracks()','nav'),
+ btn('library','Плейлисты','library()','nav'),
+ typeof partyState==='object'?btn('radio','Jam-комната','openParty()','nav '+(partyState?.code?'active':'')):'',
+ btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':'')),
+ '</div>',
+ '<div class="line"></div>',
+ '<div class="railTiles">',
+ nav('fav'),
+ nav('recent'),
+ nav('local'),
+ ...state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+playlistArt(n,i)+'</button>'),
+ btn('plus','Создать плейлист','createList()','nav addTile'),
+ '</div>',
+ '<div class="railSpacer"></div>',
+ '<button class="avatar railAvatar" onclick="profile()" title="Профиль" aria-label="Профиль">А</button>'
+].join('')
 renderAvatar();syncNavArrows();if(typeof updateFxButton==='function')updateFxButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist()

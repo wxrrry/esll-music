@@ -326,6 +326,7 @@ function remoteSeek(){
 }
 function syncVolume(){remote?.setVolume?.(audio.muted?0:audio.volume*100)}
 function sourceCredit(i){
+ if(i===id&&activeFile?.ytDirect)return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(tracks[i].match||tracks[i]))+'">YouTube · Аудио</a>'
  if(i===id&&activeFile)return '<small class="sourceCredit">Мои файлы</small>'
  const t=resolved(i)
  if(audiusTrack(t))return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(t.link)+'">Audius</a>'
