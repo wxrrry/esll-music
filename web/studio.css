@@ -5,13 +5,8 @@ body.adaptive:not(.expanded) footer{background-image:linear-gradient(105deg,rgb(
 body.adaptive dialog{background-image:radial-gradient(ellipse at 100% 0%,rgb(var(--album) / .12),transparent 60%)}
 body.adaptive .hero{background-color:rgb(var(--album) / .08)}
 body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in srgb,var(--banner,#cb244b) 47%,#141416),transparent 78%),#131316}
-.studioMenu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0 24px}
-#pop .studioMenu .nav{display:flex;align-items:flex-start;justify-content:space-between;flex-direction:column;min-height:84px;gap:12px;padding:14px;background:#ffffff09;border:1px solid #ffffff0b;border-radius:14px;font-size:14px;text-align:left;white-space:normal;height:auto}
-#pop .studioMenu .nav:hover,#pop .nav:hover{background:#ffffff14}
-#pop .studioMenu svg{color:var(--red);width:20px;height:20px}
-.studioOption,.spread,.remoteKeys,.compat{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.studioOption{padding:14px 0;border-bottom:1px solid #ffffff14;font-size:15px}
-.studioOption input{width:19px;height:19px;accent-color:var(--red)}
+#pop .nav:hover{background:#ffffff14}
+.spread,.remoteKeys,.compat{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .explore{display:block;width:100%;margin:12px 0;accent-color:var(--red)}
 .wrapped{padding:24px;margin:18px 0;border-radius:18px;background:radial-gradient(ellipse at 95% 0,#ff3b5f,transparent 65%),linear-gradient(150deg,#6b1224,#170d1d)}
 .wrapped strong{display:block;font-size:clamp(35px,6vw,58px);letter-spacing:-.06em;line-height:1.2;margin:14px 0}
@@ -59,7 +54,7 @@ html[data-desktop] body.miniWindow footer{display:flex!important;position:fixed;
 html[data-desktop] .miniWindow #song{display:flex;flex:1;min-width:0;width:auto}
 html[data-desktop] .miniWindow .control{flex:none;width:auto}
 html[data-desktop] .miniWindow #song>button,html[data-desktop] .miniWindow #buttons button:is(:first-child,:last-child){display:none}
-@media(max-width:520px){.studioMenu{gap:6px}#pop .studioMenu .nav{padding:11px;min-height:79px;font-size:13px}.wrapped{padding:18px}.compat{align-items:flex-start;flex-direction:column}}
+@media(max-width:520px){.wrapped{padding:18px}.compat{align-items:flex-start;flex-direction:column}}
 
 
 #pop:has(.waveTune)>.title{flex-wrap:nowrap}
@@ -73,3 +68,68 @@ html[data-desktop] .miniWindow #song>button,html[data-desktop] .miniWindow #butt
 #pop:has(.waveTune)>.title button{flex:none}
 #pop:has(.partyBox) .chips{gap:4px}
 #pop:has(.partyBox) .chips button{padding:7px 9px}
+/* Studio uses its own button geometry independent of the sidebar and dialog inputs. */
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup){width:min(506px,94vw);padding:22px;max-height:92dvh;background-color:#151517;scrollbar-width:thin}
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup)>.title{flex-flow:row nowrap;justify-content:space-between;align-items:center;margin:0 0 18px;gap:8px}
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup)>.title h2{margin:0;font:700 clamp(18px,4.7vw,22px)/1.22 Inter,sans-serif;letter-spacing:-.04em}
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup)>.title button{display:grid;place-items:center;flex:none;width:34px;height:34px;padding:0;border-radius:50%;background:#ffffff0b;color:#bbb}
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup)>.title button:hover{background:#ffffff1a;color:white}
+.studioMenu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.studioAction,.studioBack,.deviceAction,.studioTimer button,.studioColors button,.remoteKeys button{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;min-width:0;border:1px solid transparent;border-radius:12px;font:600 14px/1.26 Inter,sans-serif;letter-spacing:-.02em;color:#fafafa;cursor:pointer}
+.studioAction{display:grid;grid-template-columns:34px minmax(0,1fr) 14px;min-height:68px;padding:10px 11px;background:#ffffff09;border-color:#ffffff0b;text-align:left}
+.studioAction:last-child:nth-child(odd){grid-column:1/-1}
+.studioAction span{display:grid;place-items:center;width:34px;height:34px;color:#ff5366;background:#ff354916;border-radius:10px}
+.studioAction span svg{width:19px;height:19px;stroke-width:2}
+.studioAction b{font:inherit;white-space:normal;overflow-wrap:anywhere}
+.studioAction .studioArrow{width:14px;height:14px;color:#85858e}
+.studioAction:hover,.studioBack:hover,.remoteKeys button:hover{background:#ffffff12;border-color:#ffffff1c}
+.studioAction:hover .studioArrow{color:#fff}
+.sleepLabel,.studioPrefs h3,.deviceSetup h3{display:flex;gap:8px;align-items:center;font:650 15px/1.35 Inter,sans-serif;letter-spacing:-.025em;color:#f7f7fa;margin:20px 0 10px}
+.sleepLabel svg,.studioBack svg{height:16px;width:16px}
+.sleepLabel small{margin:0 0 0 auto;color:#ff7384;font:500 12px/1.2 Inter,sans-serif}
+.studioTimer,.studioColors{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.studioTimer{background:#09090b80;border:1px solid #ffffff0b;padding:4px;border-radius:14px}
+.studioTimer button{min-height:38px;padding:0;font-size:13px;border-radius:10px;color:#aaaab1;white-space:nowrap}
+.studioTimer button:hover{background:#ffffff0d;color:white}
+.studioTimer button[aria-pressed=true]{background:var(--red);color:#fff}
+.studioTimer button:first-child[aria-pressed=true]{background:#343437}
+.studioBack{display:inline-flex;font-size:13px;min-height:34px;padding:0 12px 0 7px;background:#ffffff09;color:#ccc;border-radius:18px;gap:3px}
+.studioGroup{background:#ffffff07;border:1px solid #ffffff0c;border-radius:14px;overflow:hidden}
+#pop .studioOption{width:100%;height:auto;margin:0;background:transparent;border:0;border-radius:0;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;padding:9px 14px;cursor:pointer;font:500 14px/1.35 Inter,sans-serif;color:#e3e3e8}
+#pop .studioOption+.studioOption{border-top:1px solid #ffffff0c}
+#pop .studioOption:hover{background:#ffffff07}
+#pop .studioOption input{display:block;position:relative;appearance:none;flex:none;width:40px;height:24px;padding:0;margin:0;border:0;border-radius:24px;background:#424248;cursor:pointer}
+#pop .studioOption input:checked{background:var(--red)}
+.studioOption input::before{content:"";position:absolute;inset:3px auto auto 3px;width:18px;height:18px;background:white;border-radius:100%;box-shadow:0 1px 3px #0005}
+.studioOption input:checked::before{transform:translateX(16px)}
+.studioColors{gap:10px;padding:3px}
+.studioColors button{height:40px;background:var(--swatch);border-radius:11px}
+.studioColors button svg{width:18px;height:18px;stroke-width:3;opacity:0}
+.studioColors button[aria-pressed=true] svg{opacity:1}
+.studioColors button[aria-pressed=true]{box-shadow:0 0 0 2px #151517,0 0 0 4px var(--swatch)}
+.studioPrefs p,.deviceSetup p{margin:8px 0 14px;color:#aaaab1;font:400 13px/1.5 Inter,sans-serif}
+.deviceSetup{margin-top:14px}
+.deviceAction{min-height:44px;background:var(--red);color:white;width:100%;padding:0 15px}
+.deviceAction svg{width:18px;height:18px}
+.deviceAction.disconnect{background:#ff354914;color:#ff7584}
+.deviceSetup .remoteKeys button{width:44px;height:44px;border-radius:50%;padding:0}
+.deviceSetup .remoteKeys button:nth-child(2){background:var(--red);width:52px;height:52px}
+#pop .deviceSetup input[type=range]{width:60%;padding:0;margin:0}
+.pairForm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+#pop .pairForm input{min-width:0;height:44px;margin:0;padding:0 12px;border:1px solid #ffffff19;border-radius:12px;color:#fff;background:#ffffff09;font-size:14px}
+.pairForm .deviceAction{background:#ffffff13;border-color:#ffffff10}
+.deviceAction:hover,.studioColors button:hover{filter:brightness(1.16)}
+#pop:has(.studioMenu,.studioPrefs,.deviceSetup) :is(button,input):focus-visible{outline:2px solid #ff8190;outline-offset:2px}
+@media(prefers-reduced-motion:no-preference){
+ .studioAction,.studioOption input,.studioOption input::before,.studioTimer button,.deviceAction,.studioColors button{transition:background .16s,transform .16s,border-color .16s,filter .16s}
+ :is(.studioAction,.deviceAction,.studioTimer button,.studioColors button):active{transform:scale(.97)}
+}
+@media(max-width:500px){
+ #pop:has(.studioMenu,.studioPrefs,.deviceSetup){padding:16px}
+ .studioMenu{grid-template-columns:minmax(0,1fr);gap:6px}
+ .studioAction{min-height:52px;padding:8px 12px;gap:12px}
+ .studioTimer button{font-size:clamp(10px,3vw,12px);min-height:40px}
+ #pop .studioOption{padding-inline:11px}
+ .pairForm{grid-template-columns:1fr}
+ .studioColors{gap:8px}
+}

@@ -1654,3 +1654,20 @@ test('Кроссфейд подмешивает только локальный 
  ctx.audio.currentTime=98;ctx.handleCrossfadeTail()
  assert.equal(runInNewContext('overlap',ctx),null)
 })
+
+test('Студия показывает доступные кнопки, выбранный таймер и цвет баннера',()=>{
+ const ctx={tracks:[],id:-1,tempoMap:{},desktopMode:true,sleepAt:0,ic:()=>'',state:{banner:'#7850ed'},modal:(title,html)=>{ctx.html=html},setSleep:n=>{ctx.sleepChoice=n;ctx.sleepAt=n?Date.now()+n*60000:0},pop:{querySelector:()=>null}}
+ runInNewContext(readFileSync('web/controls.js','utf8'),ctx)
+ ctx.studioPanel()
+ assert.equal((ctx.html.match(/class="studioAction"/g)||[]).length,7)
+ ctx.desktopMode=false
+ ctx.chooseSleep(15)
+ assert.match(ctx.html,/aria-pressed="true" aria-label="15 минут"/)
+ assert.doesNotMatch(ctx.html,/toggleMini/)
+ ctx.chooseSleep(0)
+ assert.match(ctx.html,/aria-pressed="true" aria-label="Отключить таймер"/)
+ ctx.customStudio()
+ assert.equal((ctx.html.match(/role="switch"/g)||[]).length,9)
+ assert.equal((ctx.html.match(/aria-pressed="true"/g)||[]).length,1)
+ assert.match(ctx.html,/aria-label="Фиолетовый" aria-pressed="true"/)
+})

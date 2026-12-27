@@ -1,4 +1,4 @@
-let previousPage='home',wordId=-1,lines=[],wordJob=0,activeLine=-1,menuQueue=[],artistTracks=[],artistName='',artistStatus='',artistJob=0,resolveJob=0,sleepTimer,sleepAt=0,lastTrack=-1
+let previousPage='home',wordId=-1,lines=[],wordJob=0,activeLine=-1,menuQueue=[],artistTracks=[],artistName='',artistStatus='',artistJob=0,resolveJob=0,sleepTimer,sleepChoice=0,sleepAt=0,lastTrack=-1
 function initFeatures(){
  applyAppearance()
  document.body.classList.toggle('compact',!!state.compact)
@@ -691,7 +691,7 @@ async function lyrics(i){
 }
 function setAccent(value){state.accent=value;save();applyAppearance();draw()}
 function setSleep(minutes){
- clearTimeout(sleepTimer);sleepAt=0
- if(minutes){sleepAt=Date.now()+minutes*60000;sleepTimer=setTimeout(()=>{if(isPlaying())toggle();sleepAt=0;notice('Таймер сна завершён')},minutes*60000)}
+ clearTimeout(sleepTimer);sleepChoice=minutes;sleepAt=0
+ if(minutes){sleepAt=Date.now()+minutes*60000;sleepTimer=setTimeout(()=>{if(isPlaying())toggle();sleepAt=0;if(pop.open&&mode==='studio')studioPanel();notice('Таймер сна завершён')},minutes*60000)}
  draw()
 }

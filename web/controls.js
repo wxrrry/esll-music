@@ -1,16 +1,37 @@
 let meterTrack=-1,peaks=[],beatTimes=[],lastPulse=0,baseLevel=0,mini=false,themeTrack='',lyricsJob=0
 function studioPanel(){
  const bpm=tempoMap[tracks[id]?.key]
- const row=(icon,title,action)=>'<button class="nav" onclick="'+action+'">'+ic(icon)+title+'</button>'
- modal('esll // music','<div class="studioMenu">'+
- row('chart-no-axes-column','Итоги прослушиваний','openWrapped()')+row('smartphone','ESLL Connect','openConnect()')+row('users','Друзья и сообщения','socialHub()')+row('radio','Jam','openParty()')+row('sliders-horizontal','Звук'+(bpm?' · '+bpm+' BPM':''),'openAudioFx()')+
- (desktopMode?row('picture-in-picture-2','Мини-плеер поверх окон','toggleMini()'):'')+row('palette','Оформление и главная','customStudio()')+
- '</div><h3>Таймер сна'+(sleepAt?' · '+Math.max(1,Math.ceil((sleepAt-Date.now())/60000))+' мин':'')+'</h3><div class="chips">'+[15,30,45,60,0].map(n=>'<button onclick="setSleep('+n+');studioPanel()">'+(n?n+' мин':'Выкл')+'</button>').join('')+'</div>')
+ const row=(icon,title,action)=>'<button type="button" class="studioAction" onclick="'+action+'"><span>'+ic(icon)+'</span><b>'+title+'</b>'+ic('chevron-right','studioArrow')+'</button>'
+ const remaining=sleepAt>Date.now()?Math.ceil((sleepAt-Date.now())/60000):0
+ const timer=[0,15,30,45,60].map(n=>'<button type="button" aria-pressed="'+(n===(remaining?sleepChoice:0))+'" aria-label="'+(n?n+' минут':'Отключить таймер')+'" onclick="chooseSleep('+n+')">'+(n?n+' мин':'Выкл')+'</button>').join('')
+ modal('Студия и устройства','<div class="studioMenu">'+
+ row('smartphone','ESLL Connect','openConnect()')+
+ (desktopMode?row('picture-in-picture-2','Мини-плеер','toggleMini()'):'')+
+ row('palette','Оформление','customStudio()')+
+ row('sliders-horizontal','Звук'+(bpm?' · '+bpm+' BPM':''),'openAudioFx()')+
+ row('radio','Jam','openParty()')+row('users','Друзья и сообщения','socialHub()')+
+ row('chart-no-axes-column','Итоги прослушиваний','openWrapped()')+
+ '</div><div class="sleepLabel">'+ic('moon')+'Таймер сна<small aria-live="polite">'+(remaining?'Осталось '+remaining+' мин':'')+'</small></div><div class="studioTimer" role="group" aria-label="Таймер сна">'+timer+'</div>','studio')
+}
+function chooseSleep(n){
+ setSleep(n)
+ studioPanel()
+ pop.querySelector('.studioTimer [aria-pressed=true]')?.focus({preventScroll:true})
+}
+function studioBack(){
+ return '<button type="button" class="studioBack" onclick="studioPanel()">'+ic('chevron-left')+'Студия</button>'
+}
+function selectBanner(button){
+ state.banner=button.dataset.color
+ for(const el of button.parentElement.children)el.setAttribute('aria-pressed',String(el===button))
+ save();draw();publishMyProfileCard(true)
 }
 function customStudio(){
  const opts=[['onlineStatus','Показывать статус в профиле',false],['adaptive','Цвета обложки',true],['motionArt','Движение обложки',true],['showPeaks','Аудиоволна на перемотке',true],['homeMix','Ваши миксы',true],['homeRelease','Новинки',true],['homeMood','Жанры',true],['homeAlbums','Альбомы',true],['homeRecent','История',true]]
- modal('Мой интерфейс',opts.map(([k,label,def])=>'<label class="studioOption">'+label+'<input type="checkbox" data-key="'+k+'" '+((state[k]??def)?'checked':'')+' onchange="state[this.dataset.key]=this.checked;themeTrack=String(Math.random());save();if(this.dataset.key===&quot;onlineStatus&quot;)publishMyProfileCard(true);draw()"></label>').join('')+
- '<h3>Баннер профиля</h3><div class="chips">'+['#cb244b','#7850ed','#0b9187','#c85311','#2456bf'].map(c=>'<button aria-label="Цвет '+c+'" style="background:'+c+';width:48px;height:34px" data-color="'+c+'" onclick="state.banner=this.dataset.color;save();draw();publishMyProfileCard(true)"></button>').join('')+'</div><p>Цвет баннера виден в карточке профиля.</p>')
+ const toggles=rows=>'<div class="studioGroup">'+rows.map(([k,label,def])=>'<label class="studioOption"><span>'+label+'</span><input type="checkbox" role="switch" data-key="'+k+'" '+((state[k]??def)?'checked':'')+' onchange="state[this.dataset.key]=this.checked;themeTrack=String(Math.random());save();if(this.dataset.key===&quot;onlineStatus&quot;)publishMyProfileCard(true);draw()"></label>').join('')+'</div>'
+ const colors=[['#cb244b','Малиновый'],['#7850ed','Фиолетовый'],['#0b9187','Бирюзовый'],['#c85311','Оранжевый'],['#2456bf','Синий']]
+ const palette=colors.map(([c,title])=>'<button type="button" title="'+title+'" aria-label="'+title+'" aria-pressed="'+((state.banner||colors[0][0])===c)+'" style="--swatch:'+c+'" data-color="'+c+'" onclick="selectBanner(this)">'+ic('check')+'</button>').join('')
+ modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,4))+'<h3>Главная</h3>'+toggles(opts.slice(4))+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
 }
 function toggleMini(){
  if(!desktopMode)return
