@@ -217,7 +217,7 @@ const rm=repeatMode()
 buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
-icons()}
+icons();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
 function shiftCards(d){offset=(offset+d+waveIds.length)%waveIds.length;draw()}
 function selectTrack(i){start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){

@@ -5,5 +5,5 @@
     "test": "node --test test.mjs",
     "build": "node build.mjs"
   },
-  "version": "0.7.2"
+  "version": "0.7.3"
 }

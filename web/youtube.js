@@ -20,6 +20,37 @@ function endYouTube(){
  dock.remove()
  document.body.classList.remove('videoMode')
 }
+function syncVideoSlot(){
+ const dock=document.getElementById?.('videoDock')
+ if(!dock||!dock.style)return
+ const slot=typeof page!=='undefined'&&page==='settings'&&typeof settingsPane!=='undefined'&&settingsPane==='player'
+  ?document.getElementById('ytPlayerSlot')
+  :null
+ if(slot&&slot.getBoundingClientRect){
+  const r=slot.getBoundingClientRect()
+  if(r.width>40&&r.height>40){
+   dock.classList?.add?.('inSettingsSlot')
+   dock.style.left=Math.round(r.left)+'px'
+   dock.style.top=Math.round(r.top)+'px'
+   dock.style.width=Math.round(r.width)+'px'
+   dock.style.height=Math.round(r.height)+'px'
+   dock.style.bottom='auto'
+   dock.style.right='auto'
+   return
+  }
+ }
+ dock.classList?.remove?.('inSettingsSlot')
+ dock.style.left=''
+ dock.style.top=''
+ dock.style.width=''
+ dock.style.height=''
+ dock.style.bottom=''
+ dock.style.right=''
+}
+if(typeof window!=='undefined'&&window.addEventListener){
+ window.addEventListener('resize',syncVideoSlot)
+ window.addEventListener('load',()=>{const v=document.getElementById('view');if(v)v.addEventListener('scroll',syncVideoSlot,{passive:true})})
+}
 function dismissVideo(){
  if(!document.getElementById('videoDock'))return
  resolveJob++;starting=false;playNote.hidden=true;closeOnline();draw()
@@ -31,6 +62,7 @@ async function playYouTube(i,t,token){
  dock.innerHTML='<div class="videoBar"><a href="'+esc(original(t))+'" target="_blank" rel="noopener noreferrer">YouTube ↗</a>'+btn('x','Закрыть видео','dismissVideo()')+'</div><div id="videoFrame"></div>'
  document.body.append(dock)
  document.body.classList.add('videoMode')
+ syncVideoSlot()
  draw()
  const fail=(reason)=>{
   if(!valid())return
