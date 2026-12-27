@@ -45,8 +45,10 @@ export function mergeResults(groups,q){
  const ranked=groups.flatMap((rows,k)=>rows.map((t,i)=>{
   const title=normalize(t.name||''),artist=normalize(t.artist||'')
   const words=new Set((title+' '+artist).split(' '))
-  const hit=parts.filter(w=>words.has(w)||w.length>=3&&[...words].some(x=>x.startsWith(w))).length/parts.length
-  const rank=hit*8+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
+  const exact=parts.filter(w=>words.has(w)).length
+  const joined=artist.replaceAll(' ','')===parts.join('')
+  const hit=joined?1:parts.filter(w=>words.has(w)||w.length>=3&&[...words].some(x=>x.startsWith(w))).length/parts.length
+  const rank=hit*8+3*exact/parts.length+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
   return {t,rank,k,i,hit}
  }))
  ranked.sort((a,b)=>b.hit-a.hit||b.rank-a.rank||a.k-b.k)

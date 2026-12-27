@@ -85,13 +85,14 @@ export function identify(value){
   const video=host==='youtu.be'?path.slice(1):u.searchParams.get('v')
   if(video&&/^[\w-]{11}$/.test(video))return ['video',video]
  }
+ if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?track\/([a-zA-Z0-9]{22})$/)))return ['sp',m[1],true]
  if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?playlist\/([a-zA-Z0-9]{22})$/)))return ['sp',m[1]]
  if(host==='deezer.com'&&(m=path.match(/^(?:\/[a-z]{2})?\/playlist\/(\d+)$/)))return ['dz',m[1]]
  if(host==='music.apple.com'&&/^\/[a-z]{2}\/playlist\/(?:[^/]+\/)?pl\.[\w.-]+$/.test(path))return ['ap',path]
  throw Error('Вставьте полную ссылку на открытый плейлист. Короткие ссылки нужно сначала открыть в браузере.')
 }
 function record(source,ref,name,artist,d){return {source,key:source+':'+ref,name,artist,d:Math.round(d||0)}}
-async function loadList(source,ref){
+async function loadList(source,ref,single){
  if(source==='yt')return youtube(ref,true)
  if(source==='sc')return soundcloud(ref,true)
  if(source==='video'){
@@ -103,8 +104,14 @@ async function loadList(source,ref){
   return {title:j.title,items:(j.tracks?.data||[]).map(t=>({...record('dz',t.id,t.title,t.artist.name,t.duration),cover:t.album?.cover_medium,link:t.link})),partial:j.nb_tracks>j.tracks?.data?.length}
  }
  if(source==='sp'){
-  const html=await (await request('https://open.spotify.com/embed/playlist/'+ref)).text()
+  const html=await (await request('https://open.spotify.com/embed/'+(single?'track/':'playlist/')+ref)).text()
   const e=JSON.parse(html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1]||'{}').props?.pageProps?.state?.data?.entity
+  if(single){
+   if(!e?.title||!e.artists?.length||e.id!==ref)throw Error('Spotify не вернул данные трека')
+   const artist=e.artists.map(a=>a.name).join(', ')
+   const cover=e.visualIdentity?.image?.find(x=>x.maxWidth>=300)?.url||e.visualIdentity?.image?.[0]?.url
+   return {title:e.title,items:[{...record('sp',ref,e.title,artist,e.duration/1000),link:'https://open.spotify.com/track/'+ref,cover}]}
+  }
   return {title:e?.name,items:(e?.trackList||[]).map(t=>record('sp',t.uri,t.title,t.subtitle,t.duration/1000)),partial:true}
  }
  const html=await (await request('https://music.apple.com'+ref)).text()
@@ -115,8 +122,8 @@ async function loadList(source,ref){
  return {title:schema.name||'Apple Music',items:unique(items),partial:items.length<schema.numTracks}
 }
 export async function playlist(value){
- const [src,ref]=identify(value)
- const result=await cached(src+':list:'+ref,()=>loadList(src,ref))
+ const [src,ref,single]=identify(value)
+ const result=await cached(src+(single?':track:':':list:')+ref,()=>loadList(src,ref,single))
  if(!result.items.length)throw Error('Нет доступных треков. Проверьте ссылку и публичность плейлиста.')
  return {...result,source:names[src]||'YouTube',items:unique(result.items)}
 }
@@ -200,7 +207,11 @@ async function sourceSearch(src,q,env){
    case 'ya':return yandex(q)
    case 'dz':return deezerSearch(q)
    case 'au':return audius(q)
-   case 'video':return youtube(q,false,true).catch(()=>publicVideos(q))
+   case 'video':{
+    const term=/^[а-яё]+$/i.test(q)?'песня '+q:q
+    if(env.DB)return publicVideos(term).catch(()=>youtube(q,false,true))
+    return youtube(q,false,true).catch(()=>publicVideos(term))
+   }
    default:return youtube(q)
   }
  })

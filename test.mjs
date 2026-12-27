@@ -251,3 +251,21 @@ test('Spotify и SoundCloud возвращают метаданные из API, 
   assert.doesNotMatch(JSON.stringify(data),/private-token|hidden/)
  }
 })
+
+test('Публичная ссылка на отдельную запись Spotify работает без ключей',async t=>{
+ const id='1234567890123456789012',url='https://open.spotify.com/intl-de/track/'+id+'?si=test'
+ const track={id,title:'Джин',artists:[{name:'CUPSIZE'}],duration:35000}
+ t.mock.method(globalThis,'fetch',async u=>{
+  assert.equal(u,'https://open.spotify.com/embed/track/'+id)
+  return new Response('<script id="__NEXT_DATA__">'+JSON.stringify({props:{pageProps:{state:{data:{entity:track}}}}})+'</script>')
+ })
+ const {playlist}=await import('./catalog.mjs')
+ const r=await playlist(url)
+ assert.equal(r.items[0].artist,'CUPSIZE')
+ assert.equal(r.items[0].source,'sp')
+ assert.equal(r.items[0].d,35)
+})
+test('Точное слово в названии выше частичного совпадения',()=>{
+ const rows=[{key:'a',name:'Джингл',artist:'А'},{key:'b',name:'CUPSIZE — джин (demo)',artist:'Б',video:true}]
+ assert.equal(mergeResults([rows],'джин')[0].key,'b')
+})

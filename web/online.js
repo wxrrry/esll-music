@@ -22,7 +22,7 @@ async function callApi(route,params,signal=AbortSignal.timeout(32000)){
 }
 function remember(t){
  const old=tracks.findIndex(x=>x.key===t.key)
- if(old!==-1){const orig=tracks[old];if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
+ if(old!==-1){const orig=tracks[old];if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
 let exactSelection=-1
@@ -75,7 +75,7 @@ async function runSearch(explicit=true){
  const sources=state.audioOnly?['sc','sp','au','ya']:['sc','sp','video','au','ya','yt']
  const fetchSource=src=>{
   const task=new AbortController(),abort=()=>task.abort()
-  const timer=setTimeout(abort,src==='dz'?2800:6500)
+  const timer=setTimeout(abort,src==='dz'?2800:src==='video'?9500:6500)
   signal.addEventListener('abort',abort,{once:true})
   return callApi('search',{q,src},task.signal).finally(()=>{clearTimeout(timer);signal.removeEventListener('abort',abort)})
  }
@@ -159,7 +159,7 @@ function finderKey(e){
 function openAlbum(i){preview('https://music.youtube.com/browse/'+tracks[i].albumRef)}
 function importBox(){hideFinder();
  pendingImport=null
- modal('Импорт музыки','<p>Публичные плейлисты Spotify, Apple Music, Deezer, SoundCloud и YouTube. Также можно вставить ссылку на трек SoundCloud или YouTube.</p><form class="importform" onsubmit="event.preventDefault();preview(this.link.value.trim())"><input type="url" required autofocus name="link" placeholder="https://…" maxlength="1000"><button class="cta">Получить треки</button></form>')
+ modal('Импорт музыки','<p>Публичные плейлисты Spotify, Apple Music, Deezer, SoundCloud и YouTube. Также можно вставить ссылку на трек Spotify, SoundCloud или YouTube.</p><form class="importform" onsubmit="event.preventDefault();preview(this.link.value.trim())"><input type="url" required autofocus name="link" placeholder="https://…" maxlength="1000"><button class="cta">Получить треки</button></form>')
 }
 async function preview(q){
  hideFinder();const token=++searchSeq;pendingImport=null
@@ -169,7 +169,7 @@ async function preview(q){
   if(!pop.open||mode!=='import'||token!==searchSeq)return
   pendingImport=data
   const n=data.items.length
-  modal('Импорт музыки','<b>'+esc(data.title)+'</b><p>'+esc(data.source)+' · Получено треков: '+n+'</p>'+(data.partial?'<p class="warn">Источник может показывать только часть плейлиста.</p>':'')+(!data.items[0].ref?'<p>После сохранения плеер автоматически подберёт записи.</p>':'')+'<ol class="preview">'+data.items.map(t=>{const i=remember(t);return '<li>'+art(i)+info(i)+'</li>'}).join('')+'</ol><div class="actions"><button class="cta" onclick="commitList()">Сохранить</button>'+(data.items[0].ref?'<button onclick="listenPreview()">Слушать</button>':'')+'</div>','import')
+  modal('Импорт музыки','<b>'+esc(data.title)+'</b><p>'+esc(data.source)+' · Получено треков: '+n+'</p>'+(data.partial?'<p class="warn">Источник может показывать только часть плейлиста.</p>':'')+(!data.items[0].ref?'<p>После сохранения плеер автоматически подберёт записи.</p>':'')+'<ol class="preview">'+data.items.map(t=>{const i=remember(t);return '<li>'+art(i)+info(i)+'</li>'}).join('')+'</ol><div class="actions"><button class="cta" onclick="commitList()">Сохранить</button>'+(data.items[0].ref||n===1?'<button onclick="listenPreview()">Слушать</button>':'')+'</div>','import')
  }catch(e){if(pop.open&&mode==='import'&&token===searchSeq)modal('Импорт','<p>'+esc(e.message)+'</p><br><button class="cta" onclick="importBox()">Другая ссылка</button>')}
 }
 function listenPreview(){const ids=pendingImport.items.map(remember);pop.close();start(ids[0],ids)}
