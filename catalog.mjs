@@ -87,6 +87,7 @@ export function identify(value){
  }
  if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?track\/([a-zA-Z0-9]{22})$/)))return ['sp',m[1],true]
  if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?playlist\/([a-zA-Z0-9]{22})$/)))return ['sp',m[1]]
+ if(host==='open.spotify.com'&&(m=path.match(/^(?:\/intl-[a-z]+)?\/(?:embed\/)?artist\/([a-zA-Z0-9]{22})$/)))return ['sp-artist',m[1]]
  if(host==='deezer.com'&&(m=path.match(/^(?:\/[a-z]{2})?\/playlist\/(\d+)$/)))return ['dz',m[1]]
  if(host==='music.apple.com'&&/^\/[a-z]{2}\/playlist\/(?:[^/]+\/)?pl\.[\w.-]+$/.test(path))return ['ap',path]
  throw Error('Вставьте полную ссылку на открытый плейлист. Короткие ссылки нужно сначала открыть в браузере.')
@@ -239,6 +240,17 @@ export async function api(request,env=localEnv){
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
   if(u.pathname==='/api/releases')return Response.json(await cached('releases',fetchFridayReleases))
+  if(u.pathname==='/api/artists'){
+   if(q.length<2)return Response.json({artists:[]})
+   return Response.json(await cached('artists:'+q.toLowerCase(),()=>searchArtists(q,env)))
+  }
+  if(u.pathname==='/api/artist'){
+   const id=(u.searchParams.get('id')||'').slice(0,64)
+   const source=(u.searchParams.get('source')||'dz').slice(0,16)
+   const name=(u.searchParams.get('name')||'').slice(0,160)
+   if(!id&&!name)throw Error('Не указан исполнитель')
+   return Response.json(await cached('artist:'+JSON.stringify([source,id,name.toLowerCase()]),()=>loadArtistProfile({id,source,name},env)))
+  }
   if(u.pathname==='/api/search')return Response.json(await search(q,src,env))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
   if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices))
@@ -294,7 +306,7 @@ export function shapeReleases(albumsRaw=[],tracksRaw=[],now=new Date()){
 }
 export async function fetchFridayReleases(){
  const get=async url=>{
-  const r=await fetch(url,{headers:{'User-Agent':'esll-music/0.6.2'},signal:AbortSignal.timeout(5000)})
+  const r=await fetch(url,{headers:{'User-Agent':'esll-music/0.8.0'},signal:AbortSignal.timeout(5000)})
   if(!r.ok)return []
   const data=await r.json()
   return data?.feed?.results||[]
@@ -304,6 +316,146 @@ export async function fetchFridayReleases(){
   get('https://rss.marketingtools.apple.com/api/v2/ru/music/most-played/50/songs.json').catch(()=>[])
  ])
  return shapeReleases(albums,tracks)
+}
+async function spotifyToken(credentials){
+ const {id,secret}=credentials
+ let token=serviceTokens.get('sp')
+ if(!token||token.id!==id||token.until<Date.now()){
+  const r=await request('https://accounts.spotify.com/api/token',{method:'POST',headers:{Authorization:'Basic '+btoa(id+':'+secret),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials'})
+  const data=await r.json()
+  if(!data.access_token)throw Error('Spotify не выдал токен')
+  token={id,value:data.access_token,until:Date.now()+1000*(Number(data.expires_in||3600)-90)}
+  serviceTokens.set('sp',token)
+ }
+ return token.value
+}
+export async function searchArtists(q,env=localEnv){
+ const query=String(q||'').trim().slice(0,120)
+ if(query.length<2)return {artists:[]}
+ const creds=configured(env,'sp')
+ if(creds){
+  try{
+   const tok=await spotifyToken(creds)
+   const r=await request('https://api.spotify.com/v1/search?'+new URLSearchParams({q:query,type:'artist',limit:6}),{headers:{Authorization:'Bearer '+tok}})
+   const data=await r.json()
+   const artists=(data.artists?.items||[]).filter(a=>a?.id&&a?.name).map(a=>({
+    id:a.id,
+    source:'sp',
+    name:a.name,
+    image:a.images?.[0]?.url||'',
+    fans:Number(a.followers?.total)||0,
+    genres:(a.genres||[]).slice(0,3),
+    url:'https://open.spotify.com/artist/'+a.id,
+    spotifyUrl:'https://open.spotify.com/artist/'+a.id
+   }))
+   if(artists.length)return {artists}
+  }catch{}
+ }
+ try{
+  const r=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:query,limit:6}))
+  const data=await r.json()
+  const artists=(data.data||[]).filter(a=>a?.id&&a?.name).map(a=>({
+   id:String(a.id),
+   source:'dz',
+   name:a.name,
+   image:a.picture_xl||a.picture_big||a.picture_medium||'',
+   fans:Number(a.nb_fan)||0,
+   genres:[],
+   url:a.link||'https://open.spotify.com/search/'+encodeURIComponent(a.name),
+   spotifyUrl:'https://open.spotify.com/search/'+encodeURIComponent(a.name)
+  }))
+  return {artists}
+ }catch{return {artists:[]}}
+}
+export async function loadArtistProfile({id='',source='dz',name=''}={},env=localEnv){
+ let artist=null,tracks=[],albums=[]
+ if(source==='sp'&&/^[a-zA-Z0-9]{22}$/.test(String(id))){
+  const html=await (await request('https://open.spotify.com/embed/artist/'+id)).text()
+  const e=JSON.parse(html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1]||'{}').props?.pageProps?.state?.data?.entity
+  if(e?.name){
+   const imgs=e.visualIdentity?.image||[]
+   const img=imgs.sort((a,b)=>(b.maxWidth||0)-(a.maxWidth||0))[0]?.url||''
+   artist={
+    id,
+    source:'sp',
+    name:e.name,
+    image:img,
+    fans:0,
+    genres:[],
+    url:'https://open.spotify.com/artist/'+id,
+    spotifyUrl:'https://open.spotify.com/artist/'+id
+   }
+   tracks=(e.trackList||[]).map(t=>({
+    ...record('sp',String(t.uri||t.title).replace(/^spotify:track:/,''),t.title,t.subtitle||e.name,(t.duration||0)/1000),
+    cover:img,
+    link:t.uri?.startsWith('spotify:track:')?'https://open.spotify.com/track/'+t.uri.slice(14):''
+   }))
+   name=e.name
+  }
+ }
+ let dzId=source==='dz'&&/^\d+$/.test(String(id))?String(id):''
+ if(!dzId&&name){
+  try{
+   const sr=await request('https://api.deezer.com/search/artist?'+new URLSearchParams({q:name,limit:1}))
+   const sd=await sr.json()
+   if(sd.data?.[0]?.id)dzId=String(sd.data[0].id)
+  }catch{}
+ }
+ if(dzId){
+  const [infoRes,topRes,albRes]=await Promise.allSettled([
+   request('https://api.deezer.com/artist/'+dzId).then(r=>r.json()),
+   request('https://api.deezer.com/artist/'+dzId+'/top?limit=15').then(r=>r.json()),
+   request('https://api.deezer.com/artist/'+dzId+'/albums?limit=10').then(r=>r.json())
+  ])
+  const info=infoRes.status==='fulfilled'?infoRes.value:null
+  if(!artist&&info?.name){
+   artist={
+    id:dzId,
+    source:'dz',
+    name:info.name,
+    image:info.picture_xl||info.picture_big||info.picture_medium||'',
+    fans:Number(info.nb_fan)||0,
+    genres:[],
+    url:info.link||'https://open.spotify.com/search/'+encodeURIComponent(info.name),
+    spotifyUrl:'https://open.spotify.com/search/'+encodeURIComponent(info.name)
+   }
+  }else if(artist&&info){
+   if(!artist.fans)artist.fans=Number(info.nb_fan)||0
+   if(!artist.image)artist.image=info.picture_xl||info.picture_big||info.picture_medium||''
+  }
+  if(!tracks.length&&topRes.status==='fulfilled'){
+   tracks=(topRes.value?.data||[]).filter(t=>t?.title).map(t=>({
+    ...record('dz',String(t.id),t.title,t.artist?.name||artist?.name||name,t.duration),
+    album:t.album?.title||'',
+    cover:t.album?.cover_big||t.album?.cover_medium||artist?.image||'',
+    clip:t.id,
+    link:t.link||''
+   }))
+  }
+  if(albRes.status==='fulfilled'){
+   albums=(albRes.value?.data||[]).filter(a=>a?.title).map(a=>({
+    id:String(a.id),
+    title:a.title,
+    cover:a.cover_big||a.cover_medium||'',
+    year:String(a.release_date||'').slice(0,4),
+    type:a.record_type||'album',
+    link:a.link||''
+   }))
+  }
+ }
+ if(!artist){
+  artist={
+   id:id||name,
+   source,
+   name:name||'Исполнитель',
+   image:'',
+   fans:0,
+   genres:[],
+   url:'https://open.spotify.com/search/'+encodeURIComponent(name||''),
+   spotifyUrl:'https://open.spotify.com/search/'+encodeURIComponent(name||'')
+  }
+ }
+ return {artist,tracks:unique(tracks),albums}
 }
 function requestLyrics(artist,q){return request('https://lrclib.net/api/get?'+new URLSearchParams({artist_name:artist,track_name:q}),{headers:{'User-Agent':'esll-music/1.0'}})}
 const scPath=/^\/[\w-]+(?:\/[\w-]+)?$/

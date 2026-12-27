@@ -490,3 +490,26 @@ test('Боковая панель рендерит все разделы без 
  assert.equal(await resolveYoutubeAudio('../../etc/passwd'),null)
  assert.equal(await resolveYoutubeAudio('short'),null)
 })
+
+import {searchArtists,loadArtistProfile} from './catalog.mjs'
+test('Поиск исполнителей и загрузка карточки артиста из Spotify embed',async t=>{
+ assert.equal(identify('https://open.spotify.com/artist/1Xyo4u8uXC1ZmMpatF05PJ')[0],'sp-artist')
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(url.includes('open.spotify.com/embed/artist/')){
+   const entity={name:'The Weeknd',visualIdentity:{image:[{url:'https://i.scdn.co/image/big',maxWidth:640}]},trackList:[{uri:'spotify:track:0VjIjW4GlUZAMYd2vXMi3b',title:'Blinding Lights',subtitle:'The Weeknd',duration:200000}]}
+   return new Response('<script id="__NEXT_DATA__">'+JSON.stringify({props:{pageProps:{state:{data:{entity}}}}})+'</script>')
+  }
+  if(url.includes('/search/artist'))return Response.json({data:[{id:12345,name:'MACAN',nb_fan:62000,picture_big:'https://cdn-images.dzcdn.net/macan.jpg',link:'https://www.deezer.com/artist/12345'}]})
+  if(url.includes('/albums'))return Response.json({data:[{id:99,title:'I AM 2',release_date:'2026-12-18',cover_big:'https://cdn-images.dzcdn.net/a.jpg',record_type:'album'}]})
+  if(url.includes('/top'))return Response.json({data:[]})
+  return Response.json({id:12345,name:'MACAN',nb_fan:62000,picture_big:'https://cdn-images.dzcdn.net/macan.jpg'})
+ })
+ const list=await searchArtists('MACAN',{})
+ assert.equal(list.artists[0].name,'MACAN')
+ assert.equal(list.artists[0].fans,62000)
+ const profile=await loadArtistProfile({id:'1Xyo4u8uXC1ZmMpatF05PJ',source:'sp',name:'The Weeknd'},{})
+ assert.equal(profile.artist.name,'The Weeknd')
+ assert.equal(profile.artist.source,'sp')
+ assert.equal(profile.tracks[0].name,'Blinding Lights')
+ assert.equal(profile.albums[0].title,'I AM 2')
+})

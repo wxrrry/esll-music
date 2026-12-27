@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "esll-music"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "rusqlite",
  "serde_json",

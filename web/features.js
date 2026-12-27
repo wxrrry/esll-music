@@ -92,26 +92,64 @@ function exportList(){
  const text=ids.map(i=>tracks[i].artist+' — '+tracks[i].name+(resolved(i)?' '+original(resolved(i)):'')).join('\n')
  const a=document.createElement('a');a.download=title+'.txt';a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
-async function artistPage(i,radio=false){
- const t=tracks[i],token=++artistJob
- artistName=t.artist;artistStatus='Ищем записи…';artistTracks=[i];go('artist')
+let artistProfile=null,artistAlbums=[]
+async function openArtistCard(artistObj,radio=false){
+ const token=++artistJob
+ artistProfile={
+  id:artistObj.id||'',
+  source:artistObj.source||'dz',
+  name:artistObj.name||'Исполнитель',
+  image:artistObj.image||'',
+  fans:Number(artistObj.fans)||0,
+  spotifyUrl:artistObj.spotifyUrl||('https://open.spotify.com/search/'+encodeURIComponent(artistObj.name||''))
+ }
+ artistName=artistProfile.name
+ artistStatus='Загружаем карточку исполнителя…'
+ artistTracks=[];artistAlbums=[]
+ go('artist')
  try{
-  const {items}=await callApi('search',{q:artistName.slice(0,160),src:'match'})
+  const data=await callApi('artist',{id:artistProfile.id,source:artistProfile.source,name:artistProfile.name})
   if(token!==artistJob||page!=='artist')return
-  const {similarity}=await import("./matching.js")
-  const picked=items.filter(x=>similarity(x.artist,artistName)>.34||x.name.toLowerCase().includes(artistName.toLowerCase()))
-  artistTracks=Array.from(new Set([i,...picked.map(remember)]))
-  artistStatus=picked.length?'':'Другие треки не найдены'
-  if(radio&&artistTracks.length>1){
-   const pool=artistTracks.slice(1).sort(()=>Math.random()-.5)
+  if(data.artist)artistProfile={...artistProfile,...data.artist}
+  artistName=artistProfile.name
+  artistTracks=(data.tracks||[]).map(remember)
+  artistAlbums=data.albums||[]
+  artistStatus=artistTracks.length?'':'Треки исполнителя не найдены'
+  if(radio&&artistTracks.length){
+   const pool=[...artistTracks].sort(()=>Math.random()-.5)
    start(pool[0],pool,true)
   }
- }catch{artistStatus='Каталог недоступен'}
+ }catch{
+  if(token!==artistJob)return
+  artistStatus='Не удалось загрузить профиль исполнителя'
+ }
  if(page==='artist')draw()
 }
+function playArtistAlbum(title){
+ const q=(artistName+' '+title).trim()
+ query.value=q;showFinder();runSearch(true)
+}
+async function artistPage(i,radio=false){
+ const t=tracks[i]
+ if(!t)return
+ return openArtistCard({id:'',source:'dz',name:t.artist,image:artUrl(t)},radio)
+}
 function renderArtist(){
- const albums=[...new Map(artistTracks.filter(i=>tracks[i].albumRef).map(i=>[tracks[i].albumRef,i])).values()]
- view.innerHTML='<div class="title"><h2>'+esc(artistName)+'</h2>'+btn('play','Слушать','selectTrack(shown[0])','round')+'</div><div class="chips">'+albums.map(i=>'<button onclick="openAlbum('+i+')">'+ic('disc')+esc(tracks[i].album||tracks[i].name)+'</button>').join('')+'</div><p>'+esc(artistStatus)+'</p>'+rows(artistTracks)
+ const p=artistProfile||{name:artistName,image:'',fans:0,source:'dz',spotifyUrl:''}
+ const fansLabel=p.fans?(p.fans>=1000000?(p.fans/1000000).toFixed(1)+'M слушателей':p.fans>=1000?Math.round(p.fans/1000)+'K слушателей':p.fans+' слушателей'):''
+ const hero='<div class="artistHero">'
+  +(p.image?'<div class="artistHeroBg" style="background-image:url('+esc(JSON.stringify(p.image))+')"></div>':'')
+  +'<div class="artistPortrait">'+(p.image?'<img referrerpolicy="no-referrer" src="'+esc(p.image)+'" alt="">':ic('user-round'))+'</div>'
+  +'<div class="artistMeta">'
+  +'<span class="artistBadge">'+(p.source==='sp'?'SPOTIFY ARTIST':'ИСПОЛНИТЕЛЬ')+'</span>'
+  +'<h1>'+esc(p.name||artistName)+'</h1>'
+  +(fansLabel?'<small>'+esc(fansLabel)+'</small>':'')
+  +'<div class="actions">'
+  +(artistTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="openArtistCard(artistProfile,true)">'+ic('radio')+'Радио</button>':'')
+  +(p.spotifyUrl?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(p.spotifyUrl)+'">Spotify ↗</a>':'')
+  +'</div></div></div>'
+ const albHtml=artistAlbums.length?'<div class="title"><h2>Альбомы <em>и релизы</em></h2></div><div class="cards artistAlbums">'+artistAlbums.slice(0,10).map(a=>'<button class="card real" onclick="playArtistAlbum(&quot;'+esc(a.title)+'&quot;)">'+(a.cover?'<img loading="lazy" referrerpolicy="no-referrer" class="art" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+'<b>'+esc(a.title)+'</b><small>'+esc(a.year||(a.type==='single'?'Сингл':'Альбом'))+'</small></button>').join('')+'</div>':''
+ view.innerHTML=hero+'<div class="title"><h2>Популярные <em>треки</em></h2></div>'+(artistStatus?'<p style="color:var(--sub)">'+esc(artistStatus)+'</p>':'')+rows(artistTracks)+albHtml
 }
 let wordsHtml='',wordSource='',geniusUrl='',directGenius=false,lastWordTime=0,lastWordStamp=0,wordRaf=0
 function parseSyncedLines(raw,duration=0){

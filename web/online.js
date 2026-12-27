@@ -25,7 +25,7 @@ function remember(t){
  if(old!==-1){const orig=tracks[old];if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
-let exactSelection=-1
+let exactSelection=-1,foundArtists=[]
 let historyItems=JSON.parse(localStorage.esllHistory||'[]'),resultIds=[],focusIndex=-1,yaMissing=false,regionBlock=false
 function storeHistory(){
  localStorage.esllHistory=JSON.stringify(historyItems.filter(h=>h.file==null).slice(0,20))
@@ -57,7 +57,7 @@ function hideFinder(){if(results.hidden)return;
  results.hidden=veil.hidden=true;document.body.classList.remove('finding');query.blur()
 }
 function typeSearch(){
- showFinder();cancelSearch();found=[];searchStatus='';yaMissing=false;spotifySetup=false;focusIndex=-1
+ showFinder();cancelSearch();found=[];foundArtists=[];searchStatus='';yaMissing=false;spotifySetup=false;focusIndex=-1
  const q=query.value.trim()
  if(q.length>1&&!/^https?:/.test(q)){searchStatus='Ищем музыку…';debounce=setTimeout(()=>runSearch(false),300)}
  renderResults()
@@ -65,6 +65,8 @@ function typeSearch(){
 async function runSearch(explicit=true){
  clearTimeout(debounce)
  const q=query.value.trim()
+ const spArtistMatch=q.match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z]+\/)?artist\/([a-zA-Z0-9]{22})/)
+ if(spArtistMatch){hideFinder();return openArtistCard({id:spArtistMatch[1],source:'sp',name:'Spotify'})}
  if(/^https?:/.test(q)){hideFinder();return preview(q)}
  showFinder()
  if(explicit&&q.length>=2)addHistory(q)
@@ -73,6 +75,11 @@ async function runSearch(explicit=true){
  const controller=activeSearch=new AbortController()
  const signal=controller.signal
  const sources=state.audioOnly?['sc','sp','au','ya']:['sc','sp','video','au','ya','yt']
+ callApi('artists',{q},signal).then(res=>{
+  if(signal.aborted)return
+  foundArtists=res?.artists||[]
+  if(foundArtists.length)renderResults()
+ }).catch(()=>{})
  const fetchSource=src=>{
   const task=new AbortController(),abort=()=>task.abort()
   const timer=setTimeout(abort,src==='dz'?2800:src==='video'?9500:6500)
@@ -141,9 +148,22 @@ function renderResults(){
  }else{
   const local=tracks.map((_,i)=>i).filter(i=>!tracks[i].source&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(q))
   resultIds=[...local,...found]
-  results.innerHTML=(searchStatus?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
+  const artistHtml=foundArtists.length?'<div class="artistStripHead"><b>Исполнители</b></div><div class="artistStrip">'+foundArtists.map((a,k)=>'<button class="artistChip" onclick="pickFoundArtist('+k+')">'+(a.image?'<img loading="lazy" referrerpolicy="no-referrer" src="'+esc(a.image)+'" alt="">':'<span class="artistFallback">'+ic('user-round')+'</span>')+'<span class="cut"><b>'+esc(a.name)+'</b><small>'+(a.source==='sp'?'Spotify':'Исполнитель')+(a.fans?' · '+formatFans(a.fans):'')+'</small></span></button>').join('')+'</div>':''
+  results.innerHTML=artistHtml+(searchStatus?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
  }
  icons()
+}
+function formatFans(n){
+ if(!n)return ''
+ if(n>=1000000)return (n/1000000).toFixed(1).replace(/\.0$/,'')+'M'
+ if(n>=1000)return Math.round(n/1000)+'K'
+ return String(n)
+}
+function pickFoundArtist(k){
+ const a=foundArtists[k]
+ if(!a)return
+ hideFinder()
+ openArtistCard(a)
 }
 function finderKey(e){
  if(e.key==='Escape'){e.preventDefault();hideFinder();return}

@@ -670,6 +670,31 @@ dialog:has(.fxSection){
 }
 #videoDock.inSettingsSlot .videoBar{height:34px;padding:0 10px;background:#121216}
 #videoDock.inSettingsSlot #videoFrame{width:100%;height:calc(100% - 34px)}
+
+/* v0.8.0 Spotify Artist Search & Artist Card */
+.artistStripHead{padding:6px 10px 4px;color:#b4b4c0;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.artistStrip{display:flex;gap:8px;overflow-x:auto;padding:4px 8px 12px;border-bottom:1px solid #ffffff12;margin-bottom:6px;scrollbar-width:thin}
+.artistChip{display:flex;align-items:center;gap:10px;padding:7px 12px 7px 7px;border-radius:999px;background:#ffffff0a;border:1px solid #ffffff10;min-width:0;flex:none;text-align:left;max-width:220px}
+.artistChip:hover{background:#ffffff16;border-color:color-mix(in srgb,var(--red) 45%,transparent);color:#fff}
+.artistChip img,.artistFallback{width:38px;height:38px;border-radius:50%;object-fit:cover;flex:none;display:grid;place-items:center;background:#26242c;color:#c8c8d4}
+.artistChip b{font-size:13.5px;color:#fff}
+.artistChip small{font-size:11.5px;color:#9e9eaa;margin-top:1px}
+.artistHero{position:relative;display:flex;align-items:center;gap:26px;padding:34px 28px;margin:0 -28px 10px;overflow:hidden;isolation:isolate;background:#121116;border-bottom:1px solid #ffffff0d}
+.artistHeroBg{position:absolute;inset:-24px;background-size:cover;background-position:center;filter:blur(42px) brightness(.42) saturate(1.4);z-index:-1}
+.artistPortrait{width:clamp(112px,14vw,176px);height:clamp(112px,14vw,176px);border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;background:#24222b;border:3px solid #ffffff24;box-shadow:0 16px 40px #000a}
+.artistPortrait img{width:100%;height:100%;object-fit:cover}
+.artistPortrait svg{width:46%;height:46%;color:#a8a8b6}
+.artistMeta{min-width:0}
+.artistBadge{display:inline-block;font:800 10.5px/1 Inter,Arial,sans-serif;letter-spacing:.12em;color:#1db954;background:#1db9541f;border:1px solid #1db95444;padding:5px 9px;border-radius:999px;margin-bottom:10px}
+.artistMeta h1{font:800 clamp(28px,4vw,54px)/1.05 Unbounded,Inter,Arial,sans-serif;letter-spacing:-.045em;margin:0 0 6px;color:#fff}
+.artistMeta small{color:#d2d0da;font-size:13.5px}
+.artistMeta .actions{margin-top:18px;gap:10px;flex-wrap:wrap}
+.artistRadioBtn{width:auto!important;padding:0 16px!important;height:40px;border-radius:10px}
+.artistSpLink{height:40px;padding:0 14px;border-radius:10px;background:#ffffff14;border:1px solid #ffffff1a;font-size:13.5px;width:auto}
+.artistSpLink:hover{background:#1db9542a;border-color:#1db95466;color:#fff}
+.artistAlbums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+@media(max-width:1120px){.artistAlbums{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:820px){.artistHero{flex-direction:column;text-align:center;margin-inline:-16px;padding:24px 16px}.artistMeta .actions{justify-content:center}.artistAlbums{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:821px){
  body.videoMode{--side:68px}
  body.videoMode aside{bottom:var(--foot);gap:6px;padding:8px 0 12px;align-items:center}
