@@ -2,6 +2,7 @@ import {presence} from './presence.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
+import {listOffline,saveOffline,removeOffline,getOfflineFile} from './offline.mjs'
 const database=openDB()
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
@@ -24,6 +25,7 @@ createServer(async(req,res)=>{
     album:String(m.album||'').slice(0,128),
     source:String(m.source||'').slice(0,48),
     playing:!!m.playing,
+    showPaused:!!m.showPaused,
     position:Math.max(0,Math.min(86400,Number(m.position)||0)),
     duration:Math.max(0,Math.min(86400,Number(m.duration)||0)),
     discordId:String(m.discordId||''),
@@ -50,6 +52,36 @@ createServer(async(req,res)=>{
    for await(const part of req){body+=part;if(body.length>2000){res.writeHead(413);return res.end()}}
    const payload=JSON.parse(body||'{}')
    result=Response.json(await downloadAndInstall(payload.downloadUrl,payload.releaseUrl))
+  }else if(url.pathname==='/api/offline'){
+   result=Response.json({items:listOffline()})
+  }else if(url.pathname==='/api/offline/save'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   let body=''
+   for await(const part of req){body+=part;if(body.length>8000){res.writeHead(413);return res.end()}}
+   try{result=Response.json({item:await saveOffline(JSON.parse(body||'{}'))})}
+   catch(e){result=Response.json({error:e.message||'Ошибка сохранения'},{status:422})}
+  }else if(url.pathname==='/api/offline/remove'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   let body=''
+   for await(const part of req){body+=part;if(body.length>500){res.writeHead(413);return res.end()}}
+   const {id}=JSON.parse(body||'{}')
+   result=Response.json({removed:removeOffline(id)})
+  }else if(url.pathname.startsWith('/api/offline/file/')){
+   const fileId=url.pathname.slice('/api/offline/file/'.length)
+   const found=getOfflineFile(fileId)
+   if(!found){res.writeHead(404);return res.end()}
+   const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
+   res.setHeader('Content-Type',found.mime)
+   res.setHeader('Accept-Ranges','bytes')
+   res.setHeader('Cache-Control','private, max-age=3600')
+   if(range){
+    const from=+range[1],to=Math.min(found.size-1,range[2]?+range[2]:found.size-1)
+    if(from>to){res.writeHead(416);return res.end()}
+    res.writeHead(206,{'Content-Range':'bytes '+from+'-'+to+'/'+found.size,'Content-Length':to-from+1})
+    return found.stream({start:from,end:to}).pipe(res)
+   }
+   res.writeHead(200,{'Content-Length':found.size})
+   return found.stream().pipe(res)
   }else if(url.pathname==='/api/resolve'&&process.env.ESLL_ENGINE){
    const engine=async data=>{
     try{

@@ -9,19 +9,36 @@ const EQ_PRESETS={
  acoustic:{name:'Акустика',gains:[2,2,1,0.5,1,1.5,2.5,2,1.5,1]},
  night:{name:'Ночной',gains:[3,2,1,0,-1,0,1,0,-1.5,-2.5]}
 }
-let eqCtx=null,eqSource=null,eqFilters=[],eqFailed=false
+const FX_MODES={
+ normal:{name:'Обычный',speed:1,preserve:true,reverb:0,preset:'flat'},
+ slowed:{name:'Slowed + Reverb',speed:0.85,preserve:false,reverb:0.42,preset:'bass'},
+ nightcore:{name:'Nightcore',speed:1.25,preserve:false,reverb:0.08,preset:'electronic'},
+ speedup:{name:'Speed Up',speed:1.3,preserve:true,reverb:0,preset:'flat'}
+}
+let eqCtx=null,eqSource=null,eqFilters=[],dryGain=null,wetGain=null,convolver=null,analyser=null,analyserData=null,eqFailed=false,fadeTimer=null,userVolumeBeforeFade=null,crossfadeActive=false
+function isCrossfading(){return crossfadeActive}
 
 function clampSpeed(v){
  const n=Number(v)
  if(!Number.isFinite(n))return 1
  return Math.round(Math.min(2,Math.max(0.8,n))*100)/100
 }
+function clampReverb(v){
+ const n=Number(v)
+ if(!Number.isFinite(n))return 0
+ return Math.round(Math.min(0.8,Math.max(0,n))*100)/100
+}
+function clampCrossfade(v){
+ const n=Number(v)
+ if(!Number.isFinite(n))return 0
+ return Math.round(Math.min(10,Math.max(0,n)))
+}
 function getEqGains(){
  if(!Array.isArray(state.eqGains)||state.eqGains.length!==EQ_BANDS.length)return EQ_PRESETS.flat.gains.slice()
  return state.eqGains.map(v=>Math.max(-12,Math.min(12,Number(v)||0)))
 }
 function fxActive(){
- return Math.abs(clampSpeed(state.speed??1)-1)>0.005||!!state.eqEnabled
+ return Math.abs(clampSpeed(state.speed??1)-1)>0.005||clampReverb(state.reverb??0)>0.01||!!state.eqEnabled
 }
 function eqCanProcessUrl(src){
  if(!src)return false
@@ -35,8 +52,22 @@ function eqCanProcessUrl(src){
 }
 function prepareAudioCors(url){
  if(typeof audio==='undefined')return
- if(state.eqEnabled&&eqCanProcessUrl(url))audio.crossOrigin='anonymous'
+ const needGraph=!!state.eqEnabled||clampReverb(state.reverb??0)>0.01||state.reactiveWave!==false
+ if(needGraph&&eqCanProcessUrl(url))audio.crossOrigin='anonymous'
  else if(!eqSource)audio.removeAttribute('crossorigin')
+}
+function createReverbIR(ctx,duration=2.3,decay=2.6){
+ const rate=ctx.sampleRate
+ const len=Math.max(1,Math.floor(rate*duration))
+ const impulse=ctx.createBuffer(2,len,rate)
+ for(let ch=0;ch<2;ch++){
+  const data=impulse.getChannelData(ch)
+  for(let i=0;i<len;i++){
+   const env=Math.pow(1-i/len,decay)
+   data[i]=(Math.random()*2-1)*env
+  }
+ }
+ return impulse
 }
 function applySpeed(){
  const rate=clampSpeed(state.speed??1)
@@ -75,38 +106,118 @@ function ensureEqGraph(){
   })
   let node=eqSource
   for(const f of eqFilters){node.connect(f);node=f}
-  node.connect(eqCtx.destination)
+  dryGain=eqCtx.createGain()
+  wetGain=eqCtx.createGain()
+  convolver=eqCtx.createConvolver()
+  convolver.buffer=createReverbIR(eqCtx)
+  analyser=eqCtx.createAnalyser()
+  analyser.fftSize=128
+  analyser.smoothingTimeConstant=0.82
+  analyserData=new Uint8Array(analyser.frequencyBinCount)
+
+  dryGain.gain.value=1
+  wetGain.gain.value=0
+  node.connect(dryGain)
+  node.connect(convolver)
+  convolver.connect(wetGain)
+  dryGain.connect(analyser)
+  wetGain.connect(analyser)
+  analyser.connect(eqCtx.destination)
   return true
  }catch(e){
-  console.warn('EQ unavailable:',e)
+  console.warn('AudioFX unavailable:',e)
   eqFailed=true
   return false
  }
 }
-function applyEq(){
- const enabled=!!state.eqEnabled
- const gains=getEqGains()
- if(enabled){
-  if(ensureEqGraph()){
-   if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
-   eqFilters.forEach((f,k)=>f.gain.value=gains[k])
-  }
- }else if(eqFilters.length){
-  eqFilters.forEach(f=>f.gain.value=0)
+function applyReverb(){
+ const wet=clampReverb(state.reverb??0)
+ if(wet>0.01&&ensureEqGraph()){
+  if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
+ }
+ if(dryGain&&wetGain){
+  dryGain.gain.value=1-wet*0.35
+  wetGain.gain.value=wet
  }
  updateFxButton()
 }
+function applyEq(){
+ const enabled=!!state.eqEnabled
+ const gains=getEqGains()
+ const needGraph=enabled||clampReverb(state.reverb??0)>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src))
+ if(needGraph&&ensureEqGraph()){
+  if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
+ }
+ if(eqFilters.length){
+  eqFilters.forEach((f,k)=>f.gain.value=enabled?gains[k]:0)
+ }
+ applyReverb()
+ updateFxButton()
+}
+function getAudioEnergy(){
+ if(!analyser||!analyserData||!eqCtx||eqCtx.state!=='running')return null
+ if(typeof isPlaying==='function'&&!isPlaying())return null
+ try{
+  analyser.getByteFrequencyData(analyserData)
+  const n=analyserData.length
+  let bass=0,mid=0,high=0
+  const bEnd=Math.max(1,Math.floor(n*0.18))
+  const mEnd=Math.max(bEnd+1,Math.floor(n*0.55))
+  for(let i=0;i<n;i++){
+   const v=analyserData[i]/255
+   if(i<bEnd)bass+=v
+   else if(i<mEnd)mid+=v
+   else high+=v
+  }
+  bass/=bEnd;mid/=(mEnd-bEnd);high/=(n-mEnd)
+  return {bass,mid,high,level:Math.min(1,bass*0.55+mid*0.35+high*0.1)}
+ }catch{return null}
+}
 function setSpeed(val){
  state.speed=clampSpeed(val)
+ state.fxMode='custom'
  save();applySpeed()
  const lbl=document.getElementById('speedVal')
  if(lbl)lbl.textContent=state.speed.toFixed(2).replace(/\.?0+$/,'')+'×'
  const rng=document.getElementById('speedRange')
  if(rng){rng.value=state.speed;rng.style.setProperty('--v',((state.speed-0.8)/1.2*100)+'%')}
  document.querySelectorAll('.speedChip').forEach(b=>b.classList.toggle('selected',Math.abs(Number(b.dataset.rate)-state.speed)<0.01))
+ document.querySelectorAll('.fxModeChip').forEach(b=>b.classList.remove('selected'))
+}
+function setReverb(val){
+ state.reverb=clampReverb(val)
+ state.fxMode='custom'
+ save();applyReverb()
+ const lbl=document.getElementById('reverbVal')
+ if(lbl)lbl.textContent=Math.round(state.reverb*100)+'%'
+ const rng=document.getElementById('reverbRange')
+ if(rng){rng.value=state.reverb;rng.style.setProperty('--v',(state.reverb/0.8*100)+'%')}
+ document.querySelectorAll('.fxModeChip').forEach(b=>b.classList.remove('selected'))
+}
+function setCrossfade(sec){
+ state.crossfade=clampCrossfade(sec)
+ save()
+ if(pop.open&&mode==='audiofx')openAudioFx()
+ else if(typeof page!=='undefined'&&page==='settings')draw()
+}
+function setFxMode(key){
+ const m=FX_MODES[key]
+ if(!m)return
+ state.fxMode=key
+ state.speed=m.speed
+ state.preservesPitch=m.preserve
+ state.reverb=m.reverb
+ if(m.preset&&EQ_PRESETS[m.preset]){
+  state.eqPreset=m.preset
+  state.eqGains=EQ_PRESETS[m.preset].gains.slice()
+  state.eqEnabled=m.preset!=='flat'
+ }
+ save();applySpeed();applyEq()
+ if(pop.open&&mode==='audiofx')openAudioFx()
 }
 function togglePreservePitch(){
  state.preservesPitch=state.preservesPitch===false
+ state.fxMode='custom'
  save();applySpeed()
  if(pop.open&&mode==='audiofx')openAudioFx()
 }
@@ -136,7 +247,9 @@ function applyEqPreset(key){
  if(pop.open&&mode==='audiofx')openAudioFx()
 }
 function resetAudioFx(){
+ state.fxMode='normal'
  state.speed=1
+ state.reverb=0
  state.preservesPitch=true
  state.eqPreset='flat'
  state.eqGains=EQ_PRESETS.flat.gains.slice()
@@ -144,40 +257,88 @@ function resetAudioFx(){
  save();applySpeed();applyEq()
  if(pop.open&&mode==='audiofx')openAudioFx()
 }
+function runFadeIn(){
+ const sec=clampCrossfade(state.crossfade??0)
+ if(!sec||typeof audio==='undefined')return
+ clearInterval(fadeTimer)
+ const target=Math.max(0,Math.min(1,Number(localStorage.volume??.7)))
+ if(audio.muted||target<=0)return
+ userVolumeBeforeFade=target
+ crossfadeActive=true
+ audio.volume=0
+ const startAt=Date.now(),durMs=Math.min(sec,4)*1000
+ fadeTimer=setInterval(()=>{
+  const p=Math.min(1,(Date.now()-startAt)/durMs)
+  if(audio.paused||p>=1){
+   clearInterval(fadeTimer);fadeTimer=null
+   audio.volume=userVolumeBeforeFade??target
+   userVolumeBeforeFade=null
+   crossfadeActive=false
+   return
+  }
+  audio.volume=target*p
+ },60)
+}
+function handleCrossfadeTail(){
+ const sec=clampCrossfade(state.crossfade??0)
+ if(!sec||fadeTimer||typeof audio==='undefined'||!audio.duration||audio.paused)return
+ const left=audio.duration-audio.currentTime
+ if(left>0&&left<=sec){
+  const base=Number(localStorage.volume??.7)
+  crossfadeActive=true
+  audio.volume=Math.max(0,base*(left/sec))
+ }else if(crossfadeActive){
+  crossfadeActive=false
+ }
+}
 function updateFxButton(){
  const b=document.getElementById('fxBtn')
  if(!b)return
  const active=fxActive()
  b.classList.toggle('on',active)
  const speed=clampSpeed(state.speed??1)
- b.title=active?('Скорость '+speed+'×'+(state.eqEnabled?' · EQ':'')):'Скорость и эквалайзер'
+ const rev=Math.round(clampReverb(state.reverb??0)*100)
+ b.title=active?('Скорость '+speed+'×'+(rev?' · Реверб '+rev+'%':'')+(state.eqEnabled?' · EQ':'')):'Скорость, реверб и эквалайзер'
 }
 function eqStatusNote(){
- if(!state.eqEnabled)return 'Включите эквалайзер для настройки частот.'
- if(id>=0&&tracks[id]?.source&&!usingAudio())return 'Для встроенного плеера SoundCloud/YouTube доступна только скорость; эквалайзер работает для локальных файлов и Audius.'
+ if(!state.eqEnabled&&clampReverb(state.reverb??0)<=0.01)return 'Включите эквалайзер, ревербератор или выберите готовый режим (Slowed + Reverb / Nightcore).'
+ if(id>=0&&tracks[id]?.source&&!usingAudio())return 'Для встроенного плеера SoundCloud/YouTube доступна только скорость; реверб, EQ и живая волна работают для локальных файлов, офлайна и Audius.'
  if(eqFailed)return 'Браузер ограничил обработку звука для текущего источника.'
  const src=audio.currentSrc||audio.src
- if(src&&!eqCanProcessUrl(src))return 'Этот внешний поток не поддерживает Web Audio EQ (локальные файлы и Audius работают).'
- return '10-полосный эквалайзер активен.'
+ if(src&&!eqCanProcessUrl(src))return 'Этот внешний поток не поддерживает Web Audio обработку (локальные файлы, офлайн и Audius работают).'
+ return 'Web Audio обработка и живой анализатор частот активны.'
 }
 function openAudioFx(){
  const speed=clampSpeed(state.speed??1)
+ const rev=clampReverb(state.reverb??0)
+ const cf=clampCrossfade(state.crossfade??0)
  const preserve=state.preservesPitch!==false
  const enabled=!!state.eqEnabled
  const gains=getEqGains()
  const preset=state.eqPreset||'flat'
+ const curMode=state.fxMode||''
+ const modeChips=Object.entries(FX_MODES).map(([k,m])=>'<button type="button" class="fxModeChip '+(curMode===k?'selected':'')+'" onclick="setFxMode(&quot;'+k+'&quot;)">'+m.name+'</button>').join('')
  const speedChips=[0.8,1,1.25,1.5,2].map(r=>'<button type="button" class="speedChip '+(Math.abs(speed-r)<0.01?'selected':'')+'" data-rate="'+r+'" onclick="setSpeed('+r+')">'+r+'×</button>').join('')
+ const cfChips=[0,2,4,6,8,10].map(s=>'<button type="button" class="'+(cf===s?'selected':'')+'" onclick="setCrossfade('+s+')">'+(s?s+'с':'Выкл')+'</button>').join('')
  const presetChips=Object.entries(EQ_PRESETS).map(([k,p])=>'<button type="button" class="eqPreset '+(preset===k&&enabled?'selected':'')+'" onclick="applyEqPreset(&quot;'+k+'&quot;)">'+p.name+'</button>').join('')
  const bands=EQ_BANDS.map((freq,k)=>{
   const g=gains[k]
   return '<div class="eqBand"><span class="eqDb" id="eqVal'+k+'">'+(g>0?'+':'')+Math.round(g)+'</span><div class="eqTrack"><input type="range" min="-12" max="12" step="0.5" value="'+g+'" aria-label="'+EQ_LABELS[k]+' Гц" oninput="setEqBand('+k+',this.value)"></div><small>'+EQ_LABELS[k]+'</small></div>'
  }).join('')
  const html='<div class="fxSection">'
+  +'<div class="fxHead"><b>Режимы звучания</b></div>'
+  +'<div class="chips">'+modeChips+'</div>'
+  +'</div>'
+  +'<div class="fxSection">'
   +'<div class="fxHead"><b>Скорость воспроизведения</b><span class="fxBadge" id="speedVal">'+speed.toFixed(2).replace(/\.?0+$/,'')+'×</span></div>'
   +'<input type="range" id="speedRange" min="0.8" max="2" step="0.05" value="'+speed+'" style="--v:'+((speed-0.8)/1.2*100)+'%" aria-label="Скорость трека" oninput="setSpeed(this.value)">'
   +'<div class="fxLimits"><span>0.8×</span><span>1.0×</span><span>2.0×</span></div>'
   +'<div class="chips">'+speedChips+'</div>'
   +'<div class="fxToggle"><span>Сохранять тональность</span><button type="button" class="switch '+(preserve?'checked':'')+'" role="switch" aria-checked="'+preserve+'" onclick="togglePreservePitch()"><i></i></button></div>'
+  +'<div class="fxHead" style="margin-top:14px"><b>Реверберация (Reverb)</b><span class="fxBadge" id="reverbVal">'+Math.round(rev*100)+'%</span></div>'
+  +'<input type="range" id="reverbRange" min="0" max="0.8" step="0.02" value="'+rev+'" style="--v:'+(rev/0.8*100)+'%" aria-label="Реверберация" oninput="setReverb(this.value)">'
+  +'<div class="fxHead" style="margin-top:14px"><b>Кроссфейд переходов</b></div>'
+  +'<div class="chips">'+cfChips+'</div>'
   +'</div>'
   +'<div class="fxSection">'
   +'<div class="fxHead"><b>Эквалайзер</b><button type="button" class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Включить эквалайзер" aria-checked="'+enabled+'" onclick="toggleEq()"><i></i></button></div>'
@@ -186,12 +347,18 @@ function openAudioFx(){
   +'<small class="fxNote">'+esc(eqStatusNote())+'</small>'
   +'</div>'
   +'<div class="fxFooter"><button type="button" onclick="resetAudioFx()">'+ic('rotate-ccw')+'Сбросить</button><button type="button" class="cta" onclick="pop.close()">Готово</button></div>'
- modal('Скорость и эквалайзер',html,'audiofx')
+ modal('Звук, скорость и эквалайзер',html,'audiofx')
 }
 function initAudioFx(){
  if(typeof audio!=='undefined'){
   audio.addEventListener('loadedmetadata',applySpeed)
-  audio.addEventListener('play',()=>{applySpeed();if(state.eqEnabled)applyEq()})
+  audio.addEventListener('timeupdate',handleCrossfadeTail)
+  audio.addEventListener('play',()=>{
+   applySpeed()
+   if(state.eqEnabled||clampReverb(state.reverb??0)>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src)))applyEq()
+   runFadeIn()
+  })
+  audio.addEventListener('ended',()=>{if(fadeTimer){clearInterval(fadeTimer);fadeTimer=null}if(userVolumeBeforeFade!==null){audio.volume=userVolumeBeforeFade;userVolumeBeforeFade=null}crossfadeActive=false})
  }
  applySpeed()
  updateFxButton()

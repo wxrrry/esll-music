@@ -25,6 +25,11 @@ function extraTools(i){
  let html='<button class="nav" onclick="like('+i+');pop.close()">'+ic('heart')+(state.fav.includes(i)?'Убрать из избранного':'В избранное')+'</button>'
  if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button><button class="nav" onclick="artistPage('+i+',true)">'+ic('radio')+'Радио по треку</button>'
  if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a><button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться</button>'
+ if(t.key&&typeof offlineEntry==='function'){
+  const off=offlineEntry(t)
+  if(off)html+='<button class="nav" onclick="removeOfflineTrack(&quot;'+esc(off.id)+'&quot;,&quot;'+esc(off.key)+'&quot;)">'+ic('trash-2')+'Удалить из офлайна</button>'
+  else if(target&&(target.source==='au'||target.clip))html+='<button class="nav" onclick="saveOfflineTrack('+i+')">'+ic('download')+'Скачать офлайн</button>'
+ }
  return html
 }
 async function shareTrack(i){

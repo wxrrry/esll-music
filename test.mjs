@@ -309,4 +309,45 @@ test('Discord Application ID задан по умолчанию и скорос�
  assert.equal(ctx.clampSpeed(3.5),2)
  assert.equal(ctx.clampSpeed(1.25),1.25)
  assert.equal(runInNewContext('EQ_BANDS.length',ctx),10)
+ assert.equal(ctx.clampReverb(0.42),0.42)
+ assert.equal(ctx.clampReverb(2),0.8)
+ assert.equal(ctx.clampReverb(-1),0)
+ assert.equal(ctx.clampCrossfade(6),6)
+ assert.equal(ctx.clampCrossfade(25),10)
+ ctx.setFxMode('slowed')
+ assert.equal(ctx.state.speed,0.85)
+ assert.equal(ctx.state.preservesPitch,false)
+ assert.equal(ctx.state.reverb,0.42)
+ ctx.setFxMode('nightcore')
+ assert.equal(ctx.state.speed,1.25)
+ assert.equal(ctx.state.preservesPitch,false)
+})
+
+import {isTrustedAudioUrl,offlineIdForKey,listOffline,removeOffline} from './offline.mjs'
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+test('Офлайн-кэш проверяет URL и управляет списком файлов',()=>{
+ assert.equal(isTrustedAudioUrl('https://api.audius.co/v1/tracks/123/stream'),true)
+ assert.equal(isTrustedAudioUrl('http://127.0.0.1/audio.mp3'),false)
+ assert.equal(isTrustedAudioUrl('https://127.0.0.1/audio.mp3'),false)
+ assert.equal(isTrustedAudioUrl('file:///etc/passwd'),false)
+ const dir=mkdtempSync(join(tmpdir(),'esll-off-'))
+ try{
+  const id=offlineIdForKey('au:123')
+  writeFileSync(join(dir,id+'.bin'),Buffer.alloc(4096))
+  writeFileSync(join(dir,'index.json'),JSON.stringify([{id,key:'au:123',name:'Test',artist:'Artist',size:4096}]))
+  assert.equal(listOffline(dir).length,1)
+  assert.equal(removeOffline(id,dir),true)
+  assert.equal(listOffline(dir).length,0)
+ }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+test('Discord показывает статус на паузе только при showPaused=true',()=>{
+ const pausedHidden=activity({title:'Трек',artist:'Автор',playing:false,showPaused:false})
+ assert.equal(pausedHidden,null)
+ const pausedShown=activity({title:'Трек',artist:'Автор',playing:false,showPaused:true})
+ assert.equal(pausedShown.details,'Трек')
+ assert.match(pausedShown.state,/На паузе/)
+ assert.equal(pausedShown.timestamps,undefined)
 })

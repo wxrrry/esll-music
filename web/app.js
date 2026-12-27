@@ -8,7 +8,95 @@ if(state.version!==2){
  historyItems=historyItems.filter(h=>!h.t||h.t.source);storeHistory()
  state.version=2
 }
-let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false
+let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat=false,mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false,pendingResumeTime=0,lastResumeSave=0
+const offlineMap=new Map()
+async function loadOfflineList(){
+ try{
+  const r=await fetch('/api/offline',{cache:'no-store'})
+  if(!r.headers.get('content-type')?.includes('json'))return
+  const {items}=await r.json()
+  offlineMap.clear()
+  for(const it of (items||[]))offlineMap.set(it.key,it)
+  if(page==='local')draw()
+ }catch{}
+}
+function offlineEntry(t){return t?.key?offlineMap.get(t.key)||null:null}
+function saveResume(force=false){
+ if(id<0||!tracks[id])return
+ const now=Date.now()
+ if(!force&&now-lastResumeSave<3000)return
+ lastResumeSave=now
+ const t=tracks[id]
+ const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*(t.d||0)/1000)
+ const data={
+  track:t.source?t:null,
+  key:t.key||'',
+  queueKeys:queue.map(i=>tracks[i]?.key).filter(Boolean).slice(0,40),
+  time:Math.max(0,Math.floor(pos||0)),
+  mix,shuffle,repeat,savedAt:now
+ }
+ try{localStorage.esllResume=JSON.stringify(data)}catch{}
+}
+function restoreResume(){
+ try{
+  const data=JSON.parse(localStorage.esllResume||'null')
+  if(!data)return
+  shuffle=!!data.shuffle;repeat=!!data.repeat
+  if(data.track?.key){
+   const idx=remember(data.track)
+   id=idx;mix=!!data.mix
+   const q=Array.isArray(data.queueKeys)?data.queueKeys.map(k=>tracks.findIndex(t=>t.key===k)).filter(i=>i>=0):[]
+   queue=q.includes(idx)?q:[idx,...q]
+   if(data.time>3){
+    pendingResumeTime=data.time
+    pos.textContent=time(data.time)
+    if(tracks[idx].d){
+     seek.value=Math.min(1000,Math.round(1000*data.time/tracks[idx].d))
+     seek.style.setProperty('--v',seek.value/10+'%')
+    }
+   }
+   if(state.autoResume)setTimeout(()=>{if(id===idx&&!isPlaying())start(idx,queue,mix)},800)
+  }
+ }catch{}
+}
+function offlineSectionHtml(){
+ const items=[...offlineMap.values()]
+ if(!items.length)return ''
+ const rowsHtml=items.map(it=>'<div class="row offlineRow"><button class="track" onclick="playOfflineItem(&quot;'+esc(it.key)+'&quot;)">'+(it.cover?'<img class="art" src="'+esc(it.cover)+'" alt="">':'<span class="art badge neutral">'+ic('download')+'</span>')+'<span class="cut"><b>'+esc(it.name)+'</b><small>'+esc(it.artist)+' · '+(it.size/(1024*1024)).toFixed(1)+' МБ</small></span></button><span class="sourceTag">Офлайн</span><small>'+(it.d?time(it.d):'—')+'</small>'+btn('trash-2','Удалить из офлайна','removeOfflineTrack(&quot;'+esc(it.id)+'&quot;,&quot;'+esc(it.key)+'&quot;)')+'</div>').join('')
+ return '<div class="title"><h2>Офлайн<em>-кэш</em></h2><small style="color:var(--sub)">'+items.length+' треков</small></div>'+rowsHtml+'<br>'
+}
+function playOfflineItem(key){
+ const it=offlineMap.get(key);if(!it)return
+ let i=tracks.findIndex(t=>t.key===key)
+ if(i===-1)i=tracks.push({key:it.key,name:it.name,artist:it.artist,album:it.album,cover:it.cover,d:it.d,source:'au'})-1
+ start(i,[i])
+}
+async function saveOfflineTrack(i){
+ const t=tracks[i],ver=resolved(i)||t
+ if(!t?.key)return notice('Локальный файл уже на устройстве')
+ const url=audiusTrack(ver)?'https://api.audius.co/v1/tracks/'+ver.ref+'/stream?app_name=esll-music':''
+ if(!url&&!ver.clip)return notice('Офлайн-сохранение доступно для Audius и прямых аудиопотоков')
+ try{
+  notice('Сохраняем трек офлайн…')
+  let audioUrl=url
+  if(!audioUrl&&ver.clip){
+   const d=await loadClip(ver.clip)
+   audioUrl=d?.url||''
+  }
+  const r=await fetch('/api/offline/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:t.key,url:audioUrl,name:t.name,artist:t.artist,album:t.album||'',cover:artUrl(t),d:t.d||0})})
+  const data=await r.json()
+  if(!r.ok||data.error)throw Error(data.error||'Ошибка сохранения')
+  offlineMap.set(data.item.key,data.item)
+  pop.close();draw()
+  notice('Сохранено офлайн · '+(data.item.size/(1024*1024)).toFixed(1)+' МБ')
+ }catch(e){notice(e.message||'Не удалось сохранить офлайн')}
+}
+async function removeOfflineTrack(offId,key){
+ try{
+  await fetch('/api/offline/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:offId})})
+  offlineMap.delete(key);pop.close();draw();notice('Удалено из офлайн-кэша')
+ }catch{notice('Не удалось удалить')}
+}
 const BRAND_MARK='<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M16.2 6.5L10.3 29.5" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/><path d="M25.7 6.5L19.8 29.5" stroke="currentColor" stroke-width="5.2" stroke-linecap="round"/></svg>'
 function syncNavArrows(){
  const b=document.getElementById('navBackBtn'),f=document.getElementById('navFwdBtn')
@@ -77,7 +165,7 @@ else if(page==='wave')view.innerHTML='<div class="title"><h2>Моя волна</
 
 else{
 let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source),queue,search:all.filter(i=>(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
-view.innerHTML='<div class="title"><h2>'+esc(list?list[0]:pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?'<p>Аудио остаётся в этой вкладке. Для поиска обложек используются название и исполнитель. Настроить это можно в разделе «Медиатека».</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
+view.innerHTML='<div class="title"><h2>'+esc(list?list[0]:pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся в этой вкладке. Для поиска обложек используются название и исполнитель. Настроить это можно в разделе «Медиатека».</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)
 buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn('repeat-1','Повтор трека','repeat=!repeat;draw()',repeat?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
@@ -96,6 +184,14 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
+ const cachedOff=offlineEntry(track)
+ if(cachedOff){
+  activeFile={url:'/api/offline/file/'+cachedOff.id,offline:true}
+  starting=false;loadedAudio=i
+  if(typeof prepareAudioCors==='function')prepareAudioCors(activeFile.url)
+  audio.onerror=()=>{if(id===i&&activeFile?.offline){activeFile=null;start(i,ids,w,true)}}
+  audio.src=activeFile.url;playAudio();saveResume(true);draw();return
+ }
  if(!retry&&fromSearch&&playable(track))delete track.match
  if(!retry&&track.source&&!track.match?.manual&&!(fromSearch&&playable(track))){
   activeFile=localVersion(track)
@@ -142,13 +238,21 @@ files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
 query.onfocus=showFinder;query.onclick=showFinder;query.oninput=typeSearch;query.onkeydown=finderKey
 document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.classList.remove('open')})
 document.onkeydown=shortcuts
-audio.onplaying=()=>{if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return;starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();draw()}
-audio.onpause=draw;audio.onended=()=>repeat?playAudio():advanceQueue()
-audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%')}
-seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;if(typeof refreshIntegration==='function')refreshIntegration(true)}
+audio.onplaying=()=>{
+ if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return
+ if(pendingResumeTime>3&&audio.duration&&pendingResumeTime<audio.duration-2){
+  try{audio.currentTime=pendingResumeTime}catch{}
+ }
+ pendingResumeTime=0
+ starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();saveResume(true);draw()
+}
+audio.onpause=()=>{saveResume(true);draw()};audio.onended=()=>repeat?playAudio():advanceQueue()
+audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)}
+seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
-audio.onvolumechange=()=>{localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
-audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();initFeatures();draw();loadWave()
+audio.onvolumechange=()=>{if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
+window.addEventListener('beforeunload',()=>saveResume(true))
+audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList()
 
 let frame=0,lastCanvas
 function animate(now){
@@ -161,27 +265,32 @@ function animate(now){
  frame=now;lastCanvas=c;c.width=Math.round(w*scale);c.height=Math.round(h*scale)
  const g=c.getContext('2d');g.scale(scale,scale)
  const accent=state.accent||'#ff3b4e'
+ const energyData=(state.reactiveWave!==false&&typeof getAudioEnergy==='function')?getAudioEnergy():null
+ const bass=energyData?energyData.bass:0
+ const mid=energyData?energyData.mid:0
+ const beat=energyData?energyData.level:0
+ if(beat>0.01&&page==='words')view.style.setProperty('--beat',(1+beat*0.18).toFixed(3))
  const t=still?0.4:now/(isPlaying()?1400:3000)
  const {sin,cos,sqrt,max,min,PI}=Math
- // Glowing halftone dot-matrix wave background
+ // Glowing halftone dot-matrix wave background (reactive to real frequencies)
  const cols=52,rows=24,cw=w/cols,ch=h/rows
  for(let r=0;r<rows;r++){
   const v=(r+0.5)/rows
   for(let col=0;col<cols;col++){
    const u=(col+0.5)/cols
-   const dx=(u-0.58)/0.42
-   const dy=(v-0.50)/0.42
+   const dx=(u-0.58)/(0.42+bass*0.10)
+   const dy=(v-0.50)/(0.42+bass*0.08)
    const dist=sqrt(dx*dx+dy*dy)
    if(dist>1.12)continue
    const env=max(0,1-dist*dist)
    const w1=0.5+0.5*sin(u*9.5-t*1.25+cos(v*5.2+t*0.75)*1.4)
    const w2=0.5+0.5*cos(u*13.5+v*6.5+t*0.9)
-   const ring=0.5+0.5*sin(dist*10.5-t*1.5)
-   const energy=env*(0.24+0.42*w1+0.18*w2+0.26*ring)
+   const ring=0.5+0.5*sin(dist*10.5-t*1.5-bass*2.2)
+   const energy=env*(0.24+0.42*w1+0.18*w2+0.26*ring+beat*0.55)
    if(energy<0.08)continue
-   const rad=min(cw,ch)*0.40*min(1,energy*1.08)
+   const rad=min(cw,ch)*(0.40+bass*0.12)*min(1.15,energy*1.08)
    g.fillStyle=accent
-   g.globalAlpha=min(0.88,0.14+energy*0.76)
+   g.globalAlpha=min(0.92,0.14+energy*0.76+mid*0.12)
    g.beginPath()
    g.arc(col*cw+cw*0.5,r*ch+ch*0.5,rad,0,PI*2)
    g.fill()
@@ -193,11 +302,11 @@ function animate(now){
   g.beginPath()
   for(let i=0;i<110;i++){
    const x=i/109,a=x*PI*2,env=sin(PI*x)**1.3
-   const y=.5+env*(.24*sin(1.48*a+v*3.4+t)+.13*cos(a*2.25-v*1.5+t*.48)+.11*(v-.5))
-   const r=(.55+1.05*env)*(.78+.28*cos(v*4.8+a+t))*min(1,w/560)
+   const y=.5+env*((.24+bass*.12)*sin(1.48*a+v*3.4+t)+(.13+mid*.08)*cos(a*2.25-v*1.5+t*.48)+.11*(v-.5))
+   const r=(.55+1.05*env+bass*0.65)*(.78+.28*cos(v*4.8+a+t))*min(1,w/560)
    g.moveTo(x*w+r,y*h);g.arc(x*w,y*h,r,0,PI*2)
   }
-  g.fillStyle=accent;g.globalAlpha=.28+.48*v;g.fill()
+  g.fillStyle=accent;g.globalAlpha=min(1,.28+.48*v+beat*.22);g.fill()
  }
 }
 requestAnimationFrame(animate)
