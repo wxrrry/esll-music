@@ -157,7 +157,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'1.8.1'
+ const ver=updateInfo?.current||'1.8.2'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
@@ -183,3 +183,12 @@ window.addEventListener('online',diagnose)
 window.addEventListener('offline',diagnose)
 window.addEventListener('focus',()=>checkUpdates(false))
 window.addEventListener('load',()=>{diagnose();setTimeout(()=>checkUpdates(false),2000);setInterval(()=>checkUpdates(false),10*60*1000)})
+document.addEventListener('click',e=>{
+ if(!desktopMode)return
+ const a=e.target.closest('a[target="_blank"][href]')
+ if(!a||!/^https?:\/\//i.test(a.href))return
+ e.preventDefault()
+ fetch('/api/open-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:a.href})})
+  .then(r=>r.json()).then(d=>{if(!d.ok)window.open(a.href,'_blank','noopener,noreferrer')})
+  .catch(()=>window.open(a.href,'_blank','noopener,noreferrer'))
+})

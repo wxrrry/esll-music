@@ -6,7 +6,7 @@ import {checkUpdate,downloadAndInstall} from './update.mjs'
 import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
-import {createEsllIdClient} from './esll-id.mjs'
+import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
 const esllId=createEsllIdClient()
 let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
@@ -191,6 +191,11 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/esll-id/open-account'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
    result=Response.json(esllId.openAccount())
+  }else if(url.pathname==='/api/open-url'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
+   const {url:targetUrl}=await readJson(req,2000)
+   const ok=/^https?:\/\//i.test(String(targetUrl||''))&&openExternalUrl(String(targetUrl))
+   result=Response.json({ok})
   }else if(url.pathname==='/api/esll-id/sync'){
    if(req.method==='POST'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}

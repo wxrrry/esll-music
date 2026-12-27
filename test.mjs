@@ -1144,3 +1144,40 @@ test('Jam calibrates clock skew against relay Date header so guest does not jump
  const room=await guest.getRoomRelay(code)
  assert.ok(room.position<1.0,`Expected guest position < 1.0s, got ${room.position}`)
 })
+
+test('ESLL ID deduplicates concurrent refresh requests and preserves session on transient 502',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-id-mutex-'))
+ let refreshCalls=0,tokenPhase='ok'
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  const u=new URL(url)
+  if(u.pathname==='/oauth/token'){
+   const body=new URLSearchParams(opts.body)
+   if(body.get('grant_type')==='authorization_code'){
+    return Response.json({access_token:'at-0',refresh_token:'rt-0',expires_in:60})
+   }
+   refreshCalls++
+   await new Promise(r=>setTimeout(r,30))
+   if(tokenPhase==='502')return new Response('bad gateway',{status:502})
+   return Response.json({access_token:'at-new-'+refreshCalls,refresh_token:'rt-new-'+refreshCalls,expires_in:900})
+  }
+  if(u.pathname==='/api/apps/esll-music/sync'){
+   if(opts.headers?.Authorization==='Bearer at-0')return new Response(JSON.stringify({error:'expired'}),{status:401})
+   return Response.json({user:{id:'u1',displayName:'Alex'},state:{}})
+  }
+  return new Response('',{status:404})
+ })
+ try{
+  const client=createEsllIdClient({dataDir:dir,issuer:'https://id.esllstudio.ru',openBrowser:()=>true})
+  const {authUrl}=client.startAuth(5195)
+  const st=new URL(authUrl).searchParams.get('state')
+  await client.handleCallback(new URL(`http://127.0.0.1:5195/auth/callback?code=c1&state=${encodeURIComponent(st)}`),5195)
+  await Promise.all([client.pullSync(),client.pullSync(),client.pullSync()])
+  assert.equal(refreshCalls,1,'Concurrent 401s must share a single refresh request')
+  assert.equal(client.getStatus().authenticated,true)
+  // Transient 502 during forced refresh must NOT clear the saved session.
+  writeFileSync(join(dir,'esll-id-session.json'),JSON.stringify({accessToken:'at-expired',refreshToken:'rt-live',expiresAt:Date.now()-1000,user:{id:'u1'}}))
+  tokenPhase='502'
+  await assert.rejects(client.pullSync(),e=>e.status===502)
+  assert.equal(client.getStatus().authenticated,true,'Session must survive transient 502')
+ }finally{rmSync(dir,{recursive:true,force:true})}
+})

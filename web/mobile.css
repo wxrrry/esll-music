@@ -166,3 +166,65 @@ body.tma .discord {
 body.tma #mobileTabs {
   display: grid;
 }
+
+/* Pure cover-only mode when desktop expanded track window is shrunk */
+@media (max-width: 520px), (max-height: 400px) {
+  body.expanded header,
+  body.expanded header *,
+  body.expanded aside,
+  body.expanded #mobileTabs,
+  body.expanded footer,
+  body.expanded .nowBar,
+  body.expanded #words,
+  body.expanded .trackDeck,
+  body.expanded .trackCaption,
+  body.expanded #playNote,
+  body.expanded .credits,
+  body.expanded #connectivity,
+  body.expanded #updateBanner,
+  body.expanded .searchSlot,
+  body.expanded .mobileAvatar {
+    display: none !important;
+  }
+
+  body.expanded main,
+  body.expanded #view {
+    margin: 0 !important;
+    padding: 0 !important;
+    height: 100dvh !important;
+    width: 100vw !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+
+  body.expanded .listening,
+  body.expanded .instrumental {
+    display: grid !important;
+    place-items: center !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 12px !important;
+    gap: 0 !important;
+  }
+
+  body.expanded .sleeve,
+  body.expanded .instrumental .sleeve {
+    display: grid !important;
+    place-items: center !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  body.expanded .sleeve .art,
+  body.expanded .instrumental .sleeve .art {
+    position: static !important;
+    width: min(calc(100vw - 24px), calc(100dvh - 24px)) !important;
+    height: min(calc(100vw - 24px), calc(100dvh - 24px)) !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    margin: 0 !important;
+    border-radius: clamp(10px, 4vmin, 22px) !important;
+    object-fit: cover !important;
+    box-shadow: 0 18px 56px #0008 !important;
+  }
+}

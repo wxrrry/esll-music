@@ -114,6 +114,7 @@ async function exchangeEsllToken(body) {
   return data
 }
 
+const refreshLocks = new Map()
 async function ensureUserEsllToken(sid, forceRefresh = false) {
   const row = getSessionRow(sid)
   const s = row?.esll
@@ -123,24 +124,34 @@ async function ensureUserEsllToken(sid, forceRefresh = false) {
     setEsllSession(sid, null)
     throw Object.assign(Error('Сессия ESLL ID истекла'), { status: 401 })
   }
-  try {
-    const tokens = await exchangeEsllToken({
-      grant_type: 'refresh_token',
-      client_id: ESLL_MUSIC_CLIENT_ID,
-      refresh_token: s.refreshToken,
-    })
-    const next = {
-      ...s,
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token || s.refreshToken,
-      expiresAt: Date.now() + Math.max(60, (Number(tokens.expires_in) || 900) - 30) * 1000,
+  if (refreshLocks.has(sid)) return refreshLocks.get(sid)
+  const task = (async () => {
+    try {
+      const tokens = await exchangeEsllToken({
+        grant_type: 'refresh_token',
+        client_id: ESLL_MUSIC_CLIENT_ID,
+        refresh_token: s.refreshToken,
+      })
+      const next = {
+        ...s,
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token || s.refreshToken,
+        expiresAt: Date.now() + Math.max(60, (Number(tokens.expires_in) || 900) - 30) * 1000,
+      }
+      setEsllSession(sid, next)
+      return next.accessToken
+    } catch (e) {
+      if (e.status === 400 || e.status === 401) {
+        setEsllSession(sid, null)
+        throw Object.assign(Error('Сессия ESLL ID завершена. Войдите снова.'), { status: 401 })
+      }
+      throw Object.assign(Error(e.message || 'Нет связи с сервером ESLL ID'), { status: e.status || 502 })
+    } finally {
+      refreshLocks.delete(sid)
     }
-    setEsllSession(sid, next)
-    return next.accessToken
-  } catch (e) {
-    if (e.status === 400 || e.status === 401) setEsllSession(sid, null)
-    throw Object.assign(Error('Сессия ESLL ID завершена. Войдите снова.'), { status: 401 })
-  }
+  })()
+  refreshLocks.set(sid, task)
+  return task
 }
 
 async function esllApiCall(sid, path, opts = {}) {

@@ -380,9 +380,12 @@ function lyricClock(){
  return usingAudio()&&Number.isFinite(audio.currentTime)?audio.currentTime:(Number(seek.value)||0)*(tracks[id]?.d||0)/1000
 }
 function lyricToolbar(){
+ const t=tracks[id]
+ const fallbackUrl=t?'https://genius.com/search?'+new URLSearchParams({q:(t.artist||'')+' '+(t.name||'')}):'https://genius.com/'
+ const href=geniusUrl||fallbackUrl
  const offset=lines.length?'<div class="lyricOffset">'+btn('minus','Показать текст позже','adjustLyrics(-1)')+'<button id="offsetLabel" title="Сбросить смещение" onclick="adjustLyrics(0)">'+offsetLabel()+'</button>'+btn('plus','Показать текст раньше','adjustLyrics(1)')+'</div>':''
  return '<div class="credits"><span id="audioOrigin"></span><span>'+ic('file-text')+esc(wordSource)+'</span>'+offset+
-  '<a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'
+  '<a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'
 }
 function renderWords(){
  const t=tracks[id]

@@ -97,6 +97,23 @@ function scheduleEsllSync(immediate=false){
  esllIdSyncTimer=setTimeout(()=>pushEsllSync(),2500)
 }
 
+async function verifyEsllAuthAfter401(){
+ try{
+  const sr=await fetch('/api/esll-id/status',{cache:'no-store'})
+  if(!sr.ok)return false
+  const st=await sr.json()
+  if(st.authenticated){
+   esllIdStatus=st
+   return false
+  }
+  esllIdStatus={...esllIdStatus,authenticated:false,user:null}
+  renderEsllAuthGate()
+  return true
+ }catch{
+  return false
+ }
+}
+
 async function pushEsllSync(keepalive=false){
  if(!isEsllIdReady()||esllIdSyncing)return
  esllIdSyncing=true
@@ -109,8 +126,7 @@ async function pushEsllSync(keepalive=false){
    keepalive,
   })
   if(r.status===401){
-   esllIdStatus={...esllIdStatus,authenticated:false,user:null}
-   renderEsllAuthGate()
+   await verifyEsllAuthAfter401()
    return
   }
   const data=await r.json().catch(()=>({}))
@@ -127,8 +143,7 @@ async function pushEsllSync(keepalive=false){
 async function pullEsllSync(){
  const r=await fetch('/api/esll-id/sync',{cache:'no-store'})
  if(r.status===401){
-  esllIdStatus={...esllIdStatus,authenticated:false,user:null}
-  renderEsllAuthGate()
+  await verifyEsllAuthAfter401()
   return null
  }
  if(!r.ok)throw Error('Не удалось загрузить профиль из ESLL ID')

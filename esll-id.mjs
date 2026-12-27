@@ -82,6 +82,7 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
  const sessionFile=join(dataDir,'esll-id-session.json')
  let pending=null
  let lastError=''
+ let refreshPromise=null
 
  const getIssuer=()=>(issuer||baseUrl()).replace(/\/+$/,'')
 
@@ -217,24 +218,33 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
    clearSession()
    throw Object.assign(Error('Сессия ESLL ID истекла'),{status:401})
   }
-  try{
-   const tokens=await exchangeToken({
-    grant_type:'refresh_token',
-    client_id:ESLL_MUSIC_CLIENT_ID,
-    refresh_token:s.refreshToken,
-   })
-   const next={
-    ...s,
-    accessToken:tokens.access_token,
-    refreshToken:tokens.refresh_token||s.refreshToken,
-    expiresAt:Date.now()+Math.max(60,(Number(tokens.expires_in)||900)-30)*1000,
+  if(refreshPromise)return refreshPromise
+  refreshPromise=(async()=>{
+   try{
+    const tokens=await exchangeToken({
+     grant_type:'refresh_token',
+     client_id:ESLL_MUSIC_CLIENT_ID,
+     refresh_token:s.refreshToken,
+    })
+    const next={
+     ...s,
+     accessToken:tokens.access_token,
+     refreshToken:tokens.refresh_token||s.refreshToken,
+     expiresAt:Date.now()+Math.max(60,(Number(tokens.expires_in)||900)-30)*1000,
+    }
+    writeSession(next)
+    return next.accessToken
+   }catch(e){
+    if(e.status===400||e.status===401){
+     clearSession()
+     throw Object.assign(Error('Сессия ESLL ID завершена. Войдите снова.'),{status:401})
+    }
+    throw Object.assign(Error(e.message||'Нет связи с сервером ESLL ID'),{status:e.status||502})
+   }finally{
+    refreshPromise=null
    }
-   writeSession(next)
-   return next.accessToken
-  }catch(e){
-   if(e.status===400||e.status===401)clearSession()
-   throw Object.assign(Error('Сессия ESLL ID завершена. Войдите снова.'),{status:401})
-  }
+  })()
+  return refreshPromise
  }
 
  async function apiCall(path,opts={}){

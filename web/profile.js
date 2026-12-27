@@ -1,29 +1,33 @@
 const onDevice=location.hostname==='127.0.0.1'
 async function profileApi(payload,restore=false){
  if(typeof isEsllIdReady==='function'&&isEsllIdReady()){
+  const on401=async()=>{
+   const lost=typeof verifyEsllAuthAfter401==='function'?await verifyEsllAuthAfter401():true
+   throw Error(lost?'Сессия ESLL ID завершена':'Не удалось подтвердить сессию ESLL ID. Повторите попытку.')
+  }
   if(!payload){
    const r=await fetch('/api/esll-id/sync',{cache:'no-store'})
-   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка ESLL ID')
+   if(r.status===401)await on401()
+   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка ESLL ID')
    if(restore)return {snapshot:JSON.stringify(data.state||{})}
    return data
   }
   if(payload.action==='register'){
    const r=await fetch('/api/esll-id/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:payload.name})})
-   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   if(r.status===401)await on401()
    const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка обновления профиля')
    return data
   }
   if(['invite','accept','remove'].includes(payload.action)){
    const r=await fetch('/api/esll-id/friends',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:payload.action,code:payload.code})})
-   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   if(r.status===401)await on401()
    const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка работы с друзьями')
    return data
   }
   if(payload.action==='backup'){
    const parsed=JSON.parse(payload.snapshot||'{}')
    const r=await fetch('/api/esll-id/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:{...buildCloudSnapshot(),...parsed}})})
-   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   if(r.status===401)await on401()
    const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка сохранения в ESLL ID')
    return data
   }
