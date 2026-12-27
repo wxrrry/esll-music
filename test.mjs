@@ -617,3 +617,27 @@ test('Jam сообщает о сбое сервера и исключает ло
  assert.equal(event.track,null)
  assert.equal(event.playing,false)
 })
+
+test('Смещение текста учитывается при переходе к строке и отдельно для каждого трека',()=>{
+ const ctx={id:1,esc:s=>s}
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ const seeked=[]
+ ctx.jump=t=>seeked.push(t)
+ ctx.lyricClock=()=>0
+ ctx.syncWords=()=>{}
+ ctx.document={getElementById:()=>({})}
+ ctx.adjustLyrics(1)
+ assert.equal(ctx.lyricShift(),.1)
+ ctx.jumpToLine(2)
+ ctx.jumpToLine(0)
+ ctx.id=2
+ assert.equal(ctx.lyricShift(),0)
+ ctx.adjustLyrics(-1)
+ ctx.jumpToLine(2)
+ assert.deepEqual(seeked,[1.9,0,2.1])
+ ctx.id=1
+ assert.equal(ctx.lyricShift(),.1)
+ ctx.adjustLyrics(0)
+ assert.equal(ctx.lyricShift(),0)
+ assert.match(ctx.renderSyncedHtml([{at:2,words:[]}]),/jumpToLine\(2\)/)
+})

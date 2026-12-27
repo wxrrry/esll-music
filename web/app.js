@@ -175,8 +175,12 @@ function rows(ids){
  const canDrag=page==='queue'||typeof page==='number'
  return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
 }
+const playerFooter=document.querySelector('footer')
+const playerHome=document.createComment('player')
+playerFooter.before(playerHome)
 const refreshRibbon=mountRibbon()
 function draw(){
+ if(page!=='words'&&playerFooter.parentElement!==playerHome.parentElement)playerHome.after(playerFooter)
  document.body.classList.toggle('expanded',page==='words')
  if(page!=='words'&&typeof stopWordLoop==='function')stopWordLoop()
 renderAvatar()

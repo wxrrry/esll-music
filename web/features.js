@@ -236,7 +236,7 @@ function parseSyncedLines(raw,duration=0){
  })
 }
 function renderSyncedHtml(list){
- return list.map((l,k)=>'<button data-line="'+k+'" onclick="jump('+l.at+')">'+l.words.map(w=>'<span class="w" data-s="'+w.s.toFixed(3)+'" data-e="'+w.e.toFixed(3)+'">'+esc(w.text)+'</span>').join(' ')+'</button>').join('')
+ return list.map((l,k)=>'<button data-line="'+k+'" onclick="jumpToLine('+l.at+')">'+l.words.map(w=>'<span class="w" data-s="'+w.s.toFixed(3)+'" data-e="'+w.e.toFixed(3)+'">'+esc(w.text)+'</span>').join(' ')+'</button>').join('')
 }
 function stopWordLoop(){if(wordRaf){cancelAnimationFrame(wordRaf);wordRaf=0}}
 function paintWordProgress(seconds){
@@ -273,17 +273,53 @@ function applyLyricsAurora(url,root=document){
   bg.style.removeProperty('--cover-url')
  }
 }
+// Positive values bring the lyrics forward. Keep the system seek action unadjusted.
+const lyricOffsets=new Map()
+function lyricShift(){return (lyricOffsets.get(id)||0)/10}
+function jumpToLine(at){jump(Math.max(0,at-lyricShift()))}
+function offsetLabel(){
+ const shift=lyricShift()
+ return (shift>0?'+':'')+shift.toFixed(1)+' с'
+}
+function adjustLyrics(delta){
+ lyricOffsets.set(id,delta?Math.max(-100,Math.min(100,(lyricOffsets.get(id)||0)+delta)):0)
+ document.getElementById('offsetLabel').textContent=offsetLabel()
+ syncWords(lyricClock())
+}
+function lyricClock(){
+ return usingAudio()&&Number.isFinite(audio.currentTime)?audio.currentTime:(Number(seek.value)||0)*(tracks[id]?.d||0)/1000
+}
+function lyricToolbar(){
+ const offset=lines.length?'<div class="lyricOffset">'+btn('minus','Показать текст позже','adjustLyrics(-1)')+'<button id="offsetLabel" title="Сбросить смещение" onclick="adjustLyrics(0)">'+offsetLabel()+'</button>'+btn('plus','Показать текст раньше','adjustLyrics(1)')+'</div>':''
+ return '<div class="credits"><span id="audioOrigin"></span><span>'+ic('file-text')+esc(wordSource)+'</span>'+offset+
+  '<a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'
+}
 function renderWords(){
  const t=tracks[id]
  if(!t)return
  const ver=resolved(id)
- const audioSource=activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
+ const audioSource=activeFile?.ytDirect?'YouTube':activeFile?.offline?'Офлайн':activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
  const empty=!lines.length&&(!wordsHtml.includes('class="lyrics"')||/Текст не найден|Инструментальная композиция/.test(wordsHtml))
- view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div><div class="nowBar">'+btn('chevron-down','Вернуться','go(previousPage)','dot')+'<div class="credits"><span>'+ic('music-2')+esc(audioSource)+'</span><span>'+ic('file-text')+esc(wordSource)+'</span><a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'+btn('file-text','Открыть текст','loadWordsFile()','dot')+btn('settings','Вид текста','textSettings()','dot')+'</div><div class="listening '+(empty?'instrumental':'')+'"><div class="sleeve">'+art(id)+'<div class="trackCaption">'+info(id)+heart(id)+btn('ellipsis','Управление треком','options(id)')+'</div></div><div id="words">'+wordsHtml+'</div></div>'
- applyLyricsAurora(artUrl(t),view)
- activeLine=-1
+ const stamp=wordJob+'-'+id+'-'+(empty?'empty':lines.length?'synced':'plain')
+ let stage=view.querySelector('.listening')
+ // Keep scroll position, artwork animation and focused controls across pause/like redraws.
+ if(stage?.dataset.stamp!==stamp){
+  view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
+   '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
+   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'"><div class="sleeve">'+art(id)+
+   '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
+  stage=view.querySelector('.listening')
+  stage.querySelector('.trackDeck').append(playerFooter)
+  applyLyricsAurora(artUrl(t),view)
+  activeLine=-1
+ }else if(empty){
+  view.querySelector('.credits').outerHTML=lyricToolbar()
+ }
+ view.querySelector('#audioOrigin').innerHTML=ic('music-2')+esc(audioSource)
+ const liked=state.fav.includes(id)
+ stage.querySelector('.trackCaption').innerHTML=info(id)+btn(liked?'check':'plus',liked?'Убрать из избранного':'В избранное','like('+id+')',liked?'saved':'')+btn('ellipsis','Управление треком','options('+id+')')
  if(lines.length){
-  syncWords((Number(seek.value)||0)*(t.d||0)/1000)
+  syncWords(lyricClock())
   if(!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)
  }
 }
@@ -296,10 +332,12 @@ function jump(t){
 function syncWords(seconds,fromRaf=false){
  if(!fromRaf){lastWordTime=seconds;lastWordStamp=performance.now()}
  if(page!=='words'||!lines.length||!Number.isFinite(seconds))return
+ seconds+=lyricShift()
  const k=lines.findLastIndex(l=>l.at<=seconds)
  const box=document.getElementById('words')
  if(!box)return
  if(k!==activeLine){
+  const first=activeLine<0
   activeLine=k
   for(let idx=0;idx<box.children.length;idx++){
    const el=box.children[idx]
@@ -310,7 +348,10 @@ function syncWords(seconds,fromRaf=false){
    }
   }
   const line=box.children[k]
-  if(line&&!state.manualScroll)box.scrollTo({top:line.offsetTop-box.clientHeight*.38,behavior:state.still?'auto':'smooth'})
+  if(!state.manualScroll){
+   const instant=first||state.still||matchMedia('(prefers-reduced-motion: reduce)').matches
+   box.scrollTo({top:line?line.offsetTop+line.offsetHeight/2-box.clientHeight*.38:0,behavior:instant?'instant':'smooth'})
+  }
  }
  paintWordProgress(seconds)
  if(!fromRaf&&!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)
