@@ -19,7 +19,7 @@ function isEsllIdReady(){
 }
 
 function esllAvatarUrl(){
- return esllIdStatus?.user?.avatarUrl||''
+ return esllIdStatus?.user?.avatarUrl||esllIdStatus?.user?.picture||esllIdStatus?.user?.avatar||(typeof accountData==='object'&&accountData?.profile?.avatarUrl)||''
 }
 
 function buildCloudSnapshot(){

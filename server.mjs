@@ -403,6 +403,31 @@ createServer(async (req, res) => {
         }
       }
 
+      if (url.pathname === '/api/esll-id/avatar' && req.method === 'GET') {
+        try {
+          const issuerUrl = new URL(ESLL_ID_URL)
+          const raw = String(url.searchParams.get('url') || '').trim()
+          if (!raw) { res.writeHead(400); return res.end() }
+          const target = new URL(raw, issuerUrl.origin + '/')
+          if (target.origin !== issuerUrl.origin) { res.writeHead(403); return res.end() }
+          const headers = {}
+          const sid = getSid(req)
+          if (sid) {
+            try { headers.Authorization = `Bearer ${await ensureUserEsllToken(sid, false)}` } catch {}
+          }
+          const r = await resilientFetch(target.toString(), { headers, timeoutMs: 8000 }, 1)
+          const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+          if (!r.ok || !ct.startsWith('image/')) { res.writeHead(404); return res.end() }
+          const buf = Buffer.from(await r.arrayBuffer())
+          if (!buf.length || buf.length > 5 * 1024 * 1024) { res.writeHead(413); return res.end() }
+          res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'private, max-age=300' })
+          return res.end(buf)
+        } catch {
+          res.writeHead(404)
+          return res.end()
+        }
+      }
+
       if (url.pathname === '/api/esll-id/logout' && req.method === 'POST') {
         const sid = getSid(req)
         const row = getSessionRow(sid)

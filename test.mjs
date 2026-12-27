@@ -979,7 +979,7 @@ test('ESLL ID openAccount opens issuer and profile friends hub separates incomin
  assert.match(html,/111122223333/)
  assert.match(html,/Скопировать Jam/)
  const friendAvatarHtml=ctx.contactAvatar({name:'Аня',avatarUrl:'/uploads/a.png'})
- assert.match(friendAvatarHtml,/src="https:\/\/id\.esllstudio\.ru\/uploads\/a\.png"/)
+ assert.match(friendAvatarHtml,/src="\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fuploads%2Fa\.png"/)
  let modalHtml=''
  ctx.modal=(title,body)=>{modalHtml=body}
  ctx.editProfile()
@@ -1209,4 +1209,22 @@ test('checkServices ignores 403/404 and reports exact Russian failure reasons',a
  assert.equal(byName['Spotify'],'соединение сброшено')
  assert.equal(byName['Яндекс Музыка'],'недоступен в регионе (HTTP 451)')
  assert.equal(byName['Jam'],'ошибка сервера (HTTP 503)')
+})
+
+test('ESLL ID fetchAvatar proxies issuer images with Bearer auth and rejects other origins',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-id-avatar-'))
+ const seen=[]
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  seen.push([String(url),opts.headers?.Authorization||''])
+  return new Response(Uint8Array.from([137,80,78,71]),{status:200,headers:{'Content-Type':'image/png'}})
+ })
+ try{
+  writeFileSync(join(dir,'esll-id-session.json'),JSON.stringify({accessToken:'tok-img',refreshToken:'rt',expiresAt:Date.now()+60000}))
+  const client=createEsllIdClient({dataDir:dir,issuer:'https://id.esllstudio.ru',openBrowser:()=>true})
+  const img=await client.fetchAvatar('/uploads/a.png')
+  assert.equal(img.contentType,'image/png')
+  assert.equal(img.buf.length,4)
+  assert.deepEqual(seen,[['https://id.esllstudio.ru/uploads/a.png','Bearer tok-img']])
+  await assert.rejects(client.fetchAvatar('https://evil.example/a.png'),{status:403})
+ }finally{rmSync(dir,{recursive:true,force:true})}
 })

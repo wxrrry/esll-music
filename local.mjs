@@ -196,6 +196,12 @@ createServer(async(req,res)=>{
    const {url:targetUrl}=await readJson(req,2000)
    const ok=/^https?:\/\//i.test(String(targetUrl||''))&&openExternalUrl(String(targetUrl))
    result=Response.json({ok})
+  }else if(url.pathname==='/api/esll-id/avatar'&&req.method==='GET'){
+   try{
+    const img=await esllId.fetchAvatar(url.searchParams.get('url')||'')
+    res.writeHead(200,{'Content-Type':img.contentType,'Cache-Control':'private, max-age=300'})
+    return res.end(img.buf)
+   }catch{res.writeHead(404);return res.end()}
   }else if(url.pathname==='/api/esll-id/sync'){
    if(req.method==='POST'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}

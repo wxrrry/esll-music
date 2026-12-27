@@ -318,5 +318,25 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {ok:true}
  }
 
- return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,updateProfile,logout}
+ async function fetchAvatar(rawUrl){
+  const issuerUrl=new URL(getIssuer())
+  const raw=String(rawUrl||'').trim()
+  if(!raw)throw Object.assign(Error('Empty avatar URL'),{status:400})
+  let target
+  try{target=new URL(raw,issuerUrl.origin+'/')}catch{throw Object.assign(Error('Invalid avatar URL'),{status:400})}
+  if(target.origin!==issuerUrl.origin)throw Object.assign(Error('Disallowed avatar origin'),{status:403})
+  const headers={}
+  try{
+   const tok=await ensureAccessToken(false)
+   if(tok)headers.Authorization=`Bearer ${tok}`
+  }catch{}
+  const r=await resilientFetch(target.toString(),{headers,timeoutMs:8000},1)
+  const contentType=String(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()
+  if(!r.ok||!contentType.startsWith('image/'))throw Object.assign(Error('Avatar unavailable'),{status:404})
+  const buf=Buffer.from(await r.arrayBuffer())
+  if(!buf.length||buf.length>5*1024*1024)throw Object.assign(Error('Invalid avatar size'),{status:413})
+  return {buf,contentType}
+ }
+
+ return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,updateProfile,fetchAvatar,logout}
 }

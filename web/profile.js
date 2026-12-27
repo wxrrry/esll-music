@@ -71,19 +71,22 @@ function renderStatsBlock(){
 function resolveEsllAsset(url){
  const raw=String(url||'').trim()
  if(!raw)return ''
- if(/^https?:\/\//i.test(raw)||raw.startsWith('data:image/'))return raw
- if(raw.startsWith('/')){
-  const base=(typeof esllIdStatus==='object'&&esllIdStatus?.issuer?esllIdStatus.issuer:'https://id.esllstudio.ru').replace(/\/+$/,'')
-  return base+raw
- }
- return ''
+ const base=(typeof esllIdStatus==='object'&&esllIdStatus?.issuer?esllIdStatus.issuer:'https://id.esllstudio.ru').replace(/\/+$/,'')
+ if(raw.startsWith('data:image/'))return raw
+ let full=''
+ if(raw.startsWith('/'))full=base+raw
+ else if(/^https?:\/\//i.test(raw))full=raw
+ else return ''
+ if(full.startsWith(base+'/'))return '/api/esll-id/avatar?url='+encodeURIComponent(full)
+ return full
 }
 const portrait=()=>{
+ const initial=esc((state.user||'А').trim().slice(0,1).toUpperCase())
  const remoteEsll=(typeof isEsllIdReady==='function'&&isEsllIdReady()&&typeof esllAvatarUrl==='function')?resolveEsllAsset(esllAvatarUrl()):''
- if(remoteEsll)return '<img alt="" referrerpolicy="no-referrer" src="'+esc(remoteEsll)+'">'
- if(localStorage.esllPortrait?.startsWith('data:image/'))return '<img alt="" src="'+esc(localStorage.esllPortrait)+'">'
- if(typeof window!=='undefined'&&window.telegramUser?.photo_url)return '<img alt="" referrerpolicy="no-referrer" src="'+esc(window.telegramUser.photo_url)+'">'
- return esc((state.user||'А').trim().slice(0,1).toUpperCase())
+ if(remoteEsll)return initial+'<img alt="" referrerpolicy="no-referrer" src="'+esc(remoteEsll)+'" onerror="this.remove()">'
+ if(localStorage.esllPortrait?.startsWith('data:image/'))return initial+'<img alt="" src="'+esc(localStorage.esllPortrait)+'" onerror="this.remove()">'
+ if(typeof window!=='undefined'&&window.telegramUser?.photo_url)return initial+'<img alt="" referrerpolicy="no-referrer" src="'+esc(window.telegramUser.photo_url)+'" onerror="this.remove()">'
+ return initial
 }
 function renderAvatar(){document.querySelectorAll('.avatar').forEach(el=>el.innerHTML=portrait())}
 async function getAccount(){
