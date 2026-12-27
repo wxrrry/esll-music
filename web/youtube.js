@@ -1,14 +1,15 @@
 // The iframe lives outside #view, which is rebuilt on every player state change.
-let youtubeAPI
+let youtubeAPI,youtubeUnavailableUntil=0
+function youtubeBlocked(){return youtubeUnavailableUntil>Date.now()}
 function loadYouTube(){
  if(window.YT?.Player)return Promise.resolve(window.YT)
  if(youtubeAPI)return youtubeAPI
  youtubeAPI=new Promise((resolve,reject)=>{
   const script=document.createElement('script')
-  const timer=setTimeout(()=>script.onerror(),10000)
+  const timer=setTimeout(()=>script.onerror(),6000)
   script.src='https://www.youtube.com/iframe_api'
   window.onYouTubeIframeAPIReady=()=>{clearTimeout(timer);resolve(window.YT)}
-  script.onerror=()=>{clearTimeout(timer);script.remove();youtubeAPI=null;reject(Error('YouTube недоступен'))}
+  script.onerror=()=>{clearTimeout(timer);script.remove();youtubeAPI=null;youtubeUnavailableUntil=Date.now()+10*60000;reject(Error('YouTube недоступен'))}
   document.head.append(script)
  })
  return youtubeAPI
@@ -66,16 +67,16 @@ async function playYouTube(i,t,token){
     if(rm==='one'){player.seekTo(0,true);player.playVideo()}else advanceQueue()
    }
   }
-  clockTimer=setTimeout(fail,14000)
+  clockTimer=setTimeout(fail,7500)
   const frame=document.createElement('iframe')
   frame.id='videoFrame';frame.title='YouTube'
   frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'
-  frame.referrerPolicy='strict-origin-when-cross-origin'
-  frame.src='https://www.youtube-nocookie.com/embed/'+t.ref+'?'+new URLSearchParams({enablejsapi:'1',origin:location.origin,playsinline:'1',rel:'0'})
+  frame.referrerPolicy='no-referrer-when-downgrade'
+  frame.src='https://www.youtube.com/embed/'+t.ref+'?'+new URLSearchParams({enablejsapi:'1',autoplay:'1',origin:location.origin,playsinline:'1',rel:'0'})
   document.getElementById('videoFrame').replaceWith(frame)
   player=new yt.Player(frame,{
    width:'100%',height:'100%',videoId:t.ref,
-   playerVars:{origin:location.origin,playsinline:1,controls:1,rel:0},
+   playerVars:{autoplay:1,origin:location.origin,playsinline:1,controls:1,rel:0},
    events:{
     onReady:()=>{
      if(!valid())return

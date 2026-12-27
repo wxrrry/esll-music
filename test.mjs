@@ -442,3 +442,15 @@ test('Офлайн-кэш хранит и очищает тексты, а AudioF
  ctx.toggleNormalize()
  assert.equal(ctx.state.normalize,true)
 })
+
+test('YouTube использует www.youtube.com/embed и переключается на SoundCloud/Audius после ошибки',async()=>{
+ const ytSrc=readFileSync('web/youtube.js','utf8')
+ assert.match(ytSrc,/https:\/\/www\.youtube\.com\/embed\//)
+ assert.doesNotMatch(ytSrc,/youtube-nocookie\.com/)
+ const ytTrack={source:'yt',video:true,ref:'abc12345678',key:'yt:abc12345678',name:'Test Song',artist:'Artist'}
+ const scAlt={source:'sc',key:'sc:/artist/test-song',ref:'/artist/test-song',name:'Test Song',artist:'Artist',access:'ALLOW'}
+ const ctx={callApi:async()=>({items:[scAlt]}),tracks:[ytTrack],id:0,queue:[0],mix:false,exactSelection:0,playNote:{},resolveJob:0,state:{noClips:false},draw(){},save(){},start(i){ctx.started=ctx.tracks[i].match.key},notice(){},setTimeout:f=>f()}
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ await ctx.retryRecording(0,ytTrack)
+ assert.equal(ctx.started,'sc:/artist/test-song')
+})

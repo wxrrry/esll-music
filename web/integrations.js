@@ -153,7 +153,7 @@ async function installUpdate(){
  }
 }
 function updateSettings(){
- const ver=updateInfo?.current||'0.7.0'
+ const ver=updateInfo?.current||'0.7.1'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

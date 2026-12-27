@@ -101,8 +101,10 @@ async function resolveBeforePlay(i,ids,w){
  let list=[],offline=false
  try{list=await recordings(i)}catch{offline=true}
  if(job!==resolveJob||i!==id||tracks[i]!==t)return
- const choices=list.filter(x=>(!state.audioOnly||x.source!=='yt')&&!(typeof exactSelection!=='undefined'&&exactSelection===i&&t.source==='yt'&&t.video)&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
- if(!state.audioOnly&&t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
+ const ytDown=typeof youtubeBlocked==='function'&&youtubeBlocked()
+ const keepExactOnly=typeof exactSelection!=='undefined'&&exactSelection===i&&t.source==='yt'&&t.video&&!attempts.has(t.key)&&!ytDown
+ const choices=list.filter(x=>(!(state.audioOnly||ytDown)||x.source!=='yt')&&!keepExactOnly&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
+ if(!(state.audioOnly||ytDown)&&t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
   const {match,...own}=t
   const k=choices.findIndex(x=>isFragment(x)||x.source==='yt'&&(!t.video||x.video))
   choices.splice(k<0?choices.length:k,0,own)
@@ -111,7 +113,27 @@ async function resolveBeforePlay(i,ids,w){
   const {match,...own}=t
   choices.push(own)
  }
- const next=choices.find(x=>!isFragment(x))||choices[0]
+ let next=choices.find(x=>!isFragment(x))||choices[0]
+ if(!next&&t.source==='yt'&&attempts.size<7&&!w){
+  try{
+   const cleanName=String(t.name||'').replace(/\s*[\[(][^\]\)]*(?:official|video|clip|lyrics|audio|mv|hd|4k|prod\.?[^\]\)]*)[^\]\)]*[\])]/gi,'').trim()
+   const fallbackQuery=((t.artist&&!/topic|vevo/i.test(t.artist)?t.artist.replace(/\s*-\s*Topic$/i,'')+' ':'')+cleanName).trim().slice(0,160)
+   if(fallbackQuery.length>=2){
+    const {matchQuality}=await import('./matching.js')
+    const results=await Promise.allSettled([
+     callApi('search',{q:fallbackQuery,src:'sc'}),
+     callApi('search',{q:fallbackQuery,src:'au'})
+    ])
+    if(job!==resolveJob||i!==id||tracks[i]!==t)return
+    const pool=results.flatMap(r=>r.status==='fulfilled'?(r.value?.items||[]):[])
+     .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&x.access!=='SNIP')
+     .map(x=>({...x,score:matchQuality({name:cleanName,artist:t.artist,d:t.d||0},x)}))
+     .filter(x=>x.score>=0.55)
+     .sort((a,b)=>b.score-a.score)
+    next=pool[0]||null
+   }
+  }catch{}
+ }
  if(next&&attempts.size<7){
   t.match={...next};if(t.source==='yt')youtubeBackup=t.match
   return start(i,ids,w,true)
