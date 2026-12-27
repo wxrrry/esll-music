@@ -864,3 +864,66 @@ test('loadArtistProfile falls back to iTunes when Spotify embed fails and Deezer
  assert.equal(profile.tracks[0].cover,'https://is1-ssl.mzstatic.com/image/thumb/500x500bb.jpg')
  assert.equal(profile.artist.image,'https://is1-ssl.mzstatic.com/image/thumb/500x500bb.jpg')
 })
+
+import {createEsllIdClient,pkcePair} from './esll-id.mjs'
+test('ESLL ID client выполняет PKCE S256 вход, облачную синхронизацию и выход',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-id-test-'))
+ const calls=[]
+ let openedUrl=''
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  const u=new URL(url)
+  calls.push([u.pathname,opts.method||'GET'])
+  if(u.pathname==='/oauth/token'){
+   const body=new URLSearchParams(opts.body)
+   assert.equal(body.get('grant_type'),'authorization_code')
+   assert.equal(body.get('client_id'),'esll-music')
+   assert.ok(body.get('code_verifier').length>=43)
+   return Response.json({access_token:'at-1',refresh_token:'rt-1',expires_in:900})
+  }
+  if(u.pathname==='/oauth/userinfo'){
+   return Response.json({sub:'u-1',email:'test@esllstudio.ru',given_name:'Алекс'})
+  }
+  if(u.pathname==='/api/apps/esll-music/sync'&&(!opts.method||opts.method==='GET')){
+   return Response.json({user:{id:'u-1',email:'test@esllstudio.ru',displayName:'Алекс'},profile:{code:'aabbccddeeff',name:'Алекс',bio:''},links:[],state:{fav:[0],waveMood:'chill'},version:2})
+  }
+  if(u.pathname==='/api/apps/esll-music/sync'&&opts.method==='PUT'){
+   return Response.json({ok:true,version:3,saved:Date.now()})
+  }
+  if(u.pathname==='/oauth/revoke')return Response.json({ok:true})
+  return new Response('',{status:404})
+ })
+ try{
+  const {verifier,challenge}=pkcePair()
+  assert.ok(verifier.length>=43&&challenge.length>=43)
+  const client=createEsllIdClient({dataDir:dir,issuer:'https://id.esllstudio.ru',openBrowser:u=>{openedUrl=u;return true}})
+  assert.equal(client.getStatus().authenticated,false)
+  const reg=client.openRegister()
+  assert.equal(reg.url,'https://id.esllstudio.ru/?mode=new')
+  const {authUrl}=client.startAuth(5195)
+  const parsed=new URL(authUrl)
+  assert.equal(parsed.origin,'https://id.esllstudio.ru')
+  assert.equal(parsed.pathname,'/oauth/authorize')
+  assert.equal(parsed.searchParams.get('code_challenge_method'),'S256')
+  assert.equal(parsed.searchParams.get('client_id'),'esll-music')
+  assert.equal(openedUrl,authUrl)
+  const state=parsed.searchParams.get('state')
+  const bad=await client.handleCallback(new URL('http://127.0.0.1:5195/auth/callback?code=c1&state=wrong'),5195)
+  assert.match(bad,/ОШИБКА/)
+  const ok=await client.handleCallback(new URL(`http://127.0.0.1:5195/auth/callback?code=c1&state=${encodeURIComponent(state)}`),5195)
+  assert.match(ok,/УСПЕШНО/)
+  assert.equal(client.getStatus().authenticated,true)
+  assert.equal(client.getStatus().user.email,'test@esllstudio.ru')
+  const synced=await client.pullSync()
+  assert.equal(synced.state.waveMood,'chill')
+  const pushed=await client.pushSync({fav:[0,1],waveMood:'drive'})
+  assert.equal(pushed.version,3)
+  await client.logout()
+  assert.equal(client.getStatus().authenticated,false)
+ }finally{rmSync(dir,{recursive:true,force:true})}
+ const html=readFileSync('web/index.html','utf8')
+ assert.match(html,/esll-id\.js/)
+ const js=readFileSync('web/esll-id.js','utf8')
+ assert.match(js,/Войти через ESLL ID/)
+ assert.match(js,/Создать аккаунт/)
+ assert.match(js,/id\.esllstudio\.ru/)
+})

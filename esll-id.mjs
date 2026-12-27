@@ -1,0 +1,285 @@
+import crypto from 'node:crypto'
+import {existsSync,mkdirSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs'
+import {join} from 'node:path'
+import {spawn} from 'node:child_process'
+
+export const DEFAULT_ESLL_ID_URL='https://id.esllstudio.ru'
+export const ESLL_MUSIC_CLIENT_ID='esll-music'
+
+function baseUrl(){
+ return String(process.env.ESLL_ID_URL||DEFAULT_ESLL_ID_URL).replace(/\/+$/,'')
+}
+
+export function pkcePair(){
+ const verifier=crypto.randomBytes(32).toString('base64url')
+ const challenge=crypto.createHash('sha256').update(verifier).digest('base64url')
+ return {verifier,challenge}
+}
+
+export function buildAuthorizeUrl({port,state,nonce,challenge,issuer=baseUrl()}){
+ const redirectUri=`http://127.0.0.1:${port}/auth/callback`
+ const params=new URLSearchParams({
+  client_id:ESLL_MUSIC_CLIENT_ID,
+  redirect_uri:redirectUri,
+  response_type:'code',
+  scope:'openid profile email offline_access',
+  code_challenge:challenge,
+  code_challenge_method:'S256',
+  state,
+  nonce,
+ })
+ return `${issuer}/oauth/authorize?${params.toString()}`
+}
+
+export function openExternalUrl(url){
+ if(!/^https?:\/\//i.test(String(url||'')))return false
+ try{
+  if(process.platform==='darwin'){
+   spawn('open',[url],{detached:true,stdio:'ignore'}).unref()
+  }else if(process.platform==='win32'){
+   spawn('cmd',['/c','start','',url],{detached:true,stdio:'ignore',windowsHide:true}).unref()
+  }else{
+   spawn('xdg-open',[url],{detached:true,stdio:'ignore'}).unref()
+  }
+  return true
+ }catch{
+  return false
+ }
+}
+
+function callbackHtml({ok,title,message}){
+ return `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — ESLL ID</title>
+<style>body{margin:0;min-height:100svh;display:grid;place-items:center;background:#050505;color:#fafafa;font:16px/1.5 Arial,sans-serif;padding:24px}
+.card{max-width:440px;width:100%;background:#101010;border:1px solid #2b2b2b;border-radius:24px;padding:34px;text-align:center}
+h1{font-size:26px;letter-spacing:-.04em;margin:0 0 12px}p{color:#aaa;margin:0 0 20px}
+.badge{display:inline-block;padding:6px 12px;border-radius:999px;font:12px monospace;letter-spacing:1px;margin-bottom:18px;background:${ok?'#17301d':'#301717'};color:${ok?'#b7ecc2':'#ffb8b8'}}
+small{color:#666;font-size:13px}</style>
+<div class="card"><div class="badge">${ok?'УСПЕШНО':'ОШИБКА'}</div><h1>${title}</h1><p>${message}</p><small>Можете закрыть эту вкладку и вернуться в esll // music.</small></div></html>`
+}
+
+export function createEsllIdClient({dataDir='private-data',issuer=null,openBrowser=openExternalUrl}={}){
+ const sessionFile=join(dataDir,'esll-id-session.json')
+ let pending=null
+ let lastError=''
+
+ const getIssuer=()=>(issuer||baseUrl()).replace(/\/+$/,'')
+
+ function readSession(){
+  try{
+   if(!existsSync(sessionFile))return null
+   const raw=JSON.parse(readFileSync(sessionFile,'utf8'))
+   if(!raw?.accessToken&&!raw?.refreshToken)return null
+   return raw
+  }catch{
+   return null
+  }
+ }
+
+ function writeSession(data){
+  mkdirSync(dataDir,{recursive:true})
+  writeFileSync(sessionFile,JSON.stringify(data,null,2),{mode:0o600})
+ }
+
+ function clearSession(){
+  try{if(existsSync(sessionFile))unlinkSync(sessionFile)}catch{}
+ }
+
+ function getStatus(){
+  const s=readSession()
+  const base=getIssuer()
+  if(!s)return {authenticated:false,pending:Boolean(pending&&Date.now()<pending.expiresAt),issuer:base,registerUrl:`${base}/?mode=new`,error:lastError||''}
+  return {
+   authenticated:true,
+   pending:false,
+   issuer:base,
+   registerUrl:`${base}/?mode=new`,
+   user:s.user||null,
+   savedAt:s.savedAt||null,
+   error:'',
+  }
+ }
+
+ function startAuth(port){
+  const {verifier,challenge}=pkcePair()
+  const state=crypto.randomBytes(18).toString('base64url')
+  const nonce=crypto.randomBytes(16).toString('base64url')
+  const redirectUri=`http://127.0.0.1:${port}/auth/callback`
+  pending={verifier,state,nonce,redirectUri,expiresAt:Date.now()+10*60*1000}
+  lastError=''
+  const authUrl=buildAuthorizeUrl({port,state,nonce,challenge,issuer:getIssuer()})
+  const opened=openBrowser(authUrl)
+  return {authUrl,opened}
+ }
+
+ function openRegister(){
+  const url=`${getIssuer()}/?mode=new`
+  const opened=openBrowser(url)
+  return {url,opened}
+ }
+
+ async function exchangeToken(body){
+  const form=new URLSearchParams(body)
+  const r=await fetch(`${getIssuer()}/oauth/token`,{
+   method:'POST',
+   headers:{'Content-Type':'application/x-www-form-urlencoded'},
+   body:form.toString(),
+   signal:AbortSignal.timeout(12000),
+  })
+  const data=await r.json().catch(()=>({}))
+  if(!r.ok)throw Object.assign(Error(data.error_description||data.error||'Ошибка обмена токена'),{status:r.status})
+  return data
+ }
+
+ async function handleCallback(url,port){
+  const errParam=url.searchParams.get('error')
+  if(errParam){
+   pending=null
+   lastError=errParam==='access_denied'?'Вход отменён пользователем.':'Ошибка авторизации: '+errParam
+   return callbackHtml({ok:false,title:'Вход отменён',message:lastError})
+  }
+  const code=url.searchParams.get('code')||''
+  const state=url.searchParams.get('state')||''
+  if(!pending||Date.now()>pending.expiresAt||!code||!state||state!==pending.state){
+   lastError='Сессия входа устарела или не совпала. Нажмите «Войти через ESLL ID» снова.'
+   return callbackHtml({ok:false,title:'Сессия устарела',message:lastError})
+  }
+  const flow=pending
+  pending=null
+  try{
+   const tokens=await exchangeToken({
+    grant_type:'authorization_code',
+    client_id:ESLL_MUSIC_CLIENT_ID,
+    code,
+    redirect_uri:flow.redirectUri||`http://127.0.0.1:${port}/auth/callback`,
+    code_verifier:flow.verifier,
+   })
+   let user=null
+   try{
+    const uiRes=await fetch(`${getIssuer()}/oauth/userinfo`,{
+     headers:{Authorization:`Bearer ${tokens.access_token}`},
+     signal:AbortSignal.timeout(8000),
+    })
+    if(uiRes.ok)user=await uiRes.json()
+   }catch{}
+   writeSession({
+    accessToken:tokens.access_token,
+    refreshToken:tokens.refresh_token||'',
+    expiresAt:Date.now()+Math.max(60,(Number(tokens.expires_in)||900)-30)*1000,
+    user:user?{
+     id:user.sub,
+     email:user.email||'',
+     displayName:user.given_name||user.name||'Слушатель',
+     surname:user.family_name||'',
+     avatarUrl:user.picture||null,
+    }:null,
+    savedAt:Date.now(),
+   })
+   lastError=''
+   return callbackHtml({ok:true,title:'Вход выполнен',message:'Аккаунт ESLL ID подключён к esll // music. Ваши треки, друзья и волна синхронизируются автоматически.'})
+  }catch(e){
+   lastError=e.message||'Не удалось завершить вход через ESLL ID.'
+   return callbackHtml({ok:false,title:'Ошибка входа',message:lastError})
+  }
+ }
+
+ async function ensureAccessToken(forceRefresh=false){
+  const s=readSession()
+  if(!s)throw Object.assign(Error('Требуется вход через ESLL ID'),{status:401})
+  if(!forceRefresh&&s.accessToken&&s.expiresAt&&Date.now()<s.expiresAt)return s.accessToken
+  if(!s.refreshToken){
+   clearSession()
+   throw Object.assign(Error('Сессия ESLL ID истекла'),{status:401})
+  }
+  try{
+   const tokens=await exchangeToken({
+    grant_type:'refresh_token',
+    client_id:ESLL_MUSIC_CLIENT_ID,
+    refresh_token:s.refreshToken,
+   })
+   const next={
+    ...s,
+    accessToken:tokens.access_token,
+    refreshToken:tokens.refresh_token||s.refreshToken,
+    expiresAt:Date.now()+Math.max(60,(Number(tokens.expires_in)||900)-30)*1000,
+   }
+   writeSession(next)
+   return next.accessToken
+  }catch(e){
+   if(e.status===400||e.status===401)clearSession()
+   throw Object.assign(Error('Сессия ESLL ID завершена. Войдите снова.'),{status:401})
+  }
+ }
+
+ async function apiCall(path,opts={}){
+  let token=await ensureAccessToken(false)
+  let r=await fetch(`${getIssuer()}${path}`,{
+   method:opts.method||'GET',
+   headers:{
+    Authorization:`Bearer ${token}`,
+    ...(opts.body?{'Content-Type':'application/json'}:{}),
+   },
+   body:opts.body?JSON.stringify(opts.body):undefined,
+   signal:AbortSignal.timeout(12000),
+  })
+  if(r.status===401){
+   token=await ensureAccessToken(true)
+   r=await fetch(`${getIssuer()}${path}`,{
+    method:opts.method||'GET',
+    headers:{
+     Authorization:`Bearer ${token}`,
+     ...(opts.body?{'Content-Type':'application/json'}:{}),
+    },
+    body:opts.body?JSON.stringify(opts.body):undefined,
+    signal:AbortSignal.timeout(12000),
+   })
+  }
+  const data=await r.json().catch(()=>({}))
+  if(!r.ok){
+   if(r.status===401&&(data.error==='connection_revoked'||data.error==='invalid_token'))clearSession()
+   throw Object.assign(Error(data.message||data.error||'Ошибка синхронизации с ESLL ID'),{status:r.status,data})
+  }
+  return data
+ }
+
+ async function pullSync(){
+  const bundle=await apiCall('/api/apps/esll-music/sync')
+  const s=readSession()
+  if(s&&bundle?.user){
+   writeSession({...s,user:bundle.user,savedAt:Date.now()})
+  }
+  return bundle
+ }
+
+ async function pushSync(state){
+  return apiCall('/api/apps/esll-music/sync',{method:'PUT',body:{state}})
+ }
+
+ async function friendAction(payload){
+  return apiCall('/api/apps/esll-music/friends',{method:'POST',body:payload})
+ }
+
+ async function updateProfile(payload){
+  const res=await apiCall('/api/apps/esll-music/profile',{method:'PATCH',body:payload})
+  const s=readSession()
+  if(s&&res?.user)writeSession({...s,user:res.user,savedAt:Date.now()})
+  return res
+ }
+
+ async function logout(){
+  const s=readSession()
+  if(s?.refreshToken){
+   await fetch(`${getIssuer()}/oauth/revoke`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({token:s.refreshToken}),
+    signal:AbortSignal.timeout(4000),
+   }).catch(()=>{})
+  }
+  clearSession()
+  pending=null
+  lastError=''
+  return {ok:true}
+ }
+
+ return {getStatus,startAuth,openRegister,handleCallback,pullSync,pushSync,friendAction,updateProfile,logout}
+}

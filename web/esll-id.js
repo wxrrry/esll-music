@@ -1,0 +1,274 @@
+let esllIdStatus={authenticated:false,pending:false,issuer:'https://id.esllstudio.ru',registerUrl:'https://id.esllstudio.ru/?mode=new',user:null,error:''}
+let esllIdPollTimer=null
+let esllIdSyncTimer=null
+let esllIdSyncing=false
+let esllIdLastSyncAt=0
+let esllIdHydrating=false
+
+const SYNC_FIELDS=[
+ 'user','bio','fav','recent','lists','listMeta','remote','count','stats',
+ 'waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
+ 'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
+ 'eqEnabled','pan','mode8d','normalize','autoResume','audioOnly','noClips',
+ 'noAutoplay','wordsSize','boldWords','centerWords','manualScroll',
+ 'disableFileCovers','noHistory','noPlays','showPaused','trackSounds','fxShelf'
+]
+
+function isEsllIdReady(){
+ return Boolean(esllIdStatus?.authenticated)
+}
+
+function esllAvatarUrl(){
+ return esllIdStatus?.user?.avatarUrl||''
+}
+
+function buildCloudSnapshot(){
+ try{
+  const saved=JSON.parse(localStorage.esll1||'{}')
+  const out={}
+  for(const k of SYNC_FIELDS){
+   if(saved[k]!==undefined)out[k]=saved[k]
+  }
+  return out
+ }catch{
+  return {}
+ }
+}
+
+function hasLocalMusicData(){
+ try{
+  const s=JSON.parse(localStorage.esll1||'{}')
+  return Boolean((s.fav&&s.fav.length)||(s.lists&&s.lists.length)||(s.recent&&s.recent.length)||s.waveMood||s.waveMode)
+ }catch{
+  return false
+ }
+}
+
+function applyCloudSync(bundle){
+ if(!bundle)return
+ esllIdHydrating=true
+ try{
+  if(bundle.user){
+   esllIdStatus={...esllIdStatus,authenticated:true,user:bundle.user}
+  }
+  const cloud=bundle.state
+  if(cloud&&typeof cloud==='object'&&Object.keys(cloud).length>0){
+   const localFiles=tracks.filter(t=>!t.source)
+   tracks.length=0
+   const remote=Array.isArray(cloud.remote)?cloud.remote:[]
+   tracks.push(...remote,...localFiles)
+
+   const nextState={...state,version:2}
+   for(const k of SYNC_FIELDS){
+    if(cloud[k]!==undefined&&k!=='remote')nextState[k]=cloud[k]
+   }
+   if(bundle.user?.displayName&&!cloud.user)nextState.user=bundle.user.displayName
+   if(bundle.profile?.bio!==undefined&&!cloud.bio)nextState.bio=bundle.profile.bio
+   state=nextState
+   state.fav=Array.isArray(state.fav)?state.fav.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
+   state.recent=Array.isArray(state.recent)?state.recent.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
+   state.lists=Array.isArray(state.lists)?state.lists.map(l=>[l[0],...l.slice(1).filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length)]):[]
+   try{
+    localStorage.esll1=JSON.stringify({...state,remote})
+   }catch{}
+   if(typeof applyAppearance==='function')applyAppearance()
+   if(typeof applyEq==='function'&&!audio.paused)applyEq()
+   esllIdLastSyncAt=bundle.updatedAt?new Date(bundle.updatedAt).getTime():Date.now()
+  }else if(bundle.user?.displayName){
+   state.user=bundle.user.displayName
+   if(bundle.profile?.bio)state.bio=bundle.profile.bio
+   try{localStorage.esll1=JSON.stringify({...JSON.parse(localStorage.esll1||'{}'),user:state.user,bio:state.bio||''})}catch{}
+  }
+
+  if(bundle.profile){
+   accountData={profile:bundle.profile,links:bundle.links||[]}
+  }
+  if(typeof draw==='function')draw()
+  if(typeof loadWave==='function')loadWave(true)
+ }finally{
+  esllIdHydrating=false
+ }
+}
+
+function scheduleEsllSync(immediate=false){
+ if(esllIdHydrating||!isEsllIdReady())return
+ clearTimeout(esllIdSyncTimer)
+ if(immediate){pushEsllSync();return}
+ esllIdSyncTimer=setTimeout(()=>pushEsllSync(),2500)
+}
+
+async function pushEsllSync(keepalive=false){
+ if(!isEsllIdReady()||esllIdSyncing)return
+ esllIdSyncing=true
+ try{
+  const snapshot=buildCloudSnapshot()
+  const r=await fetch('/api/esll-id/sync',{
+   method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({state:snapshot}),
+   keepalive,
+  })
+  if(r.status===401){
+   esllIdStatus={...esllIdStatus,authenticated:false,user:null}
+   renderEsllAuthGate()
+   return
+  }
+  const data=await r.json().catch(()=>({}))
+  if(r.ok&&data.ok){
+   esllIdLastSyncAt=data.saved||Date.now()
+   if(accountData?.profile)accountData.profile.saved=esllIdLastSyncAt
+   if(page==='settings'&&typeof draw==='function')draw()
+  }
+ }catch{}finally{
+  esllIdSyncing=false
+ }
+}
+
+async function pullEsllSync(){
+ const r=await fetch('/api/esll-id/sync',{cache:'no-store'})
+ if(r.status===401){
+  esllIdStatus={...esllIdStatus,authenticated:false,user:null}
+  renderEsllAuthGate()
+  return null
+ }
+ if(!r.ok)throw Error('Не удалось загрузить профиль из ESLL ID')
+ const bundle=await r.json()
+ applyCloudSync(bundle)
+ if((!bundle.state||!Object.keys(bundle.state).length)&&hasLocalMusicData()){
+  await pushEsllSync()
+ }
+ return bundle
+}
+
+async function manualEsllSync(){
+ try{
+  if(typeof notice==='function')notice('Синхронизация с ESLL ID…')
+  await pushEsllSync()
+  await pullEsllSync()
+  if(typeof notice==='function')notice('Профиль, треки и волна синхронизированы')
+ }catch(e){
+  if(typeof notice==='function')notice(e.message||'Ошибка синхронизации')
+ }
+}
+
+function ensureAuthGateEl(){
+ let el=document.getElementById('esllAuthGate')
+ if(!el){
+  el=document.createElement('div')
+  el.id='esllAuthGate'
+  el.hidden=true
+  document.body.appendChild(el)
+ }
+ return el
+}
+
+function renderEsllAuthGate(message='',busy=false){
+ const el=ensureAuthGateEl()
+ if(isEsllIdReady()){
+  el.hidden=true
+  document.body.classList.remove('authLocked')
+  return
+ }
+ const regUrl=esllIdStatus?.registerUrl||'https://id.esllstudio.ru/?mode=new'
+ const statusText=message||esllIdStatus?.error||(esllIdStatus?.pending?'Завершите вход в открывшемся окне браузера…':'')
+ el.hidden=false
+ document.body.classList.add('authLocked')
+ el.innerHTML=`
+  <div class="authGateCard">
+    <div class="authGateMark">esll <em>//</em> music</div>
+    <span class="authGateBadge">● ESLL ID</span>
+    <h1>Единый вход в музыку</h1>
+    <p>Войдите через ESLL ID, чтобы ваши лайки, плейлисты, друзья и параметры «Моей волны» автоматически сохранялись и применялись на всех устройствах.</p>
+    <div class="authGateActions">
+      <button type="button" class="cta authGatePrimary" id="esllLoginBtn" ${busy?'disabled':''}>${busy?'Открываем браузер…':'Войти через ESLL ID'}</button>
+      <a class="authGateSecondary" id="esllRegisterBtn" href="${esc(regUrl)}" target="_blank" rel="noopener noreferrer">Создать аккаунт</a>
+    </div>
+    ${statusText?`<div class="authGateStatus${esllIdStatus?.error&&!message?' err':''}" role="status">${esc(statusText)}</div>`:''}
+    <small class="authGateNote">Если аккаунта ещё нет, нажмите «Создать аккаунт» — откроется сайт id.esllstudio.ru.</small>
+  </div>
+ `
+ el.querySelector('#esllLoginBtn').onclick=startEsllLogin
+ el.querySelector('#esllRegisterBtn').onclick=e=>{
+  e.preventDefault()
+  openEsllRegister()
+ }
+}
+
+async function startEsllLogin(){
+ renderEsllAuthGate('Открываем окно входа ESLL ID…',true)
+ try{
+  const r=await fetch('/api/esll-id/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+  const data=await r.json().catch(()=>({}))
+  if(!r.ok)throw Error(data.error||'Не удалось начать вход через ESLL ID')
+  if(!data.opened&&data.authUrl)window.open(data.authUrl,'_blank','noopener')
+  esllIdStatus={...esllIdStatus,pending:true,error:''}
+  renderEsllAuthGate('Завершите вход в открывшемся окне браузера…',false)
+  startEsllPoll()
+ }catch(e){
+  esllIdStatus={...esllIdStatus,pending:false,error:e.message}
+  renderEsllAuthGate('',false)
+ }
+}
+
+async function openEsllRegister(){
+ try{
+  const r=await fetch('/api/esll-id/open-register',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+  const data=await r.json().catch(()=>({}))
+  if(!data.opened&&data.url)window.open(data.url,'_blank','noopener')
+ }catch{
+  window.open('https://id.esllstudio.ru/?mode=new','_blank','noopener')
+ }
+}
+
+function startEsllPoll(){
+ clearInterval(esllIdPollTimer)
+ esllIdPollTimer=setInterval(async()=>{
+  try{
+   const r=await fetch('/api/esll-id/status',{cache:'no-store'})
+   if(!r.ok)return
+   const st=await r.json()
+   esllIdStatus=st
+   if(st.authenticated){
+    clearInterval(esllIdPollTimer)
+    esllIdPollTimer=null
+    renderEsllAuthGate()
+    await pullEsllSync()
+    if(typeof notice==='function')notice('Вход выполнен · профиль загружен из ESLL ID')
+   }else if(st.error){
+    renderEsllAuthGate('',false)
+   }
+  }catch{}
+ },1500)
+}
+
+async function logoutEsllId(){
+ try{
+  if(isEsllIdReady())await pushEsllSync()
+  await fetch('/api/esll-id/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+ }catch{}
+ clearTimeout(esllIdSyncTimer)
+ clearInterval(esllIdPollTimer)
+ esllIdStatus={...esllIdStatus,authenticated:false,pending:false,user:null,error:''}
+ accountData=null
+ renderEsllAuthGate()
+}
+
+async function initEsllId(){
+ try{
+  const r=await fetch('/api/esll-id/status',{cache:'no-store'})
+  if(!r.ok)return
+  esllIdStatus=await r.json()
+  if(esllIdStatus.authenticated){
+   renderEsllAuthGate()
+   await pullEsllSync()
+  }else{
+   renderEsllAuthGate()
+   if(esllIdStatus.pending)startEsllPoll()
+  }
+ }catch{
+  renderEsllAuthGate('Не удалось проверить статус ESLL ID. Убедитесь, что приложение запущено.',false)
+ }
+}
+
+window.addEventListener('visibilitychange',()=>{if(document.hidden&&isEsllIdReady())pushEsllSync(true)})
+window.addEventListener('beforeunload',()=>{if(isEsllIdReady())pushEsllSync(true)})

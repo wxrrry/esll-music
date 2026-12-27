@@ -6,6 +6,8 @@ import {checkUpdate,downloadAndInstall} from './update.mjs'
 import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
+import {createEsllIdClient} from './esll-id.mjs'
+const esllId=createEsllIdClient()
 let externalJoinCode=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
 import {execFileSync} from 'node:child_process'
@@ -47,6 +49,11 @@ createServer(async(req,res)=>{
  try{
  if(req.headers.host!==host||!['GET','POST'].includes(req.method)||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
  const url=new URL(req.url,'http://'+host)
+ if(url.pathname==='/auth/callback'&&req.method==='GET'){
+  const html=await esllId.handleCallback(url,port)
+  res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'})
+  return res.end(html)
+ }
  if(url.pathname.startsWith('/api/')){
   let result
   if(url.pathname==='/api/activity'){
@@ -166,6 +173,37 @@ createServer(async(req,res)=>{
     }catch{return null}
    }
    result=Response.json(await autoResolve(url,engine))
+  }else if(url.pathname==='/api/esll-id/status'){
+   result=Response.json(esllId.getStatus())
+  }else if(url.pathname==='/api/esll-id/start'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+   result=Response.json(esllId.startAuth(port))
+  }else if(url.pathname==='/api/esll-id/open-register'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+   result=Response.json(esllId.openRegister())
+  }else if(url.pathname==='/api/esll-id/sync'){
+   if(req.method==='POST'){
+    if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+    const body=await readJson(req,2100000)
+    try{result=Response.json(await esllId.pushSync(body.state||{}))}
+    catch(e){result=Response.json({error:e.message},{status:e.status||502})}
+   }else{
+    try{result=Response.json(await esllId.pullSync())}
+    catch(e){result=Response.json({error:e.message},{status:e.status||502})}
+   }
+  }else if(url.pathname==='/api/esll-id/friends'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const body=await readJson(req,1000)
+   try{result=Response.json(await esllId.friendAction(body))}
+   catch(e){result=Response.json({error:e.message},{status:e.status||400})}
+  }else if(url.pathname==='/api/esll-id/profile'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   const body=await readJson(req,2000)
+   try{result=Response.json(await esllId.updateProfile(body))}
+   catch(e){result=Response.json({error:e.message},{status:e.status||400})}
+  }else if(url.pathname==='/api/esll-id/logout'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+   result=Response.json(await esllId.logout())
   }else if(url.pathname==='/api/account'){
    let body=''
    req.setEncoding('utf8')
