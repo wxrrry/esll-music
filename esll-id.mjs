@@ -6,6 +6,27 @@ import {spawn} from 'node:child_process'
 export const DEFAULT_ESLL_ID_URL='https://id.esllstudio.ru'
 export const ESLL_MUSIC_CLIENT_ID='esll-music'
 
+export async function resilientFetch(url,init={},retries=2){
+ let lastErr=null
+ for(let attempt=0;attempt<=retries;attempt++){
+  const headers={...(init.headers||{})}
+  if(attempt>0)headers.Connection='close'
+  try{
+   const timeoutMs=init.timeoutMs||12000
+   const opts={...init,headers,signal:AbortSignal.timeout(timeoutMs)}
+   delete opts.timeoutMs
+   return await fetch(url,opts)
+  }catch(e){
+   lastErr=e
+   if(attempt<retries){
+    await new Promise(r=>setTimeout(r,250*(attempt+1)))
+   }
+  }
+ }
+ const code=lastErr?.cause?.code||lastErr?.name||''
+ throw Object.assign(Error('Нет связи с сервером ESLL ID'+(code?' ('+code+')':'')+'. Повторите попытку.'),{status:502,cause:lastErr})
+}
+
 function baseUrl(){
  return String(process.env.ESLL_ID_URL||DEFAULT_ESLL_ID_URL).replace(/\/+$/,'')
 }
@@ -125,11 +146,11 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
 
  async function exchangeToken(body){
   const form=new URLSearchParams(body)
-  const r=await fetch(`${getIssuer()}/oauth/token`,{
+  const r=await resilientFetch(`${getIssuer()}/oauth/token`,{
    method:'POST',
    headers:{'Content-Type':'application/x-www-form-urlencoded'},
    body:form.toString(),
-   signal:AbortSignal.timeout(12000),
+   timeoutMs:12000,
   })
   const data=await r.json().catch(()=>({}))
   if(!r.ok)throw Object.assign(Error(data.error_description||data.error||'Ошибка обмена токена'),{status:r.status})
@@ -161,10 +182,10 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
    })
    let user=null
    try{
-    const uiRes=await fetch(`${getIssuer()}/oauth/userinfo`,{
+    const uiRes=await resilientFetch(`${getIssuer()}/oauth/userinfo`,{
      headers:{Authorization:`Bearer ${tokens.access_token}`},
-     signal:AbortSignal.timeout(8000),
-    })
+     timeoutMs:8000,
+    },1)
     if(uiRes.ok)user=await uiRes.json()
    }catch{}
    writeSession({
@@ -218,25 +239,25 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
 
  async function apiCall(path,opts={}){
   let token=await ensureAccessToken(false)
-  let r=await fetch(`${getIssuer()}${path}`,{
+  let r=await resilientFetch(`${getIssuer()}${path}`,{
    method:opts.method||'GET',
    headers:{
     Authorization:`Bearer ${token}`,
     ...(opts.body?{'Content-Type':'application/json'}:{}),
    },
    body:opts.body?JSON.stringify(opts.body):undefined,
-   signal:AbortSignal.timeout(12000),
+   timeoutMs:12000,
   })
   if(r.status===401){
    token=await ensureAccessToken(true)
-   r=await fetch(`${getIssuer()}${path}`,{
+   r=await resilientFetch(`${getIssuer()}${path}`,{
     method:opts.method||'GET',
     headers:{
      Authorization:`Bearer ${token}`,
      ...(opts.body?{'Content-Type':'application/json'}:{}),
     },
     body:opts.body?JSON.stringify(opts.body):undefined,
-    signal:AbortSignal.timeout(12000),
+    timeoutMs:12000,
    })
   }
   const data=await r.json().catch(()=>({}))
@@ -274,12 +295,12 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
  async function logout(){
   const s=readSession()
   if(s?.refreshToken){
-   await fetch(`${getIssuer()}/oauth/revoke`,{
+   await resilientFetch(`${getIssuer()}/oauth/revoke`,{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({token:s.refreshToken}),
-    signal:AbortSignal.timeout(4000),
-   }).catch(()=>{})
+    timeoutMs:4000,
+   },1).catch(()=>{})
   }
   clearSession()
   pending=null

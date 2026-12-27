@@ -1016,3 +1016,37 @@ test('Telegram initData HMAC-SHA256 verification and signed session cookies',()=
  assert.match(html,/telegram\.js/)
  assert.match(html,/id="mobileTabs"/)
 })
+
+test('resilientFetch retries friendAction on transient fetch failed with Connection close and localizes permanent failure',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'esll-id-retry-'))
+ const headersSeen=[]
+ let mode='transient'
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  const u=new URL(url)
+  if(u.pathname==='/oauth/token')return Response.json({access_token:'at-ok',refresh_token:'rt-ok',expires_in:900})
+  if(u.pathname==='/api/apps/esll-music/friends'){
+   headersSeen.push(opts.headers||{})
+   if(mode==='transient'&&headersSeen.length===1)throw new TypeError('fetch failed')
+   if(mode==='fail')throw Object.assign(new TypeError('fetch failed'),{cause:{code:'ECONNRESET'}})
+   return Response.json({ok:true,links:[{code:'aabbccddeeff',name:'Друг',accepted:0,sender:'self'}]})
+  }
+  return new Response('',{status:404})
+ })
+ try{
+  const client=createEsllIdClient({dataDir:dir,issuer:'https://id.esllstudio.ru',openBrowser:()=>true})
+  const {authUrl}=client.startAuth(5195)
+  const st=new URL(authUrl).searchParams.get('state')
+  await client.handleCallback(new URL(`http://127.0.0.1:5195/auth/callback?code=c1&state=${encodeURIComponent(st)}`),5195)
+  const ok=await client.friendAction({action:'invite',code:'aabbccddeeff'})
+  assert.equal(ok.ok,true)
+  assert.equal(headersSeen.length,2)
+  assert.equal(headersSeen[1].Connection,'close')
+  mode='fail'
+  await assert.rejects(client.friendAction({action:'invite',code:'aabbccddeeff'}),e=>{
+   assert.match(e.message,/Нет связи с сервером ESLL ID/)
+   assert.match(e.message,/ECONNRESET/)
+   assert.doesNotMatch(e.message,/^fetch failed$/i)
+   return true
+  })
+ }finally{rmSync(dir,{recursive:true,force:true})}
+})

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { api, autoResolve } from './catalog.mjs'
 import { openDB } from './db.mjs'
 import { account } from './social.mjs'
-import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair } from './esll-id.mjs'
+import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair, resilientFetch } from './esll-id.mjs'
 import { createRoomRelay, joinRoomRelay, syncRoomRelay, getRoomRelay, leaveRoomRelay } from './party.mjs'
 import { resolveYoutubeAudio, streamYoutubeAudio } from './ytstream.mjs'
 import { verifyTelegramInitData, createSessionCookie, readSessionCookie } from './telegram-auth.mjs'
@@ -103,11 +103,11 @@ function setEsllSession(sid, esll) {
 
 async function exchangeEsllToken(body) {
   const form = new URLSearchParams(body)
-  const r = await fetch(`${ESLL_ID_URL}/oauth/token`, {
+  const r = await resilientFetch(`${ESLL_ID_URL}/oauth/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: form.toString(),
-    signal: AbortSignal.timeout(12000),
+    timeoutMs: 12000,
   })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw Object.assign(Error(data.error_description || data.error || 'Ошибка обмена токена'), { status: r.status })
@@ -145,25 +145,25 @@ async function ensureUserEsllToken(sid, forceRefresh = false) {
 
 async function esllApiCall(sid, path, opts = {}) {
   let token = await ensureUserEsllToken(sid, false)
-  let r = await fetch(`${ESLL_ID_URL}${path}`, {
+  let r = await resilientFetch(`${ESLL_ID_URL}${path}`, {
     method: opts.method || 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
       ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
     },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-    signal: AbortSignal.timeout(12000),
+    timeoutMs: 12000,
   })
   if (r.status === 401) {
     token = await ensureUserEsllToken(sid, true)
-    r = await fetch(`${ESLL_ID_URL}${path}`, {
+    r = await resilientFetch(`${ESLL_ID_URL}${path}`, {
       method: opts.method || 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
         ...(opts.body ? { 'Content-Type': 'application/json' } : {}),
       },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(12000),
+      timeoutMs: 12000,
     })
   }
   const data = await r.json().catch(() => ({}))
@@ -226,10 +226,10 @@ createServer(async (req, res) => {
         })
         let user = null
         try {
-          const uiRes = await fetch(`${ESLL_ID_URL}/oauth/userinfo`, {
+          const uiRes = await resilientFetch(`${ESLL_ID_URL}/oauth/userinfo`, {
             headers: { Authorization: `Bearer ${tokens.access_token}` },
-            signal: AbortSignal.timeout(8000),
-          })
+            timeoutMs: 8000,
+          }, 1)
           if (uiRes.ok) user = await uiRes.json()
         } catch {}
         setEsllSession(flow.sid, {
@@ -396,12 +396,12 @@ createServer(async (req, res) => {
         const sid = getSid(req)
         const row = getSessionRow(sid)
         if (row?.esll?.refreshToken) {
-          await fetch(`${ESLL_ID_URL}/oauth/revoke`, {
+          await resilientFetch(`${ESLL_ID_URL}/oauth/revoke`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: row.esll.refreshToken }),
-            signal: AbortSignal.timeout(4000),
-          }).catch(() => {})
+            timeoutMs: 4000,
+          }, 1).catch(() => {})
         }
         if (sid) setEsllSession(sid, null)
         return sendJson(res, { ok: true })

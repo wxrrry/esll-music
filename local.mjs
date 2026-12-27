@@ -186,7 +186,7 @@ createServer(async(req,res)=>{
    result=Response.json(esllId.openAccount())
   }else if(url.pathname==='/api/esll-id/sync'){
    if(req.method==='POST'){
-    if(req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+    if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
     const body=await readJson(req,2100000)
     try{result=Response.json(await esllId.pushSync(body.state||{}))}
     catch(e){result=Response.json({error:e.message},{status:e.status||502})}
@@ -195,12 +195,12 @@ createServer(async(req,res)=>{
     catch(e){result=Response.json({error:e.message},{status:e.status||502})}
    }
   }else if(url.pathname==='/api/esll-id/friends'){
-   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
    const body=await readJson(req,1000)
    try{result=Response.json(await esllId.friendAction(body))}
    catch(e){result=Response.json({error:e.message},{status:e.status||400})}
   }else if(url.pathname==='/api/esll-id/profile'){
-   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
    const body=await readJson(req,2000)
    try{result=Response.json(await esllId.updateProfile(body))}
    catch(e){result=Response.json({error:e.message},{status:e.status||400})}

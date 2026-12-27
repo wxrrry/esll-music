@@ -10,18 +10,21 @@ async function profileApi(payload,restore=false){
   }
   if(payload.action==='register'){
    const r=await fetch('/api/esll-id/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:payload.name})})
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка обновления профиля')
+   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка обновления профиля')
    return data
   }
   if(['invite','accept','remove'].includes(payload.action)){
    const r=await fetch('/api/esll-id/friends',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:payload.action,code:payload.code})})
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка работы с друзьями')
+   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка работы с друзьями')
    return data
   }
   if(payload.action==='backup'){
    const parsed=JSON.parse(payload.snapshot||'{}')
    const r=await fetch('/api/esll-id/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:{...buildCloudSnapshot(),...parsed}})})
-   const data=await r.json();if(!r.ok)throw Error(data.error||'Ошибка сохранения в ESLL ID')
+   if(r.status===401){logoutEsllId();throw Error('Сессия ESLL ID завершена')}
+   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||'Ошибка сохранения в ESLL ID')
    return data
   }
  }
@@ -261,7 +264,8 @@ async function accountAction(action,value){
  if(code&&code===accountData?.profile?.code)return notice('Это ваш собственный код')
  const result=await profileApi({action,name:action==='register'?value:undefined,code})
  if(result.profile){state.user=result.profile.name;save();draw()}
- await getAccount()
+ if(Array.isArray(result.links)&&accountData){accountData={...accountData,links:result.links};draw()}
+ try{await getAccount()}catch{}
  if(action==='invite')notice(accountData?.links?.find(x=>x.code===code)?.accepted?'Друг добавлен':'Заявка отправлена. Ждём подтверждения.')
  if(action==='accept')notice('Друг добавлен')
  }catch(e){profileError(e)}
