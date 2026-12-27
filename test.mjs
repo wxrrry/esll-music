@@ -1310,7 +1310,10 @@ test('publishProfileCard and fetchProfileCard encrypt and decrypt friend profile
  globalThis.fetch=async(url,opts={})=>{
   const u=new URL(url)
   if(opts.method==='POST'){
+   assert.ok(u.pathname.length-1<=64,'ntfy.sh topic exceeds 64 chars: '+u.pathname)
+   assert.match(u.pathname,/^\/esll-p-[a-f0-9]{32}$/)
    const body=String(opts.body||'')
+   assert.ok(body.length<3950,'payload exceeds ntfy.sh limit: '+body.length)
    assert.ok(!body.includes('Секретный трек'),'plaintext track leaked to relay')
    assert.ok(!body.includes('Секретный артист'),'plaintext artist leaked to relay')
    assert.ok(!body.includes('Аня'),'plaintext name leaked to relay')
@@ -1321,33 +1324,63 @@ test('publishProfileCard and fetchProfileCard encrypt and decrypt friend profile
   return new Response((inbox.get(topic)||[]).join('\n'),{status:200})
  }
  const code='abcdef123456'
+ const fresh=await import('./friends.mjs?cardread')
+ // Fetch before publish must return null and NOT cache null
+ assert.equal(await fresh.fetchProfileCard(code),null)
+ const mkTrack=(n)=>({key:'sc:'+n,source:'sc',name:'Секретный трек '+n+' с длинным названием',artist:'Секретный артист '+n,cover:'https://i1.sndcdn.com/artworks-long-cover-url-'+n+'-t500x500.jpg',d:180+n})
  const pub=await publishProfileCard(code,{
   name:'Аня',
-  bio:'Привет',
+  bio:'Привет, слушаю много музыки каждый день',
   avatarUrl:'https://id.esllstudio.ru/uploads/a.png',
   waveMood:'Бодрое',
   updatedAt:Date.now()-5000,
-  nowPlaying:{key:'sc:1',source:'sc',name:'Секретный трек',artist:'Секретный артист',cover:'https://img.example/1.jpg',d:150},
-  stats:{seconds:3600,listens:10,favCount:2,listsCount:1,artistsCount:3},
-  topTracks:[{key:'sc:1',source:'sc',name:'Секретный трек',artist:'Секретный артист',cover:'https://img.example/1.jpg',d:150,count:5}],
-  topArtists:[{name:'Секретный артист',count:5,image:'https://img.example/a.jpg'}],
-  favTracks:[{key:'dz:2',source:'dz',name:'Любимая',artist:'Автор',cover:'',d:200},{key:'local:9',source:'local',name:'Локальный',artist:'Я',d:100}],
-  playlists:[{name:'Ночь',count:4,cover:''}]
+  nowPlaying:mkTrack(0),
+  stats:{seconds:3600,listens:10,favCount:10,listsCount:6,artistsCount:5},
+  topTracks:Array.from({length:8},(_,i)=>({...mkTrack(i+1),count:20-i})),
+  topArtists:Array.from({length:5},(_,i)=>({name:'Секретный артист '+(i+1),count:15-i,image:'https://i1.sndcdn.com/artworks-artist-'+i+'-t500x500.jpg'})),
+  favTracks:[...Array.from({length:10},(_,i)=>mkTrack(i+10)),{key:'local:9',source:'local',name:'Локальный',artist:'Я',d:100}],
+  playlists:Array.from({length:6},(_,i)=>({name:'Плейлист '+i,count:4+i,cover:'https://i1.sndcdn.com/artworks-pl-'+i+'-t500x500.jpg'}))
  })
  assert.equal(pub.ok,true)
- assert.equal(pub.card.favTracks.length,1)
+ assert.equal(pub.card.favTracks.length,10)
  const code2='fedcba654321'
  await publishProfileCard(code2,{name:'Борис',topTracks:[{name:'Трек',artist:'Исп',count:3}],updatedAt:1000})
- // Test decryption from relay using a fresh module import (empty cache)
- const fresh=await import('./friends.mjs?cardread')
+ // Test decryption from relay using fresh import (proves null was not cached)
  const loaded=await fresh.fetchProfileCard(code)
  assert.equal(loaded.name,'Аня')
- assert.equal(loaded.nowPlaying.name,'Секретный трек')
- assert.equal(loaded.topTracks[0].count,5)
- assert.equal(loaded.topArtists[0].name,'Секретный артист')
- assert.equal(loaded.favTracks.length,1)
- assert.equal(loaded.playlists[0].name,'Ночь')
+ assert.match(loaded.nowPlaying.name,/Секретный трек/)
+ assert.equal(loaded.topTracks[0].count,20)
+ assert.match(loaded.topArtists[0].name,/Секретный артист/)
+ assert.equal(loaded.playlists.length>=3,true)
  assert.equal(await fresh.fetchProfileCard('bad'),null)
+})
+
+test('saveLocalUpload and updateOfflineCover persist local audio files on disk with dedup',async()=>{
+ const {mkdtempSync,rmSync}=await import('node:fs')
+ const {tmpdir}=await import('node:os')
+ const {join}=await import('node:path')
+ const {saveLocalUpload,updateOfflineCover,listOffline,getOfflineFile,getOfflineCover}=await import('./offline.mjs?localtest')
+ const dir=mkdtempSync(join(tmpdir(),'esll-local-'))
+ try{
+  const audio=Buffer.alloc(2048,0x42)
+  const item1=saveLocalUpload({name:'Мой трек',artist:'Мой артист',d:185,mime:'audio/mpeg',fxKey:'fx1'},audio,null,dir)
+  assert.equal(item1.local,true)
+  assert.match(item1.key,/^local:[a-f0-9]{16}$/)
+  assert.equal(item1.hasCover,false)
+  const cover=Buffer.alloc(512,0x7f)
+  assert.equal(updateOfflineCover(item1.id,cover,'image/png',dir),true)
+  const item2=saveLocalUpload({name:'Мой трек',artist:'Мой артист',d:185,mime:'audio/mpeg',fxKey:'fx1'},audio,null,dir)
+  assert.equal(item2.id,item1.id)
+  assert.equal(item2.hasCover,true)
+  const listed=listOffline(dir)
+  assert.equal(listed.length,1)
+  assert.equal(listed[0].local,true)
+  assert.equal(listed[0].hasCover,true)
+  assert.equal(getOfflineFile(item1.id,dir).size,2048)
+  assert.equal(getOfflineCover(item1.id,dir).mime,'image/png')
+ }finally{
+  rmSync(dir,{recursive:true,force:true})
+ }
 })
 
 test('share links use esllmusic:// protocol URLs on desktop',()=>{

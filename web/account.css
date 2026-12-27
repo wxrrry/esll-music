@@ -74,7 +74,7 @@ aside .hasBadge::after{content:'';position:absolute;top:5px;right:5px;width:9px;
 .contactMain{display:flex;align-items:center;gap:14px;flex:1;min-width:0;text-align:left;padding:0;background:none;color:inherit;cursor:pointer}
 .contact:has(.contactMain:hover){background:#16161b;border-color:#ffffff24}
 .contact.incoming:has(.contactMain:hover){background:color-mix(in srgb,var(--red) 14%,#101013)}
-.friendBackBar{display:flex;align-items:center;margin:12px 0 8px}
+.friendBackBar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 8px}
 .friendBackBtn{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border-radius:10px;background:#ffffff0d;color:#dcdce6;font-size:13.5px}
 .friendBackBtn:hover{background:#ffffff1a;color:#fff}
 .friendBackBtn svg{width:16px;height:16px}

@@ -84,18 +84,63 @@ async function processArt(){
   }).catch(()=>requestedArt.delete(hash)).finally(()=>{runningArt--;processArt()})
  }
 }
+async function persistLocalFile(f,tr,picture){
+ if(location.hostname!=='127.0.0.1')return
+ try{
+  if(!tr.d){
+   await new Promise(r=>setTimeout(r,400))
+  }
+  const meta={
+   name:tr.name||'Трек',
+   artist:tr.artist||'Локальный файл',
+   album:tr.album||'',
+   d:Math.max(0,Math.floor(Number(tr.d)||0)),
+   mime:f.type||'audio/mpeg',
+   fxKey:tr.fxKey||''
+  }
+  const res=await fetch('/api/offline/upload',{
+   method:'POST',
+   headers:{'Content-Type':f.type||'audio/mpeg','X-Track-Meta':encodeURIComponent(JSON.stringify(meta))},
+   body:f
+  })
+  const data=await res.json().catch(()=>({}))
+  if(!res.ok||!data.item?.id)return
+  const it=data.item
+  tr.key=it.key
+  tr.offlineId=it.id
+  tr.localSaved=true
+  tr.url='/api/offline/file/'+it.id
+  if(typeof offlineMap==='object'&&offlineMap?.set)offlineMap.set(it.key,it)
+  if(picture?.data?.length&&/^image\/(jpeg|jpg|png|webp|gif)$/i.test(picture.format)){
+   try{
+    const cRes=await fetch('/api/offline/cover/'+encodeURIComponent(it.id),{
+     method:'POST',
+     headers:{'Content-Type':picture.format},
+     body:new Uint8Array(picture.data)
+    })
+    if(cRes.ok){
+     tr.cover='/api/offline/cover/'+it.id
+     it.hasCover=true
+    }
+   }catch{}
+  }
+  if(typeof save==='function')save()
+  if(typeof draw==='function')draw()
+ }catch{}
+}
 function importFiles(files){
  for(const f of files){
   const url=URL.createObjectURL(f),a=new Audio(url),title=f.name.replace(/\.[^.]+$/,'')
   const parts=title.split(/\s+[-–—]\s+/)
   const tr={fxKey:JSON.stringify([f.name,f.size,f.lastModified]),name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
   const i=tracks.push(tr)-1
-  a.onloadedmetadata=()=>{tr.d=a.duration;draw()}
+  a.onloadedmetadata=()=>{if(Number.isFinite(a.duration)&&a.duration>0)tr.d=a.duration;draw()}
   const finish=tags=>{
    tr.name=tags?.title||tr.name;tr.artist=tags?.artist||tr.artist;tr.album=tags?.album
    const picture=tags?.picture
    if(picture?.data?.length&&/^image\/(jpeg|jpg|png|webp|gif)$/i.test(picture.format))tr.cover=URL.createObjectURL(new Blob([new Uint8Array(picture.data)],{type:picture.format}))
    tr.reading=false;draw();updateArt(i)
+   persistLocalFile(f,tr,picture)
   }
   try{jsmediatags.read(f,{onSuccess:r=>finish(r.tags),onError:()=>finish()})}catch{finish()}
  }

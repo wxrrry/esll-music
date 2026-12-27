@@ -63,6 +63,7 @@ function recordListen(){
    if(t.genre)state.stats.genres[t.genre]=(state.stats.genres[t.genre]||0)+1
   }
   save();scheduleWave()
+  if(typeof publishMyProfileCard==='function')publishMyProfileCard(false)
  }
 }
 setInterval(()=>{

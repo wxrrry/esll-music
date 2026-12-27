@@ -3,7 +3,7 @@ import {desktopAccount,friendStore,publishProfileCard,fetchProfileCard} from './
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
-import {listOffline,saveOffline,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
+import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
 import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
@@ -40,6 +40,16 @@ function setAutostart(enabled){
  }
  try{execFileSync('reg',['delete',RUN_KEY,'/v',RUN_NAME,'/f'],{stdio:'ignore'})}catch{}
  return {supported:true,enabled:false}
+}
+async function readRaw(req,limit){
+ const chunks=[];let total=0
+ for await(const part of req){
+  const b=Buffer.isBuffer(part)?part:Buffer.from(part)
+  total+=b.length
+  if(total>limit)throw Object.assign(Error('Too large'),{status:413})
+  chunks.push(b)
+ }
+ return Buffer.concat(chunks)
 }
 async function readJson(req,limit=8000){
  let body=''
@@ -138,6 +148,14 @@ createServer(async(req,res)=>{
    return streamYoutubeAudio(req,res,url.searchParams.get('id')||'')
   }else if(url.pathname==='/api/offline'){
    result=Response.json({items:listOffline()})
+  }else if(url.pathname==='/api/offline/upload'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+   try{
+    const buf=await readRaw(req,80*1024*1024)
+    let meta={}
+    try{meta=JSON.parse(decodeURIComponent(String(req.headers['x-track-meta']||'{}')))}catch{}
+    result=Response.json({item:saveLocalUpload(meta,buf)})
+   }catch(e){result=Response.json({error:e.message||'Ошибка сохранения'},{status:e.status||422})}
   }else if(url.pathname==='/api/offline/save'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    try{result=Response.json({item:await saveOffline(await readJson(req,300000))})}
@@ -148,10 +166,19 @@ createServer(async(req,res)=>{
    result=Response.json({removed:removeOffline(id)})
   }else if(url.pathname.startsWith('/api/offline/cover/')){
    const fileId=url.pathname.slice('/api/offline/cover/'.length)
-   const found=getOfflineCover(fileId)
-   if(!found){res.writeHead(404);return res.end()}
-   res.writeHead(200,{'Content-Type':found.mime,'Cache-Control':'private, max-age=86400'})
-   return res.end(found.buf)
+   if(req.method==='POST'){
+    if(req.headers.origin!=='http://'+host){res.writeHead(403);return res.end()}
+    try{
+     const buf=await readRaw(req,5*1024*1024)
+     const ct=String(req.headers['content-type']||'image/jpeg').split(';')[0].trim().toLowerCase()
+     result=Response.json({ok:updateOfflineCover(fileId,buf,ct)})
+    }catch(e){result=Response.json({error:e.message},{status:e.status||422})}
+   }else{
+    const found=getOfflineCover(fileId)
+    if(!found){res.writeHead(404);return res.end()}
+    res.writeHead(200,{'Content-Type':found.mime,'Cache-Control':'private, max-age=86400'})
+    return res.end(found.buf)
+   }
   }else if(url.pathname.startsWith('/api/offline/lyrics/')){
    const fileId=url.pathname.slice('/api/offline/lyrics/'.length)
    const found=getOfflineLyrics(fileId)
@@ -220,8 +247,9 @@ createServer(async(req,res)=>{
     catch(e){result=Response.json({error:e.message},{status:e.status||400})}
    }else{
     const code=String(url.searchParams.get('code')||'').trim().toLowerCase()
+    const force=url.searchParams.get('force')==='1'
     const [relayCard,esllCard]=await Promise.all([
-     fetchProfileCard(code).catch(()=>null),
+     fetchProfileCard(code,force).catch(()=>null),
      esllId.getFriendProfile(code).catch(()=>null)
     ])
     const card=esllCard?{

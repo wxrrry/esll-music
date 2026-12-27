@@ -30,9 +30,47 @@ async function loadOfflineList(){
   if(!r.headers.get('content-type')?.includes('json'))return
   const {items}=await r.json()
   offlineMap.clear()
-  for(const it of (items||[]))offlineMap.set(it.key,it)
-  if(page==='local')draw()
+  for(const it of (items||[])){
+   offlineMap.set(it.key,it)
+   if(it.local){
+    const obj={
+     key:it.key,
+     offlineId:it.id,
+     localSaved:true,
+     fxKey:it.fxKey||it.key,
+     name:it.name,
+     artist:it.artist,
+     album:it.album||'',
+     cover:it.hasCover?'/api/offline/cover/'+it.id:'',
+     d:it.d||0,
+     url:'/api/offline/file/'+it.id
+    }
+    const existing=tracks.find(t=>t.key===it.key)
+    if(existing){
+     existing.url=obj.url
+     existing.offlineId=obj.offlineId
+     existing.localSaved=true
+     existing.removed=false
+     if(!existing.cover&&obj.cover)existing.cover=obj.cover
+     if(!existing.d&&obj.d)existing.d=obj.d
+    }else tracks.push(obj)
+   }
+  }
+  if(page==='local'||page==='fav'||page==='recent'||typeof page==='number')draw()
  }catch{}
+}
+async function removeLocalTrack(i){
+ const t=tracks[i]
+ if(!t)return
+ if(t.offlineId){
+  try{await fetch('/api/offline/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:t.offlineId})})}catch{}
+  if(t.key)offlineMap.delete(t.key)
+ }
+ t.removed=true;t.localSaved=false;t.url=''
+ state.fav=state.fav.filter(x=>x!==i)
+ state.recent=state.recent.filter(x=>x!==i)
+ state.lists=state.lists.map(([n,...ids])=>[n,...ids.filter(x=>x!==i)])
+ save();pop.close();draw();notice('Файл удалён с устройства')
 }
 function offlineEntry(t){return t?.key?offlineMap.get(t.key)||null:null}
 function saveResume(force=false){
@@ -43,7 +81,7 @@ function saveResume(force=false){
  const t=tracks[id]
  const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*(t.d||0)/1000)
  const data={
-  track:t.source?t:null,
+  track:(t.source||t.localSaved)?t:null,
   key:t.key||'',
   queueKeys:queue.map(i=>tracks[i]?.key).filter(Boolean).slice(0,40),
   time:Math.max(0,Math.floor(pos||0)),
@@ -74,7 +112,7 @@ function restoreResume(){
  }catch{}
 }
 function offlineSectionHtml(){
- const items=[...offlineMap.values()]
+ const items=[...offlineMap.values()].filter(it=>!it.local)
  if(!items.length)return ''
  const rowsHtml=items.map(it=>'<div class="row offlineRow"><button class="track" onclick="playOfflineItem(&quot;'+esc(it.key)+'&quot;)">'+(it.hasCover?'<img class="art" src="/api/offline/cover/'+esc(it.id)+'" alt="">':it.cover?'<img class="art" src="'+esc(it.cover)+'" alt="">':'<span class="art badge neutral">'+ic('download')+'</span>')+'<span class="cut"><b>'+esc(it.name)+'</b><small>'+esc(it.artist)+' · '+(it.size/(1024*1024)).toFixed(1)+' МБ'+(it.hasLyrics?' · текст':'')+'</small></span></button><span class="sourceTag">Офлайн</span><small>'+(it.d?time(it.d):'—')+'</small>'+btn('trash-2','Удалить из офлайна','removeOfflineTrack(&quot;'+esc(it.id)+'&quot;,&quot;'+esc(it.key)+'&quot;)')+'</div>').join('')
  return '<div class="title"><h2>Офлайн<em>-кэш</em></h2><small style="color:var(--sub)">'+items.length+' треков</small></div>'+rowsHtml+'<br>'
@@ -130,7 +168,7 @@ if(state.noClips)for(const t of tracks)if(t.match&&isFragment(t.match))delete t.
 const save=()=>{
  const useful=new Set([...state.fav,...state.recent,...state.lists.flatMap(l=>l.slice(1))])
  const remote=[],map=new Map()
- tracks.forEach((t,i)=>{if(t.source&&useful.has(i))map.set(i,remote.push(t)-1)})
+ tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
  try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});if(typeof scheduleEsllSync==='function')scheduleEsllSync()}catch{notice('Недостаточно места в браузере для сохранения');return false}
 }
@@ -280,7 +318,7 @@ else if(page==='settings')renderSettings()
 else if(page==='wave')view.innerHTML='<div class="title"><h2>Моя волна</h2>'+btn('refresh-cw','Обновить','loadWave(true)','dot')+'</div>'+rows(waveIds)
 
 else{
-let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source),queue,search:all.filter(i=>(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
+let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source&&!tracks[i].removed),queue,search:all.filter(i=>!tracks[i].removed&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
 const plMeta=list?listMetaOf(list[0]):null
 const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · '+(ids.length)+' треков</small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
 view.innerHTML=plHead+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}

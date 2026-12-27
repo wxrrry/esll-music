@@ -321,7 +321,7 @@ async function batchMatch(){
 }
 function trackTools(i){
  const t=tracks[i]
- return extraTools(i)+(t.source?'<button class="nav" onclick="matchBox('+i+',menuQueue)">'+ic('replace')+'Выбрать другую запись</button><button class="nav" onclick="lyrics('+i+')">'+ic('text')+'Текст песни</button>':'')+(t.albumRef?'<button class="nav" onclick="openAlbum('+i+')">'+ic('disc')+'Открыть альбом</button>':'')
+ return extraTools(i)+(t.source?'<button class="nav" onclick="matchBox('+i+',menuQueue)">'+ic('replace')+'Выбрать другую запись</button><button class="nav" onclick="lyrics('+i+')">'+ic('text')+'Текст песни</button>':(t.offlineId?'<button class="nav" onclick="removeLocalTrack('+i+')">'+ic('trash-2')+'Удалить файл</button>':''))+(t.albumRef?'<button class="nav" onclick="openAlbum('+i+')">'+ic('disc')+'Открыть альбом</button>':'')
 }
 let platformLoad
 function loadSound(){

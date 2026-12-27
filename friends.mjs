@@ -1,9 +1,10 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 'node:crypto'
+import {deflateRawSync,inflateRawSync} from 'node:zlib'
 
 const base=String(process.env.ESLL_PARTY_RELAY||'https://ntfy.sh').replace(/\/+$/,'')
 const keyFor=(code,purpose)=>createHash('sha256').update('esll-friends-v1/'+purpose+'/'+code).digest()
 const inbox=code=>base+'/esll-friends-'+keyFor(code,'topic').toString('hex')
-const profileTopic=code=>base+'/esll-profile-'+keyFor(code,'profile-topic').toString('hex')
+const profileTopic=code=>base+'/esll-p-'+keyFor(code,'profile-topic').toString('hex').slice(0,32)
 const valid=code=>typeof code==='string'&&/^[a-f0-9]{12}$/.test(code)
 const failure=()=>Error('Сервер заявок недоступен. Проверьте сеть и обновите список.')
 const lifetime=12*3600*1000
@@ -99,19 +100,53 @@ function open(code,message,purpose='message'){
  cipher.setAuthTag(bytes.subarray(12,28))
  return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]).toString())
 }
+function sealBytes(code,buf,purpose){
+ const iv=randomBytes(12)
+ const cipher=createCipheriv('aes-256-gcm',keyFor(code,purpose),iv)
+ const data=Buffer.concat([cipher.update(buf),cipher.final()])
+ return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64')
+}
+function openBytes(code,message,purpose){
+ const bytes=Buffer.from(message,'base64')
+ const cipher=createDecipheriv('aes-256-gcm',keyFor(code,purpose),bytes.subarray(0,12))
+ cipher.setAuthTag(bytes.subarray(12,28))
+ return Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()])
+}
+function sealCard(code,card){
+ const variants=[
+  card,
+  {...card,favTracks:(card.favTracks||[]).slice(0,6),playlists:(card.playlists||[]).slice(0,4)},
+  {...card,favTracks:(card.favTracks||[]).slice(0,4).map(t=>({...t,cover:''})),topTracks:(card.topTracks||[]).map(t=>({...t,cover:''})),playlists:(card.playlists||[]).slice(0,4).map(p=>({...p,cover:''}))},
+  {...card,favTracks:[],topArtists:(card.topArtists||[]).map(a=>({...a,image:''})),topTracks:(card.topTracks||[]).slice(0,5).map(t=>({...t,cover:''})),playlists:(card.playlists||[]).slice(0,3).map(p=>({...p,cover:''}))}
+ ]
+ let msg=''
+ for(const v of variants){
+  const packed=Buffer.concat([Buffer.from([1]),deflateRawSync(Buffer.from(JSON.stringify(v),'utf8'))])
+  msg=sealBytes(code,packed,'profile-card')
+  if(msg.length<=3900)return msg
+ }
+ return msg
+}
+function openCard(code,message){
+ const plain=openBytes(code,message,'profile-card')
+ if(plain.length>0&&plain[0]===1){
+  return JSON.parse(inflateRawSync(plain.subarray(1)).toString('utf8'))
+ }
+ return JSON.parse(plain.toString('utf8'))
+}
 export async function publishProfileCard(code,card){
  if(!valid(code))throw Error('Некорректный код профиля')
  const clean=sanitizeProfileCard(card)
- const message=seal(code,clean,'profile-card')
+ const message=sealCard(code,clean)
  const r=await fetch(profileTopic(code),{method:'POST',headers:{'Cache':'yes'},body:message,signal:AbortSignal.timeout(4500)}).catch(()=>null)
  if(!r?.ok)throw Error('Не удалось опубликовать карточку профиля')
  profileCardCache.set(code,{card:clean,at:Date.now()})
  return {ok:true,card:clean}
 }
-export async function fetchProfileCard(code){
+export async function fetchProfileCard(code,force=false){
  if(!valid(code))return null
  const cached=profileCardCache.get(code)
- if(cached&&Date.now()-cached.at<30000)return cached.card
+ if(!force&&cached&&cached.card&&Date.now()-cached.at<15000)return cached.card
  const r=await fetch(profileTopic(code)+'/json?poll=1&since=12h',{signal:AbortSignal.timeout(4500)}).catch(()=>null)
  if(!r?.ok)return cached?.card||null
  let best=null
@@ -121,12 +156,13 @@ export async function fetchProfileCard(code){
   try{
    const msg=JSON.parse(line).message
    if(!msg)continue
-   parsed=open(code,msg,'profile-card')
+   parsed=openCard(code,msg)
   }catch{continue}
   const clean=sanitizeProfileCard(parsed)
   if(!best||clean.updatedAt>=best.updatedAt)best=clean
  }
- profileCardCache.set(code,{card:best,at:Date.now()})
+ if(best)profileCardCache.set(code,{card:best,at:Date.now()})
+ else profileCardCache.delete(code)
  return best
 }
 export function friendStore(db){

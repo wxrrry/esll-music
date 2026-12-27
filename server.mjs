@@ -389,9 +389,10 @@ createServer(async (req, res) => {
           }
         }
         const code = String(url.searchParams.get('code') || '').trim().toLowerCase()
+        const force = url.searchParams.get('force') === '1'
         const sid = getSid(req)
         const [relayCard, esllCard] = await Promise.all([
-          fetchProfileCard(code).catch(() => null),
+          fetchProfileCard(code, force).catch(() => null),
           sid && /^[a-f0-9]{12}$/.test(code) ? esllApiCall(sid, '/api/apps/esll-music/friends/' + encodeURIComponent(code)).catch(() => null) : Promise.resolve(null),
         ])
         const card = esllCard ? {

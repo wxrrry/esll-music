@@ -4,8 +4,16 @@ import {join} from 'node:path'
 
 const DEFAULT_DIR=new URL('./private-data/offline',import.meta.url).pathname
 const MAX_BYTES=40*1024*1024
+const MAX_LOCAL_BYTES=80*1024*1024
 const MAX_COVER_BYTES=5*1024*1024
 const SAFE_ID=/^[a-f0-9]{16}$/
+
+export function defaultOfflineDir(){
+ if(process.platform==='win32'&&process.env.LOCALAPPDATA){
+  return join(process.env.LOCALAPPDATA,'esll-music','offline')
+ }
+ return DEFAULT_DIR
+}
 
 export function isTrustedAudioUrl(raw){
  if(typeof raw!=='string'||raw.length>1024)return false
@@ -22,15 +30,15 @@ function normalizeDir(dir){
  return dir
 }
 
-function ensureDir(dir=DEFAULT_DIR){
+function ensureDir(dir=defaultOfflineDir()){
  const target=normalizeDir(dir)
  mkdirSync(target,{recursive:true})
  return target
 }
 
-function indexPath(dir){return join(ensureDir(dir),'index.json')}
+function indexPath(dir=defaultOfflineDir()){return join(ensureDir(dir),'index.json')}
 
-function readIndex(dir){
+function readIndex(dir=defaultOfflineDir()){
  const p=indexPath(dir)
  if(!existsSync(p))return []
  try{
@@ -47,7 +55,7 @@ export function offlineIdForKey(key){
  return createHash('sha256').update(String(key||'')).digest('hex').slice(0,16)
 }
 
-export function listOffline(dir=DEFAULT_DIR){
+export function listOffline(dir=defaultOfflineDir()){
  const base=ensureDir(dir)
  return readIndex(dir).filter(it=>SAFE_ID.test(it.id)&&existsSync(join(base,it.id+'.bin'))).map(it=>({
   ...it,
@@ -56,7 +64,7 @@ export function listOffline(dir=DEFAULT_DIR){
  }))
 }
 
-export async function saveOffline(meta,dir=DEFAULT_DIR){
+export async function saveOffline(meta,dir=defaultOfflineDir()){
  const key=String(meta?.key||'').trim().slice(0,256)
  const url=String(meta?.url||'').trim()
  if(!key)throw Error('Не указан ключ трека')
@@ -128,7 +136,65 @@ export async function saveOffline(meta,dir=DEFAULT_DIR){
  return entry
 }
 
-export function removeOffline(id,dir=DEFAULT_DIR){
+export function saveLocalUpload(meta,audioBuf,cover=null,dir=defaultOfflineDir()){
+ if(!Buffer.isBuffer(audioBuf)||audioBuf.length<256)throw Error('Некорректный аудиофайл')
+ if(audioBuf.length>MAX_LOCAL_BYTES)throw Error('Файл слишком большой (макс. 80 МБ)')
+ const id=createHash('sha256').update(audioBuf).digest('hex').slice(0,16)
+ const key='local:'+id
+ const base=ensureDir(dir)
+ writeFileSync(join(base,id+'.bin'),audioBuf)
+ let hasCover=false,coverMime=''
+ if(cover?.buf&&Buffer.isBuffer(cover.buf)&&cover.buf.length>128&&cover.buf.length<=MAX_COVER_BYTES){
+  const ct=String(cover.mime||'image/jpeg').split(';')[0].trim().toLowerCase()
+  if(ct.startsWith('image/')){
+   writeFileSync(join(base,id+'.img'),cover.buf)
+   hasCover=true;coverMime=ct
+  }
+ }else if(existsSync(join(base,id+'.img'))){
+  hasCover=true
+  coverMime=readIndex(dir).find(it=>it.id===id)?.coverMime||'image/jpeg'
+ }
+ const rawMime=String(meta?.mime||'audio/mpeg').split(';')[0].trim().toLowerCase()
+ const entry={
+  id,
+  key,
+  local:true,
+  name:String(meta?.name||'Трек').trim().slice(0,160)||'Трек',
+  artist:String(meta?.artist||'Локальный файл').trim().slice(0,160)||'Локальный файл',
+  album:String(meta?.album||'').trim().slice(0,160),
+  cover:'',
+  coverMime:hasCover?coverMime:'',
+  hasCover,
+  hasLyrics:existsSync(join(base,id+'.lrc.json')),
+  d:Math.max(0,Math.floor(Number(meta?.d)||0)),
+  size:audioBuf.length,
+  mime:rawMime.startsWith('audio/')?rawMime:'audio/mpeg',
+  fxKey:String(meta?.fxKey||key).slice(0,200),
+  savedAt:Date.now()
+ }
+ const items=readIndex(dir).filter(it=>it.id!==id)
+ items.unshift(entry)
+ writeIndex(dir,items)
+ return entry
+}
+
+export function updateOfflineCover(id,coverBuf,coverMime,dir=defaultOfflineDir()){
+ if(!SAFE_ID.test(String(id||'')))return false
+ const ct=String(coverMime||'image/jpeg').split(';')[0].trim().toLowerCase()
+ if(!ct.startsWith('image/')||!Buffer.isBuffer(coverBuf)||coverBuf.length<=128||coverBuf.length>MAX_COVER_BYTES)return false
+ const base=ensureDir(dir)
+ if(!existsSync(join(base,id+'.bin')))return false
+ writeFileSync(join(base,id+'.img'),coverBuf)
+ const items=readIndex(dir)
+ const idx=items.findIndex(it=>it.id===id)
+ if(idx>=0){
+  items[idx]={...items[idx],hasCover:true,coverMime:ct}
+  writeIndex(dir,items)
+ }
+ return true
+}
+
+export function removeOffline(id,dir=defaultOfflineDir()){
  if(!SAFE_ID.test(String(id||'')))return false
  const base=ensureDir(dir)
  for(const ext of ['.bin','.img','.lrc.json']){
@@ -141,7 +207,7 @@ export function removeOffline(id,dir=DEFAULT_DIR){
  return next.length!==items.length
 }
 
-export function getOfflineFile(id,dir=DEFAULT_DIR){
+export function getOfflineFile(id,dir=defaultOfflineDir()){
  if(!SAFE_ID.test(String(id||'')))return null
  const base=ensureDir(dir)
  const file=join(base,id+'.bin')
@@ -151,7 +217,7 @@ export function getOfflineFile(id,dir=DEFAULT_DIR){
  return {file,size,mime:item?.mime||'audio/mpeg',stream:(opts)=>createReadStream(file,opts)}
 }
 
-export function getOfflineCover(id,dir=DEFAULT_DIR){
+export function getOfflineCover(id,dir=defaultOfflineDir()){
  if(!SAFE_ID.test(String(id||'')))return null
  const base=ensureDir(dir)
  const file=join(base,id+'.img')
@@ -160,7 +226,7 @@ export function getOfflineCover(id,dir=DEFAULT_DIR){
  return {buf:readFileSync(file),mime:item?.coverMime||'image/jpeg'}
 }
 
-export function getOfflineLyrics(id,dir=DEFAULT_DIR){
+export function getOfflineLyrics(id,dir=defaultOfflineDir()){
  if(!SAFE_ID.test(String(id||'')))return null
  const base=ensureDir(dir)
  const file=join(base,id+'.lrc.json')

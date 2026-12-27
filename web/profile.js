@@ -155,7 +155,7 @@ function buildPublicProfileCard(){
 function publishMyProfileCard(force=false){
  const code=String(accountData?.profile?.code||'').trim().toLowerCase()
  if(!/^[a-f0-9]{12}$/.test(code))return
- if(!force&&Date.now()-lastCardPublishAt<90000)return
+ if(!force&&Date.now()-lastCardPublishAt<30000)return
  lastCardPublishAt=Date.now()
  fetch('/api/friend/card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,card:buildPublicProfileCard()})}).catch(()=>{})
 }
@@ -228,14 +228,14 @@ async function copyCodeValue(code){
  try{await navigator.clipboard.writeText(code);notice('Код скопирован')}
  catch{notice(code)}
 }
-async function openFriendProfile(code){
+async function openFriendProfile(code,force=false){
  const clean=String(code||'').trim().toLowerCase()
  const found=(accountData?.links||[]).find(x=>String(x.code||'').toLowerCase()===clean)
  activeFriend=found?{...found}:{code:clean,name:'Пользователь',accepted:0}
  friendLoading=true
  go('friend')
  try{
-  const r=await fetch('/api/friend/card?code='+encodeURIComponent(clean),{cache:'no-store'})
+  const r=await fetch('/api/friend/card?code='+encodeURIComponent(clean)+(force?'&force=1':''),{cache:'no-store'})
   if(r.ok){
    const payload=await r.json().catch(()=>null)
    const card=payload?.card||payload
@@ -347,7 +347,7 @@ function renderFriendProfile(){
  const hasBody=Boolean(np||topTracks.length||topArtists.length||favIds.length||playlists.length)
  const emptyHtml=hasBody?'':(friendLoading?'<p style="color:var(--sub)">Загружаем профиль…</p>':'<div class="friendsEmpty">'+ic('music-2')+'<b>'+(isAccepted?'Пока нет данных о прослушиваниях':'Профиль ESLL ID')+'</b><small>'+(isAccepted?'Когда '+safeName+' откроет новую версию приложения и послушает треки, здесь появятся топ треков, артисты и текущий трек.':'После подтверждения заявки вы сможете приглашать друг друга в Jam-комнаты.')+'</small></div>')
 
- view.innerHTML='<div class="friendBackBar"><button class="friendBackBtn" onclick="profilePane=&quot;friends&quot;;go(&quot;profile&quot;)">'+ic('chevron-left')+'К друзьям</button></div>'
+ view.innerHTML='<div class="friendBackBar"><button class="friendBackBtn" onclick="profilePane=&quot;friends&quot;;go(&quot;profile&quot;)">'+ic('chevron-left')+'К друзьям</button><button class="friendBackBtn" data-code="'+safeCode+'" onclick="openFriendProfile(this.dataset.code,true)">'+ic('refresh-cw')+'Обновить</button></div>'
   +'<div class="profileCover"><div class="portrait">'+portraitHtml+'</div><div class="identity">'+metaRow+'<h1>'+safeName+'</h1>'+(f.bio?'<p>'+esc(f.bio)+'</p>':'')+'<div class="profileButtons">'+buttons+'</div></div></div>'
   +nowPlayingHtml+statsHtml+topTracksHtml+topArtistsHtml+favHtml+listsHtml+emptyHtml
 }

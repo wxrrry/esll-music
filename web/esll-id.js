@@ -56,7 +56,10 @@ function applyCloudSync(bundle){
    const localFiles=tracks.filter(t=>!t.source)
    tracks.length=0
    const remote=Array.isArray(cloud.remote)?cloud.remote:[]
-   tracks.push(...remote,...localFiles)
+   tracks.push(...remote)
+   for(const lf of localFiles){
+    if(!lf.key||!tracks.some(x=>x.key===lf.key))tracks.push(lf)
+   }
 
    const nextState={...state,version:2}
    for(const k of SYNC_FIELDS){
@@ -82,6 +85,7 @@ function applyCloudSync(bundle){
 
   if(bundle.profile){
    accountData={profile:bundle.profile,links:bundle.links||[]}
+   if(typeof publishMyProfileCard==='function')publishMyProfileCard(true)
   }
   if(typeof draw==='function')draw()
   if(typeof loadWave==='function')loadWave(true)
