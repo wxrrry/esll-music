@@ -78,7 +78,72 @@ function renderArtist(){
  const albums=[...new Map(artistTracks.filter(i=>tracks[i].albumRef).map(i=>[tracks[i].albumRef,i])).values()]
  view.innerHTML='<div class="title"><h2>'+esc(artistName)+'</h2>'+btn('play','Слушать','selectTrack(shown[0])','round')+'</div><div class="chips">'+albums.map(i=>'<button onclick="openAlbum('+i+')">'+ic('disc')+esc(tracks[i].album||tracks[i].name)+'</button>').join('')+'</div><p>'+esc(artistStatus)+'</p>'+rows(artistTracks)
 }
-let wordsHtml='',wordSource='',geniusUrl='',directGenius=false
+let wordsHtml='',wordSource='',geniusUrl='',directGenius=false,lastWordTime=0,lastWordStamp=0,wordRaf=0
+function parseSyncedLines(raw,duration=0){
+ const parsed=Array.from(String(raw||'').matchAll(/\[(\d+):(\d+(?:\.\d+)?)\][ \t]*([^\r\n[]+)/g),m=>{
+  const at=Number(m[1])*60+Number(m[2])
+  const body=m[3].trim()
+  const enhanced=[...body.matchAll(/<(\d+):(\d+(?:\.\d+)?)>\s*([^<]+)/g)]
+  if(enhanced.length){
+   const words=enhanced.flatMap((em,idx)=>{
+    const s=Number(em[1])*60+Number(em[2])
+    const next=enhanced[idx+1]
+    const e=next?Number(next[1])*60+Number(next[2]):s+0.6
+    return em[3].trim().split(/\s+/).filter(Boolean).map((w,wi,arr)=>{
+     const step=(Math.max(0.18,e-s))/arr.length
+     return {text:w,s:s+wi*step,e:s+(wi+1)*step}
+    })
+   })
+   return {at,text:words.map(w=>w.text).join(' '),words}
+  }
+  return {at,text:body,words:[]}
+ }).filter(l=>l.text)
+ return parsed.map((line,k)=>{
+  if(line.words.length)return line
+  const tokens=line.text.split(/\s+/).filter(Boolean)
+  const nextAt=parsed[k+1]?.at
+  const fallbackSpan=Math.max(2.0,Math.min(6.0,tokens.length*0.56))
+  const endAt=nextAt?Math.min(nextAt-0.08,line.at+Math.max(fallbackSpan,Math.min(nextAt-line.at,fallbackSpan*1.35))):(duration&&duration>line.at?Math.min(duration,line.at+fallbackSpan):line.at+fallbackSpan)
+  const span=Math.max(0.6,endAt-line.at)
+  const weights=tokens.map(w=>Math.max(2,w.replace(/[^\p{L}\p{N}]/gu,'').length)+( /[,;:—–]$/.test(w)?1.8:/[.!?…]$/.test(w)?2.4:0 ))
+  const total=weights.reduce((a,b)=>a+b,0)||1
+  let cur=line.at
+  const words=tokens.map((w,idx)=>{
+   const dur=span*(weights[idx]/total)
+   const obj={text:w,s:cur,e:cur+dur}
+   cur+=dur
+   return obj
+  })
+  return {at:line.at,text:line.text,words}
+ })
+}
+function renderSyncedHtml(list){
+ return list.map((l,k)=>'<button data-line="'+k+'" onclick="jump('+l.at+')">'+l.words.map(w=>'<span class="w" data-s="'+w.s.toFixed(3)+'" data-e="'+w.e.toFixed(3)+'">'+esc(w.text)+'</span>').join(' ')+'</button>').join('')
+}
+function stopWordLoop(){if(wordRaf){cancelAnimationFrame(wordRaf);wordRaf=0}}
+function paintWordProgress(seconds){
+ const box=document.getElementById('words')
+ if(!box||activeLine<0)return
+ const lineEl=box.children[activeLine]
+ if(!lineEl)return
+ lineEl.querySelectorAll('.w').forEach(el=>{
+  const s=Number(el.dataset.s),e=Number(el.dataset.e)
+  const p=e>s?Math.max(0,Math.min(1,(seconds-s)/(e-s))):(seconds>=s?1:0)
+  el.style.setProperty('--p',(p*100).toFixed(1)+'%')
+  el.classList.toggle('activeWord',p>0&&p<1)
+  el.classList.toggle('sung',p>=1)
+ })
+}
+function tickWordLoop(){
+ wordRaf=0
+ if(page!=='words'||!lines.length||!isPlaying()||state.still||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+ const rate=(typeof audio!=='undefined'&&usingAudio())?(Number(audio.playbackRate)||1):(Number(state.speed)||1)
+ const est=(typeof audio!=='undefined'&&usingAudio()&&Number.isFinite(audio.currentTime))
+  ?audio.currentTime
+  :lastWordTime+((performance.now()-lastWordStamp)/1000)*rate
+ syncWords(est,true)
+ wordRaf=requestAnimationFrame(tickWordLoop)
+}
 function renderWords(){
  const t=tracks[id]
  if(!t)return
@@ -89,23 +154,38 @@ function renderWords(){
  const url=artUrl(t)
  if(url)view.querySelector('.atmosphere').style.backgroundImage='url('+JSON.stringify(url)+')'
  activeLine=-1
- if(lines.length)syncWords((Number(seek.value)||0)*(t.d||0)/1000)
+ if(lines.length){
+  syncWords((Number(seek.value)||0)*(t.d||0)/1000)
+  if(!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)
+ }
 }
 function jump(t){
  if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
  else if(remote&&tracks[id].d)remote.seekTo(remote.toggle?t*1000:t,true)
+ lastWordTime=t;lastWordStamp=performance.now()
  if(typeof refreshIntegration==='function')refreshIntegration(true)
 }
-function syncWords(seconds){
+function syncWords(seconds,fromRaf=false){
+ if(!fromRaf){lastWordTime=seconds;lastWordStamp=performance.now()}
  if(page!=='words'||!lines.length||!Number.isFinite(seconds))return
  const k=lines.findLastIndex(l=>l.at<=seconds)
- if(k===activeLine)return
- activeLine=k
  const box=document.getElementById('words')
  if(!box)return
- box.querySelector('.currentLine')?.classList.remove('currentLine')
- const line=box.children[k]
- if(line){line.classList.add('currentLine');if(!state.manualScroll)box.scrollTo({top:line.offsetTop-box.clientHeight*.38,behavior:state.still?'auto':'smooth'})}
+ if(k!==activeLine){
+  activeLine=k
+  for(let idx=0;idx<box.children.length;idx++){
+   const el=box.children[idx]
+   el.classList.toggle('currentLine',idx===k)
+   el.classList.toggle('pastLine',k>=0&&idx<k)
+   if(idx!==k){
+    el.querySelectorAll('.w').forEach(w=>{w.style.setProperty('--p',idx<k?'100%':'0%');w.classList.remove('activeWord');w.classList.toggle('sung',idx<k)})
+   }
+  }
+  const line=box.children[k]
+  if(line&&!state.manualScroll)box.scrollTo({top:line.offsetTop-box.clientHeight*.38,behavior:state.still?'auto':'smooth'})
+ }
+ paintWordProgress(seconds)
+ if(!fromRaf&&!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)
 }
 async function lyrics(i){
  if(i!==id){pop.close();await start(i,menuQueue.length?menuQueue:[i]);if(id!==i)return}
@@ -124,8 +204,8 @@ async function lyrics(i){
  }).catch(()=>{})
  const r=await callApi('lyrics',params)
  if(token!==wordJob||page!=='words'||id!==wordId)return
- lines=Array.from((r.synced||'').matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]\s*([^\r\n[]+)/g),m=>({at:Number(m[1])*60+Number(m[2]),text:m[3].trim()})).filter(l=>l.text)
- wordsHtml=lines.length?lines.map(l=>'<button onclick="jump('+l.at+')">'+esc(l.text)+'</button>').join(''):'<p class="lyrics">'+esc(r.text||(r.instrumental?'Инструментальная композиция':'Текст не найден'))+'</p>'
+ lines=parseSyncedLines(r.synced||'',t.d||0)
+ wordsHtml=lines.length?renderSyncedHtml(lines):'<p class="lyrics">'+esc(r.text||(r.instrumental?'Инструментальная композиция':'Текст не найден'))+'</p>'
  wordSource=r.source||'Текст не найден'
  }catch{if(token!==wordJob)return;wordSource='Текст недоступен';wordsHtml='<p>Текст недоступен</p>'}
  if(page==='words')draw()

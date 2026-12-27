@@ -361,3 +361,35 @@ test('Ярлыки Windows в установщике не содержат за�
  }
  assert.match(iss,/App Paths\\esll-music\.exe/)
 })
+
+import {lastFridayDate,shapeReleases} from './catalog.mjs'
+test('Новинки пятницы вычисляют дату пятницы и помечают свежие релизы',()=>{
+ assert.equal(lastFridayDate(new Date('2026-12-27T12:00:00Z')),'2026-12-25')
+ assert.equal(lastFridayDate(new Date('2026-12-25T05:00:00Z')),'2026-12-25')
+ assert.equal(lastFridayDate(new Date('2026-12-24T12:00:00Z')),'2026-12-18')
+ const res=shapeReleases(
+  [{id:'1',name:'Old Album',artistName:'A',releaseDate:'2026-11-01',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg',url:'https://music.apple.com/ru/album/old/1'},
+   {id:'2',name:'Fresh Album',artistName:'B',releaseDate:'2026-12-25',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/b/100x100bb.jpg',url:'https://music.apple.com/ru/album/fresh/2'}],
+  [{id:'3',name:'Fresh Song',artistName:'C',releaseDate:'2026-12-24',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/c/100x100bb.jpg',url:'https://music.apple.com/ru/album/s/3'}],
+  new Date('2026-12-27T12:00:00Z')
+ )
+ assert.equal(res.friday,'2026-12-25')
+ assert.equal(res.albums[0].name,'Fresh Album')
+ assert.equal(res.albums[0].fresh,true)
+ assert.match(res.albums[0].cover,/500x500bb\./)
+ assert.equal(res.albums[1].fresh,false)
+ assert.equal(res.tracks[0].fresh,true)
+})
+
+test('Анимация текста разбивает строки LRC и enhanced LRC на слова с таймкодами',()=>{
+ const ctx={esc:s=>s}
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ const std=ctx.parseSyncedLines('[00:10.00] Привет мой друг\n[00:13.00] Вторая строка',20)
+ assert.equal(std.length,2)
+ assert.equal(std[0].words.length,3)
+ assert.ok(std[0].words[0].s<std[0].words[0].e)
+ assert.ok(std[0].words[2].e<=13)
+ const enh=ctx.parseSyncedLines('[00:05.00]<00:05.00>Раз <00:05.50>два <00:06.10>три',10)
+ assert.equal(enh[0].words.length,3)
+ assert.equal(enh[0].words[1].s,5.5)
+})

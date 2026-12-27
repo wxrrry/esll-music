@@ -135,6 +135,7 @@ function like(i){if(i<0)return;state.fav=state.fav.includes(i)?state.fav.filter(
 function rows(ids){shown=ids;return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'}
 function draw(){
  document.body.classList.toggle('expanded',page==='words')
+ if(page!=='words'&&typeof stopWordLoop==='function')stopWordLoop()
 renderAvatar()
 
 side.innerHTML='<button class="brand" title="esll // music" aria-label="esll // music" onclick="go(&quot;home&quot;)">'+BRAND_MARK+'</button>'
@@ -252,7 +253,7 @@ seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remo
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 window.addEventListener('beforeunload',()=>saveResume(true))
-audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList()
+audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases()
 
 let frame=0,lastCanvas
 function animate(now){

@@ -238,6 +238,7 @@ export async function api(request,env=localEnv){
   if(u.pathname==='/api/versions'&&q.length<=180)return Response.json(await versionSearch(q,u.searchParams.get('extra'),u.searchParams.get('alt')))
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
+  if(u.pathname==='/api/releases')return Response.json(await cached('releases',fetchFridayReleases))
   if(u.pathname==='/api/search')return Response.json(await search(q,src,env))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
   if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices))
@@ -249,6 +250,60 @@ export async function api(request,env=localEnv){
   }
   return new Response(null,{status:404})
  }catch(e){return Response.json({error:e.message==='Invalid URL'?'Проверьте ссылку':e.message},{status:422})}
+}
+export function lastFridayDate(now=new Date()){
+ const d=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()))
+ const day=d.getUTCDay()
+ const diff=(day+2)%7
+ d.setUTCDate(d.getUTCDate()-diff)
+ return d.toISOString().slice(0,10)
+}
+export function shapeReleases(albumsRaw=[],tracksRaw=[],now=new Date()){
+ const friday=lastFridayDate(now)
+ const cutoffDate=new Date(friday+'T00:00:00Z')
+ cutoffDate.setUTCDate(cutoffDate.getUTCDate()-2)
+ const cutoff=cutoffDate.toISOString().slice(0,10)
+ const mapItem=(x,kind)=>{
+  const name=String(x?.name||'').trim()
+  const artist=String(x?.artistName||'').trim()
+  const releaseDate=String(x?.releaseDate||'').slice(0,10)
+  const rawCover=String(x?.artworkUrl100||'')
+  const cover=rawCover?rawCover.replace(/\/\d+x\d+bb\./,'/500x500bb.'):''
+  const url=typeof x?.url==='string'&&x.url.startsWith('https://music.apple.com/')?x.url:''
+  if(!name||!artist)return null
+  return {
+   key:'ap:'+kind+':'+String(x?.id||name+':'+artist),
+   source:'ap',
+   name,
+   artist,
+   cover,
+   releaseDate,
+   url,
+   fresh:!!releaseDate&&releaseDate>=cutoff
+  }
+ }
+ const sortList=arr=>arr.filter(Boolean).sort((a,b)=>{
+  if(a.fresh!==b.fresh)return a.fresh?-1:1
+  return (b.releaseDate||'').localeCompare(a.releaseDate||'')
+ }).slice(0,10)
+ return {
+  friday,
+  albums:sortList(albumsRaw.map(x=>mapItem(x,'album'))),
+  tracks:sortList(tracksRaw.map(x=>mapItem(x,'song')))
+ }
+}
+export async function fetchFridayReleases(){
+ const get=async url=>{
+  const r=await fetch(url,{headers:{'User-Agent':'esll-music/0.6.2'},signal:AbortSignal.timeout(5000)})
+  if(!r.ok)return []
+  const data=await r.json()
+  return data?.feed?.results||[]
+ }
+ const [albums,tracks]=await Promise.all([
+  get('https://rss.marketingtools.apple.com/api/v2/ru/music/most-played/50/albums.json').catch(()=>[]),
+  get('https://rss.marketingtools.apple.com/api/v2/ru/music/most-played/50/songs.json').catch(()=>[])
+ ])
+ return shapeReleases(albums,tracks)
 }
 function requestLyrics(artist,q){return request('https://lrclib.net/api/get?'+new URLSearchParams({artist_name:artist,track_name:q}),{headers:{'User-Agent':'esll-music/1.0'}})}
 const scPath=/^\/[\w-]+(?:\/[\w-]+)?$/

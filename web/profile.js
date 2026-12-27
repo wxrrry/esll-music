@@ -90,8 +90,8 @@ function loadWordsFile(){
  picker.onchange=async()=>{
  const file=picker.files[0];if(!file||file.size>500000)return notice('Выберите файл до 500 КБ')
  const raw=await file.text();wordJob++;wordSource="Мой файл"
- lines=Array.from(raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\][ \t]*([^\r\n]+)/g),m=>({at:Number(m[1])*60+Number(m[2]),text:m[3]}))
- wordsHtml=lines.length?lines.map(l=>'<button onclick="jump('+l.at+')">'+esc(l.text)+'</button>').join(''):'<p class="lyrics">'+esc(raw)+'</p>'
+ lines=parseSyncedLines(raw)
+ wordsHtml=lines.length?renderSyncedHtml(lines):'<p class="lyrics">'+esc(raw)+'</p>'
  draw()
  };picker.click()
 }

@@ -537,6 +537,43 @@ dialog:has(.fxSection){
 @media(max-width:1120px){.moodGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:820px){.moodGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+/* v0.6.2 Word-by-Word Animated Lyrics & Friday Releases */
+#words button{transition:opacity .28s,transform .28s;opacity:.55;transform-origin:left center}
+#words button.pastLine{opacity:.28}
+#words button.currentLine{opacity:1;transform:scale(1.03);color:inherit;text-shadow:none}
+#words button .w{display:inline-block;transition:transform .16s ease,filter .16s ease}
+#words button.currentLine .w{
+ background:linear-gradient(90deg,#fff var(--p,0%),#ffffff4a var(--p,0%));
+ -webkit-background-clip:text;
+ background-clip:text;
+ color:transparent;
+}
+#words button.currentLine .w.sung{color:#fff;background:none;-webkit-text-fill-color:#fff}
+#words button.currentLine .w.activeWord{
+ transform:translateY(-2px) scale(1.03);
+ filter:drop-shadow(0 0 12px color-mix(in srgb,var(--red) 62%,transparent));
+}
+.releaseHead{align-items:center;gap:12px}
+.fridayTag{font:600 12px/1 Inter,Arial,sans-serif;color:#b8b8c4;background:#ffffff10;padding:5px 9px;border-radius:999px;vertical-align:middle;margin-left:6px;letter-spacing:0}
+.releaseTabs{display:flex;gap:4px;background:#ffffff0a;padding:3px;border-radius:10px}
+.releaseTabs button{height:28px;padding:0 12px;border-radius:8px;font-size:12.5px;color:#a8a8b4}
+.releaseTabs button.selected{background:var(--red);color:#fff}
+.releaseGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
+.relCoverWrap{position:relative;margin-bottom:8px}
+.relCoverWrap .art{margin:0;border-radius:11px;width:100%;aspect-ratio:1;object-fit:cover;display:grid;place-items:center}
+.newBadge{position:absolute;top:8px;left:8px;background:var(--red);color:#fff;font:800 10px/1 Inter,Arial,sans-serif;padding:4px 7px;border-radius:6px;letter-spacing:.05em;box-shadow:0 4px 12px #0008}
+.releaseTracks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.releaseTrackRow{display:flex;align-items:center;gap:12px;text-align:left;padding:8px 10px;border-radius:11px;background:#ffffff07;border:1px solid #ffffff0a;min-width:0}
+.releaseTrackRow:hover{background:#ffffff12;color:#fff}
+.releaseTrackRow .art{width:44px;height:44px;border-radius:8px;flex:none;object-fit:cover}
+.releaseTrackRow .cut{flex:1;min-width:0}
+.releaseTrackRow b{font-size:13.5px}
+.releaseTrackRow small{font-size:12px;margin-top:1px}
+.releaseTrackRow .relDate{flex:none;color:#8c8c98;font-size:11.5px;margin:0}
+.newDot{color:var(--red);font:800 9.5px/1 Inter,Arial,sans-serif;letter-spacing:.04em;margin-left:5px;font-style:normal}
+@media(max-width:1120px){.releaseGrid{grid-template-columns:repeat(4,minmax(0,1fr))}.releaseCard:nth-child(5){display:none}}
+@media(max-width:820px){.releaseGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.releaseCard:nth-child(5){display:none}.releaseTracks{grid-template-columns:1fr}}
+
 /* Hidden YouTube background player (keeps real dimensions to avoid throttling) */
 #videoDock{
  position:fixed;

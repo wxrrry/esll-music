@@ -1,4 +1,42 @@
-let waveIds=[],waveLoading=false,waveError='',waveSeq=0,waveTimer,waveRequest,waveSalt=0,lastCounted=-1,badTracks=new Set(),waitingWave=false
+let waveIds=[],waveLoading=false,waveError='',waveSeq=0,waveTimer,waveRequest,waveSalt=0,lastCounted=-1,badTracks=new Set(),waitingWave=false,releasesData=null,releasesTab='albums',releasesLoading=false
+async function loadReleases(){
+ if(releasesLoading)return
+ releasesLoading=true
+ try{
+  const data=await callApi('releases',{})
+  releasesData=data
+  if(page==='home')draw()
+ }catch{}finally{releasesLoading=false}
+}
+function setReleasesTab(tab){releasesTab=tab==='tracks'?'tracks':'albums';draw()}
+function formatRuDate(iso){
+ if(!iso)return ''
+ const m=iso.match(/^(\d{4})-(\d{2})-(\d{2})/)
+ if(!m)return iso
+ const months=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек']
+ return Number(m[3])+' '+(months[Number(m[2])-1]||'')
+}
+function playReleaseTrack(k){
+ const list=releasesData?.tracks||[]
+ const ids=list.map(t=>remember({key:t.key,source:'ap',name:t.name,artist:t.artist,cover:t.cover,link:t.url}))
+ if(ids[k]!==undefined)start(ids[k],ids)
+}
+function renderReleasesSection(){
+ const list=releasesTab==='tracks'?(releasesData?.tracks||[]):(releasesData?.albums||[])
+ const fridayLabel=releasesData?.friday?formatRuDate(releasesData.friday):''
+ const tabs='<div class="releaseTabs"><button class="'+(releasesTab==='albums'?'selected':'')+'" onclick="setReleasesTab(&quot;albums&quot;)">Альбомы</button><button class="'+(releasesTab==='tracks'?'selected':'')+'" onclick="setReleasesTab(&quot;tracks&quot;)">Треки</button></div>'
+ let body=''
+ if(!releasesData&&releasesLoading){
+  body='<div class="cards releaseGrid">'+'<div class="loadingArt"></div>'.repeat(5)+'</div>'
+ }else if(!list.length){
+  body='<p style="color:var(--sub);font-size:13.5px">Загружаем свежие релизы…</p>'
+ }else if(releasesTab==='albums'){
+  body='<div class="cards releaseGrid">'+list.slice(0,5).map(a=>'<button class="card real releaseCard" onclick="preview(&quot;'+esc(a.url)+'&quot;)"><div class="relCoverWrap">'+(a.cover?'<img loading="lazy" decoding="async" referrerpolicy="no-referrer" class="art" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+(a.fresh?'<span class="newBadge">NEW</span>':'')+'</div><b>'+esc(a.name)+'</b><small>'+esc(a.artist)+(a.releaseDate?' · '+formatRuDate(a.releaseDate):'')+'</small></button>').join('')+'</div>'
+ }else{
+  body='<div class="releaseTracks">'+list.slice(0,8).map((t,k)=>'<button class="releaseTrackRow" onclick="playReleaseTrack('+k+')">'+(t.cover?'<img loading="lazy" decoding="async" referrerpolicy="no-referrer" class="art" src="'+esc(t.cover)+'" alt="">':'<span class="art badge neutral">'+ic('music-2')+'</span>')+'<span class="cut"><b>'+esc(t.name)+(t.fresh?' <em class="newDot">NEW</em>':'')+'</b><small>'+esc(t.artist)+'</small></span><small class="relDate">'+formatRuDate(t.releaseDate)+'</small></button>').join('')+'</div>'
+ }
+ return '<div class="title releaseHead"><h2>Новинки <em>пятницы</em>'+(fridayLabel?' <span class="fridayTag">'+fridayLabel+'</span>':'')+'</h2>'+tabs+'</div>'+body
+}
 const artistOf=t=>(t?.artist||'').trim().toLowerCase().replace(/\s+/g,' ')
 function seeds(){
  const favorites=state.fav.filter(i=>tracks[i]?.source),recent=state.recent.filter(i=>tracks[i]?.source)
@@ -246,6 +284,7 @@ function renderHome(){
   +'<div class="title radioTitle"><h2>Ваши <em>миксы</em></h2>'+btn('refresh-cw','Обновить подборку','loadWave(true)','dot '+(waveLoading?'spin':''))+btn('chevron-left','Назад','if(waveIds.length)shiftCards(-1)','dot')+btn('chevron-right','Дальше','if(waveIds.length)shiftCards(1)','dot')+'</div>'
   +(waveError?'<p class="waveErr">'+waveError+'</p>':'')
   +'<div class="cards mixGrid">'+mixCards.join('')+'</div>'
+  +renderReleasesSection()
   +'<div class="title"><h2>По настроению <em>и жанрам</em></h2></div>'
   +'<div class="moodGrid">'+moodCards+'</div>'
   +'<div class="title"><h2>Топ <em>альбомов</em></h2><button onclick="go(&quot;wave&quot;)">Показать все</button></div>'
