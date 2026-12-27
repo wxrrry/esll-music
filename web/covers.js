@@ -88,7 +88,7 @@ function importFiles(files){
  for(const f of files){
   const url=URL.createObjectURL(f),a=new Audio(url),title=f.name.replace(/\.[^.]+$/,'')
   const parts=title.split(/\s+[-–—]\s+/)
-  const tr={name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
+  const tr={fxKey:JSON.stringify([f.name,f.size,f.lastModified]),name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
   const i=tracks.push(tr)-1
   a.onloadedmetadata=()=>{tr.d=a.duration;draw()}
   const finish=tags=>{

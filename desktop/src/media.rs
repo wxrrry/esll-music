@@ -2,6 +2,11 @@ use windows::{core::{factory, Result, HSTRING}, Foundation::{TypedEventHandler,U
 use std::sync::OnceLock;
 static CONTROLS:OnceLock<Controls>=OnceLock::new();
 
+pub fn identify()->Result<()> {
+    // Must match both the installer shortcuts and the Tauri application identifier.
+    unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("music.esll.player")) }
+}
+
 pub fn install(window:tauri::WebviewWindow)->Result<()> {
     let interop:ISystemMediaTransportControlsInterop=factory::<Controls,_>()?;
     let Ok(handle)=window.hwnd() else{return Ok(())};
@@ -34,6 +39,7 @@ pub fn update(v:&serde_json::Value)->Result<()>{
     let props=d.MusicProperties()?;
     props.SetTitle(&s("title"))?;
     props.SetArtist(&s("artist"))?;
+    props.SetAlbumTitle(&s("album"))?;
     if v["cover"].as_str().is_some_and(|x|x.starts_with("https://")){
         if let Ok(thumb)=Uri::CreateUri(&s("cover")).and_then(|u|RandomAccessStreamReference::CreateFromUri(&u)){
             let _=d.SetThumbnail(&thumb);

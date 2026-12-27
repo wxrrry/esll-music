@@ -132,7 +132,7 @@ const save=()=>{
  const remote=[],map=new Map()
  tracks.forEach((t,i)=>{if(t.source&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
- try{localStorage.esll1=JSON.stringify({...state,remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])})}catch{notice('Недостаточно места в браузере для сохранения')}
+ try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])})}catch{notice('Недостаточно места в браузере для сохранения');return false}
 }
 const icons=()=>lucide.createIcons(),ic=(n,c='')=>'<i data-lucide="'+n+'" class="'+c+'"></i>',btn=(n,t,fn,c='')=>'<button title="'+t+'" aria-label="'+t+'" class="'+c+'" onclick="'+fn+'">'+ic(n)+'</button>',art=i=>trackArt(tracks[i],i),time=d=>!d&&d!==0?'—':Math.floor(d/60)+':'+String(Math.floor(d%60)).padStart(2,'0'),info=i=>'<span class="cut"><b>'+esc(tracks[i].name)+'</b><small>'+esc(tracks[i].artist)+'</small></span>'
 const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['heart','Избранное'],recent:['history','Недавние'],local:['folder','Мои файлы'],queue:['list-music','Очередь'],search:['search','Результаты поиска']}
@@ -181,6 +181,7 @@ const playerHome=document.createComment('player')
 playerFooter.before(playerHome)
 const refreshRibbon=mountRibbon()
 function draw(){
+ if(typeof selectTrackSound==='function')selectTrackSound(tracks[id])
  if(page!=='words'&&playerFooter.parentElement!==playerHome.parentElement)playerHome.after(playerFooter)
  document.body.classList.toggle('expanded',page==='words')
  if(page!=='words'&&typeof stopWordLoop==='function')stopWordLoop()
@@ -239,6 +240,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
+ if(typeof selectTrackSound==='function')selectTrackSound(track)
  const guest=typeof partyState!=='undefined'&&partyState&&!partyState.isHost&&partyState.track?.key===track.key
  if(!track.source&&typeof partyPrepare==='function')partyPrepare(track)
  const cachedOff=offlineEntry(track)

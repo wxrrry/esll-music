@@ -14,7 +14,7 @@ function systemTransport(action){
  if(action==='previoustrack')step(-1)
 }
 function registerTransport(){
- if(!navigator.mediaSession)return
+ if(desktopMode||!navigator.mediaSession)return
  for(const name of ['nexttrack','previoustrack','play','pause','seekto']){
   try{navigator.mediaSession.setActionHandler(name,name==='seekto'?e=>jump(e.seekTime):()=>systemTransport(name))}catch{}
  }
@@ -38,7 +38,7 @@ function refreshIntegration(force=false){
  const key=JSON.stringify([id,playing,cover,app,Math.round(dur),url,state.discordShowPaused!==false,pInfo?.code||'',pInfo?.size||0])
  if(!force&&key===lastActivity)return
  lastActivity=key
- if(t&&navigator.mediaSession){
+ if(!desktopMode&&t&&navigator.mediaSession){
   registerTransport()
   try{
    navigator.mediaSession.playbackState=playing?'playing':'paused'
@@ -156,7 +156,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'1.3.0'
+ const ver=updateInfo?.current||'1.4.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

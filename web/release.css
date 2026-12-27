@@ -814,3 +814,18 @@ dialog:has(.fxSection){
 /* Keep the animated field continuous at the edges of the hero. */
 #ribbon{filter:none;opacity:1;width:71%;right:-1%;height:100%;top:0;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 89%,transparent)}
 @media(max-width:760px){#ribbon{width:85%;right:-26%;opacity:.8}}
+
+.trackSound{border-top:1px solid #ffffff14;margin-top:14px;padding-top:14px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.soundTitle,.trackSound form{display:flex;align-items:center;gap:10px}
+.soundTitle .art{width:36px;height:36px;flex:none;border-radius:8px;object-fit:cover;margin:0}
+.soundTitle .cut{min-width:0}
+.soundTitle :is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.soundTitle small{color:#aaa;margin-top:3px}
+.trackSound form{flex-wrap:wrap;margin:0}
+.trackSound form input{flex:1 1 130px;min-width:0;border-radius:10px;background:#ffffff09;color:white;padding:10px 12px;border:1px solid #ffffff1a;font:inherit}
+.trackSound form input:focus{outline:1px solid #ff4646}
+.trackSound .cta{height:38px;font-size:13px;flex:auto;justify-content:center}
+.trackSound .pinnedSound{display:inline-flex;max-width:100%;gap:1px}
+.trackSound .pinnedSound button:first-child{display:block;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:16px 4px 4px 16px}
+.trackSound .pinnedSound button:last-child{padding:0 9px;border-radius:4px 16px 16px 4px}
+.trackSound .pinnedSound svg{width:14px}

@@ -97,6 +97,8 @@ fn forward_party_to_running(port:&str,code:&str)->bool{
     stream.write_all(req.as_bytes()).is_ok()
 }
 fn main(){
+    #[cfg(all(windows,feature="desktop"))]
+    if let Err(e)=media::identify(){eprintln!("Windows app identity: {e}");}
     let launch_party=parse_party_arg();
     let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
     if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
@@ -129,7 +131,9 @@ fn main(){
             let _=req.as_reader().take(262144).read_to_string(&mut data);
             if req.url()=="/media" {
                 #[cfg(all(windows,feature="desktop"))]
-                if let Ok(v)=serde_json::from_str(&data){let _=media::update(&v);}
+                if let Ok(v)=serde_json::from_str(&data){
+                    if let Err(e)=media::update(&v){eprintln!("Windows metadata: {e}");}
+                }
                 let _=req.respond(Response::empty(204));continue
             }
             if req.url()=="/window" {
@@ -169,6 +173,11 @@ fn main(){
         };
         let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(target_url.parse()?))
             .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(860.,560.);
+        // Only the native SMTC session should own the Windows media flyout.
+        #[cfg(windows)]
+        {
+            builder=builder.additional_browser_args("--disable-features=HardwareMediaKeyHandling,msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required");
+        }
         if let Some((_,_,Some((x,y)),_))=saved{
             builder=builder.position(x,y);
         }

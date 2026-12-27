@@ -34,7 +34,7 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs crea
 
 [Icons]
 Name: "{autoprograms}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Comment: "esll // music — музыкальный плеер"; AppUserModelID: "music.esll.player"
-Name: "{autodesktop}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Comment: "esll // music"; Tasks: desktopicon
+Name: "{autodesktop}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Comment: "esll // music"; Tasks: desktopicon; AppUserModelID: "music.esll.player"
 
 [Registry]
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\esll-music.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\esll-music.exe"; Flags: uninsdeletekey

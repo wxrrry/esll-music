@@ -792,3 +792,47 @@ test('Jam запускает плееры по одному таймеру и п
  await b.poll()
  assert.deepEqual(events,[12000,12000,3.1])
 })
+
+test('track presets persist independently and restore the original sound',()=>{
+ const fx=readFileSync('web/audiofx.js','utf8')
+ let saved
+ function player(state){
+  const ctx={state,audio:{preservesPitch:true,addEventListener(){}},window:{addEventListener(){}},document:{getElementById:()=>null,querySelectorAll:()=>[]},save(){saved=JSON.stringify({...state,...ctx.globalSound()})},pop:{open:false},setInterval(){},clearInterval(){},notice(){}}
+  runInNewContext(fx,ctx)
+  return ctx
+ }
+ let p=player({speed:1.1})
+ const a={source:'yt',key:'yt:1'},b={source:'sc',key:'sc:1'}
+ p.selectTrackSound(a)
+ p.setFxMode('nightcore');p.saveTrackSound('')
+ assert.equal(p.fxShelf().items[0].name,'Nightcore')
+ p.setFxMode('slowed');p.saveTrackSound('Slow')
+ p.saveTrackSound('slow')
+ assert.equal(p.fxShelf().items.length,2)
+ p.selectTrackSound(b)
+ assert.equal(p.audio.playbackRate,1.1)
+ assert.equal(p.state.eqEnabled,false)
+ p.selectTrackSound(a)
+ assert.equal(p.audio.playbackRate,.85)
+ p.useTrackSound(0)
+ assert.equal(JSON.parse(saved).speed,1.1)
+ p=player(JSON.parse(saved))
+ p.selectTrackSound(a)
+ assert.equal(p.audio.playbackRate,1.25)
+ assert.equal(p.audio.preservesPitch,false)
+ p.deleteTrackSound(0)
+ assert.equal(p.audio.playbackRate,1.1)
+ p.useTrackSound(0);p.useTrackSound(-1)
+ assert.equal(p.audio.playbackRate,1.1)
+ assert.equal(p.fxShelf().items.length,1)
+})
+test('only browser builds register navigator media session handlers',()=>{
+ const src=readFileSync('web/integrations.js','utf8')
+ for(const desktop of [true,false]){
+  const actions=[]
+  const ctx={location:{hostname:'127.0.0.1'},document:{documentElement:{hasAttribute:()=>desktop}},navigator:{mediaSession:{setActionHandler:name=>actions.push(name)}}}
+  runInNewContext(src.slice(0,src.indexOf('function winAction')),ctx)
+  ctx.registerTransport()
+  assert.deepEqual(actions,desktop?[]:['nexttrack','previoustrack','play','pause','seekto'])
+ }
+})

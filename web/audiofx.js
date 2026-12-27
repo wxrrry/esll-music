@@ -43,6 +43,74 @@ function getEqGains(){
  if(!Array.isArray(state.eqGains)||state.eqGains.length!==EQ_BANDS.length)return EQ_PRESETS.flat.gains.slice()
  return state.eqGains.map(v=>Math.max(-12,Math.min(12,Number(v)||0)))
 }
+let fxTrack='',fxDefaults=null
+function trackFxKey(t){
+ return t?.source&&t.key?'track:'+t.key:t?.fxKey||''
+}
+function soundSnapshot(){
+ return {
+  speed:clampSpeed(state.speed??1),preservesPitch:state.preservesPitch!==false,
+  fxMode:state.fxMode||'',reverb:clampReverb(state.reverb??0),
+  pan:clampPan(state.pan??0),mode8d:!!state.mode8d,normalize:!!state.normalize,
+  eqEnabled:!!state.eqEnabled,eqPreset:state.eqPreset||'flat',eqGains:getEqGains()
+ }
+}
+function fxShelf(){return state.trackPresets?.[fxTrack]||{active:-1,items:[]}}
+function globalSound(){return fxShelf().active>=0?fxDefaults:null}
+function selectTrackSound(track){
+ const key=trackFxKey(track)
+ if(key===fxTrack)return
+ const defaults=globalSound()||soundSnapshot()
+ fxTrack=key;fxDefaults=defaults
+ const {items,active}=fxShelf()
+ Object.assign(state,items[active]?.sound||defaults)
+ applySpeed()
+ if(eqCtx)applyEq()
+ if(pop.open&&mode==='audiofx')openAudioFx()
+}
+function storeTrackSound(items,active){
+ if(!fxTrack)return
+ const old=fxShelf(),before=soundSnapshot()
+ state.trackPresets??={}
+ if(items.length)state.trackPresets[fxTrack]={items,active}
+ else delete state.trackPresets[fxTrack]
+ Object.assign(state,items[active]?.sound||fxDefaults)
+ if(save()===false){
+  state.trackPresets[fxTrack]=old
+  Object.assign(state,before)
+  return
+ }
+ applySpeed();applyEq()
+ if(pop.open&&mode==='audiofx')openAudioFx()
+ return true
+}
+function saveTrackSound(label){
+ const sound=soundSnapshot()
+ const name=(label||'').trim().slice(0,40)||FX_MODES[sound.fxMode]?.name||'Мой звук'
+ const items=fxShelf().items.slice()
+ let index=items.findIndex(v=>v.name.toLowerCase()===name.toLowerCase())
+ if(index<0)index=items.length
+ items[index]={name,sound}
+ if(storeTrackSound(items,index))notice('Для этого трека сохранён пресет «'+name+'»')
+}
+function useTrackSound(index){
+ const {items}=fxShelf()
+ if(index===-1||items[index])storeTrackSound(items,index)
+}
+function deleteTrackSound(index){
+ const {items,active}=fxShelf()
+ if(!items[index])return
+ storeTrackSound(items.filter((_,k)=>k!==index),active===index?-1:active-(index<active?1:0))
+}
+function soundShelfHtml(){
+ if(!fxTrack||!tracks[id])return ''
+ const {items,active}=fxShelf()
+ const chips=items.map((item,k)=>'<div class="pinnedSound"><button type="button" class="'+(k===active?'selected':'')+'" aria-pressed="'+(k===active)+'" onclick="useTrackSound('+k+')">'+esc(item.name)+'</button>'+btn('x','Удалить пресет','deleteTrackSound('+k+')')+'</div>').join('')
+ const hint=FX_MODES[state.fxMode]?.name||'Мой звук'
+ return '<section class="trackSound"><div class="soundTitle">'+art(id)+'<div class="cut"><b>'+esc(tracks[id].name)+'</b><small>'+(items[active]?'При запуске · '+esc(items[active].name):'Общие настройки звука')+'</small></div></div>'+
+  (chips?'<div class="chips"><button type="button" class="'+(active<0?'selected':'')+'" onclick="useTrackSound(-1)">Общий звук</button>'+chips+'</div>':'')+
+  '<form onsubmit="event.preventDefault();saveTrackSound(this.presetName.value)"><input name="presetName" maxlength="40" autocomplete="off" aria-label="Название пресета" placeholder="'+esc(hint)+'"><button class="cta" type="submit">'+ic('bookmark')+'Сохранить для трека</button></form></section>'
+}
 function fxActive(){
  return Math.abs(clampSpeed(state.speed??1)-1)>0.005||clampReverb(state.reverb??0)>0.01||!!state.eqEnabled||!!state.normalize||!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.02
 }
@@ -372,6 +440,10 @@ function updateFxButton(){
  const speed=clampSpeed(state.speed??1)
  const rev=Math.round(clampReverb(state.reverb??0)*100)
  b.title=active?('Скорость '+speed+'×'+(rev?' · Реверб '+rev+'%':'')+(state.eqEnabled?' · EQ':'')):'Скорость, реверб и эквалайзер'
+ const {items,active:pin}=fxShelf()
+ if(items[pin])b.title=items[pin].name+' · '+b.title
+ const input=document.querySelector?.('.trackSound input')
+ if(input)input.placeholder=FX_MODES[state.fxMode]?.name||'Мой звук'
 }
 function eqStatusNote(){
  if(!state.eqEnabled&&clampReverb(state.reverb??0)<=0.01)return 'Включите эквалайзер, ревербератор или выберите готовый режим (Slowed + Reverb / Nightcore).'
@@ -400,7 +472,7 @@ function openAudioFx(){
  }).join('')
  const html='<div class="fxSection">'
   +'<div class="fxHead"><b>Режимы звучания</b></div>'
-  +'<div class="chips">'+modeChips+'</div>'
+  +'<div class="chips">'+modeChips+'</div>'+soundShelfHtml()
   +'</div>'
   +'<div class="fxSection">'
   +'<div class="fxHead"><b>Скорость воспроизведения</b><span class="fxBadge" id="speedVal">'+speed.toFixed(2).replace(/\.?0+$/,'')+'×</span></div>'
@@ -432,7 +504,7 @@ function initAudioFx(){
   audio.addEventListener('timeupdate',handleCrossfadeTail)
   audio.addEventListener('play',()=>{
    applySpeed()
-   if(state.eqEnabled||clampReverb(state.reverb??0)>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src)))applyEq()
+   if(eqCtx||fxActive()||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src)))applyEq()
    runFadeIn()
   })
   audio.addEventListener('ended',()=>{if(fadeTimer){clearInterval(fadeTimer);fadeTimer=null}if(userVolumeBeforeFade!==null){audio.volume=userVolumeBeforeFade;userVolumeBeforeFade=null}crossfadeActive=false})
