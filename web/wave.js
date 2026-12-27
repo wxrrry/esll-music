@@ -65,6 +65,8 @@ function freshWave(ids){
 function recordListen(){
  if(id<0||lastCounted===id)return
  lastCounted=id
+ if(typeof startJournal==='function')startJournal()
+ if(typeof networkPlaying==='function')networkPlaying()
  scheduleWave()
  if(mix){
   waveMemory.unshift(waveKey(id))
@@ -107,9 +109,11 @@ function rateWave(ids){
  }
  let choices=Array.from(new Set(ids)).filter(i=>['sc','au'].includes(tracks[i]?.source)&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
  if(state.waveMode==='new'&&choices.some(i=>!heard.has(tracks[i].key)))choices=choices.filter(i=>!heard.has(tracks[i].key))
+ const discovery=(state.discovery??50)/50-1
+ const learned=typeof listeningModel==='function'?listeningModel():()=>0
  const ranked=choices.map((i,k)=>{
   const t=tracks[i],affinity=Math.log2(1+(artists.get(artistOf(t))||0))
-  const value=affinity*(state.waveMode==='familiar'?4:1.55)+Math.log2(1+(genres.get(t.genre)||0))*.72+Math.log10(1+(t.plays||0))*(state.waveMode==='popular'?1.6:.47)+2/(k+1)+(t.cover?1.7:0)+(heard.has(t.key)?-5:0)+(state.recent.slice(0,4).includes(i)?-8:0)+Math.random()*1.7
+  const value=learned(t)+discovery*(affinity?-4:4)+affinity*(state.waveMode==='familiar'?4:1.55)+Math.log2(1+(genres.get(t.genre)||0))*.72+Math.log10(1+(t.plays||0))*(state.waveMode==='popular'?1.6:.47)+2/(k+1)+(t.cover?1.7:0)+(heard.has(t.key)?-5:0)+(state.recent.slice(0,4).includes(i)?-8:0)+Math.random()*1.7
   return {i,value}
  }).sort((a,b)=>b.value-a.value)
  const ordered=[],seen=new Set(),counts=new Map()
@@ -253,7 +257,7 @@ function waveFilterChips(){
  return '<div class="waveActiveFilters">'+chips.map(c=>'<span class="filterBadge">'+esc(c)+'</span>').join('')+'<button onclick="resetWaveFilters()">Сбросить</button></div>'
 }
 function resetWaveFilters(){
- state.waveMode='balance';state.waveMood='any';state.waveLang='any';state.waveActivity='any'
+ state.discovery=50;state.dayWave=true;state.tempoWave=false;state.waveMode='balance';state.waveMood='any';state.waveLang='any';state.waveActivity='any'
  save();loadWave(true)
 }
 function setWaveFilter(key,val){
@@ -263,6 +267,7 @@ function setWaveFilter(key,val){
 function tune(){
  const group=(title,key,items,cur)=>'<div class="waveOptGroup"><b>'+title+'</b><div class="chips">'+items.map(([id,label])=>'<button type="button" class="'+(cur===id?'selected':'')+'" onclick="setWaveFilter(&quot;'+key+'&quot;,&quot;'+id+'&quot;)">'+label+'</button>').join('')+'</div></div>'
  const html='<div class="waveTune">'
+  +waveControls()
   +group('Характер','waveMode',WAVE_MODES,state.waveMode||'balance')
   +group('Настроение','waveMood',WAVE_MOODS,state.waveMood||'any')
   +group('Язык / Формат','waveLang',WAVE_LANGS,state.waveLang||'any')
@@ -291,6 +296,7 @@ const MIX_PALETTES=[
  ['#102b35','#32b5cc','#c6f5ff']
 ]
 function mixSlice(k){
+ if(typeof dailyMix==='function')return dailyMix(k).ids
  const pool=[...new Set([...waveIds,...state.recent,...state.fav])]
  if(!pool.length)return []
  const step=Math.max(1,Math.ceil(pool.length/5))
@@ -332,10 +338,11 @@ function renderHome(){
  const seed=seeds()
  const cards=waveIds.length?Array.from({length:Math.min(6,waveIds.length)},(_,k)=>waveIds[(offset+k)%waveIds.length]):[]
  const mixCards=Array.from({length:5},(_,k)=>{
-  const list=mixSlice(k)
+  const daily=dailyMix(k)
+  const list=daily.ids
   const artists=Array.from(new Set(list.map(i=>tracks[i]?.artist).filter(Boolean))).slice(0,3)
   const sub=artists.length?artists.join(', '):'Персональная подборка'
-  return '<button class="card mixCard" onclick="playMix('+k+')">'+renderMixCover(k,list)+'<b>Daily Mix '+(k+1)+'</b><small>'+esc(sub)+'</small></button>'
+  return '<button class="card mixCard" onclick="playMix('+k+')">'+renderMixCover(k,list)+'<b>'+esc(daily.genre||'Daily Mix '+(k+1))+'</b><small>'+esc(sub)+'</small></button>'
  })
  const moodCards=MOOD_PLAYLISTS.map(m=>'<button class="moodCard" onclick="playMood(&quot;'+m.key+'&quot;)" style="background:radial-gradient(circle at 85% 20%,'+m.colors[1]+'55,transparent 65%),'+m.colors[0]+'"><b>'+esc(m.title)+'</b><small>'+esc(m.sub)+'</small></button>').join('')
  view.innerHTML=''
@@ -351,13 +358,13 @@ function renderHome(){
   +'</div>'
   +(state.hideWaveHint?'':'<div id="waveHint" class="waveHint"><button onclick="tune()"><em>Новое!</em> Нажми, чтобы настроить</button><span>|</span><button onclick="dismissWaveHint()">Скрыть</button></div>')
   +'</div>'
-  +'<div class="title radioTitle"><h2>Ваши <em>миксы</em></h2>'+btn('refresh-cw','Обновить подборку','loadWave(true)','dot '+(waveLoading?'spin':''))+btn('chevron-left','Назад','if(waveIds.length)shiftCards(-1)','dot')+btn('chevron-right','Дальше','if(waveIds.length)shiftCards(1)','dot')+'</div>'
+  +(state.homeMix===false?'':'<div class="title radioTitle"><h2>Ваши <em>миксы</em></h2>'+btn('refresh-cw','Обновить подборку','loadWave(true)','dot '+(waveLoading?'spin':''))+btn('chevron-left','Назад','if(waveIds.length)shiftCards(-1)','dot')+btn('chevron-right','Дальше','if(waveIds.length)shiftCards(1)','dot')+'</div>'
   +(waveError?'<p class="waveErr">'+waveError+'</p>':'')
-  +'<div class="cards mixGrid">'+mixCards.join('')+'</div>'
-  +renderReleasesSection()
-  +'<div class="title"><h2>По настроению <em>и жанрам</em></h2></div>'
-  +'<div class="moodGrid">'+moodCards+'</div>'
-  +'<div class="title"><h2>Топ <em>альбомов</em></h2><button onclick="go(&quot;wave&quot;)">Показать все</button></div>'
-  +'<div class="cards albumGrid">'+(cards.length?cards.map(i=>'<button class="card real" onclick="start('+i+',waveIds,true)">'+art(i)+'<b>'+esc(tracks[i].name)+'</b><small>'+esc(tracks[i].artist)+'</small></button>').join(''):waveLoading?'<div class="loadingArt"></div>'.repeat(6):'<p>Обновите волну, чтобы загрузить подборку.</p>')+'</div>'
-  +(state.recent.length?'<div class="title"><h2>Недавно <em>играло</em></h2><button onclick="go(&quot;recent&quot;)">Показать все</button></div>'+rows(state.recent.slice(0,6)):'')
+  +'<div class="cards mixGrid">'+mixCards.join('')+'</div>')
+  +(state.homeRelease!==false?renderReleasesSection():'')
+  +(state.homeMood===false?'':'<div class="title"><h2>По настроению <em>и жанрам</em></h2></div>'
+  +'<div class="moodGrid">'+moodCards+'</div>')
+  +(state.homeAlbums===false?'':'<div class="title"><h2>Топ <em>альбомов</em></h2><button onclick="go(&quot;wave&quot;)">Показать все</button></div>'
+  +'<div class="cards albumGrid">'+(cards.length?cards.map(i=>'<button class="card real" onclick="start('+i+',waveIds,true)">'+art(i)+'<b>'+esc(tracks[i].name)+'</b><small>'+esc(tracks[i].artist)+'</small></button>').join(''):waveLoading?'<div class="loadingArt"></div>'.repeat(6):'<p>Обновите волну, чтобы загрузить подборку.</p>')+'</div>')
+  +(state.homeRecent!==false&&state.recent.length?'<div class="title"><h2>Недавно <em>играло</em></h2><button onclick="go(&quot;recent&quot;)">Показать все</button></div>'+rows(state.recent.slice(0,6)):'')
 }

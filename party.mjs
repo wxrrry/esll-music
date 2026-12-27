@@ -239,7 +239,7 @@ export async function joinRoomRelay(code,userName='Гость'){
  const key=normalizeCode(code)
  if(!key)throw Error('Неверный код комнаты')
  let room=rooms.get(key)
- if(hosted.has(key))throw Error('Это ваша комната')
+ if(room?.host===String(userName).trim())throw Error('Имя ведущего уже занято')
  if(!room)room=await fetchRemoteRoom(key)
  if(!room)throw Error('Комната не найдена')
  const before=[...room.members]
@@ -249,11 +249,16 @@ export async function joinRoomRelay(code,userName='Гость'){
  return joined
 }
 export async function syncRoomRelay(code,patch={}){
+ const current=rooms.get(normalizeCode(code))
+ if(patch.transfer&&(!current||!hosted.has(current.code)||!current.members.includes(patch.transfer)))throw Error('Участник недоступен')
  const shared=patch.track&&/^(sc|yt|ya|sp|au|dz|ap):/.test(patch.track.key)
  const room=syncRoom(code,shared?patch:{track:null,playing:false,position:0,duration:0})
 
  if(hosted.has(room.code))watchRoom(room.code)
+ if(patch.transfer)room.host=patch.transfer
  if(!await publishEvent(room.code,{type:'state',code:room.code,host:room.host,track:room.track,playing:room.playing,position:rooms.get(room.code).position,duration:room.duration,updatedAt:room.updatedAt,startAt:room.startAt,rate:room.rate,seekId:room.seekId}))throw offline()
+ if(patch.transfer){current.host=patch.transfer;hosted.delete(room.code)}
+ else hosted.add(room.code)
  return room
 }
 // One upstream subscription per listener. Local reads never download the history again.
@@ -309,6 +314,12 @@ export async function getRoomRelay(code){
 }
 export async function leaveRoomRelay(code,userName){
  const key=normalizeCode(code)
+ const shared=rooms.get(key)
+ if(shared&&userName!==shared.host&&hosted.has(key)){
+  const ok=leaveRoom(key,userName)
+  await publishEvent(key,{type:'leave',code:key,name:String(userName||'').trim().slice(0,32),updatedAt:relayNow()})
+  return ok
+ }
  const hosting=hosted.delete(key)
  streams.get(key)?.controller.abort()
  const ok=leaveRoom(key,userName)

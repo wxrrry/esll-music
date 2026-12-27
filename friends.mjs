@@ -71,6 +71,8 @@ export function sanitizeProfileCard(raw){
   name:String(c.name||'').trim().slice(0,32),
   bio:String(c.bio||'').trim().slice(0,180),
   avatarUrl:safeUrl(c.avatarUrl,512),
+  onlineUntil:Math.min(Date.now()+180000,nonNegInt(c.onlineUntil)),
+  banner:/^#[0-9a-f]{6}$/i.test(c.banner)?c.banner:'',
   waveMood:String(c.waveMood||'').trim().slice(0,40),
   updatedAt:Number.isFinite(Number(c.updatedAt))&&Number(c.updatedAt)>0?Number(c.updatedAt):Date.now(),
   recentTracks:(Array.isArray(c.recentTracks)?c.recentTracks:[]).slice(0,8).map(sanitizeRemoteTrack).filter(Boolean),
@@ -240,4 +242,75 @@ export async function desktopAccount(req,db,owner,account,store){
   }
  }
  return account(req,db,owner)
+}
+
+// Separate channels for paired devices, room discussion and shared lists.
+// Only encrypted, short-lived messages leave the server.
+const channels=new Map()
+function listenChannel(topic){
+ if(channels.has(topic)){
+  const current=channels.get(topic)
+  current.used=Date.now()
+  return current
+ }
+ if(channels.size>=96)throw Error('Слишком много подключений')
+ const c={used:Date.now(),messages:new Map(),abort:new AbortController(),ready:false}
+ channels.set(topic,c)
+ const timer=setInterval(()=>{
+  if(Date.now()-c.used>35000){
+   clearInterval(timer);c.abort.abort();channels.delete(topic)
+  }
+ },10000)
+ timer.unref()
+ const signal=c.abort.signal
+ async function read(){
+  try{
+   const r=await fetch(base+'/'+topic+'/json?since=12h',{signal})
+   if(!r.ok||!r.body)throw failure()
+   c.ready=true
+   const decoder=new TextDecoder()
+   let pending=''
+   for await(const buf of r.body){
+    pending+=decoder.decode(buf,{stream:true})
+    if(pending.length>1024*1024)throw failure()
+    const lines=pending.split('\n');pending=lines.pop()
+    for(const line of lines){
+     let entry
+     try{entry=JSON.parse(line)}catch{continue}
+     if(entry?.event!=='message'||typeof entry.message!=='string'||entry.message.length>4096)continue
+     c.messages.set(entry.id,entry.message)
+     if(c.messages.size>120)c.messages.delete(c.messages.keys().next().value)
+    }
+   }
+  }catch{}finally{
+   c.ready=false
+   if(!signal.aborted)setTimeout(()=>{if(!signal.aborted)read()},4500).unref()
+  }
+ }
+ read()
+ return c
+}
+export async function exchangeChannel({key,send,cursor}){
+ if(typeof key!=='string'||!/^(?:pair-[a-f0-9]{32}|list-[a-f0-9]{32}|mail-[a-f0-9]{12}|jam-[A-Z0-9]{6})$/.test(key))throw Error('Некорректный ключ')
+ const topic='esll-v2-'+keyFor(key,'channel').toString('hex').slice(0,40)
+ if(send){
+  const payload=Buffer.from(JSON.stringify(send))
+  if(payload.length>40000)throw Error('Слишком много треков для одного сообщения')
+  const msg=sealBytes(key,deflateRawSync(payload),'channel')
+  if(msg.length>3900)throw Error('Сократите список для передачи')
+  const r=await fetch(base+'/'+topic,{method:'POST',headers:{'Content-Type':'text/plain'},body:msg,signal:AbortSignal.timeout(6000)})
+  await r.body?.cancel()
+  if(!r.ok)throw failure()
+  return {ok:true}
+ }
+ const c=listenChannel(topic),batch=[...c.messages]
+ const start=batch.findIndex(([id])=>id===cursor)+1
+ const events=[]
+ for(const [,msg] of batch.slice(start)){
+  try{
+   const raw=openBytes(key,msg,'channel')
+   events.push(JSON.parse(inflateRawSync(raw,{maxOutputLength:40000}).toString()))
+  }catch{}
+ }
+ return {ready:c.ready,events,cursor:batch.at(-1)?.[0]||''}
 }

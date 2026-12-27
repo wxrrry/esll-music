@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { api, autoResolve } from './catalog.mjs'
 import { openDB } from './db.mjs'
 import { account } from './social.mjs'
-import { publishProfileCard, fetchProfileCard } from './friends.mjs'
+import { exchangeChannel, publishProfileCard, fetchProfileCard } from './friends.mjs'
 import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair, resilientFetch } from './esll-id.mjs'
 import { createRoomRelay, joinRoomRelay, syncRoomRelay, getRoomRelay, leaveRoomRelay } from './party.mjs'
 import { resolveYoutubeAudio, streamYoutubeAudio } from './ytstream.mjs'
@@ -266,6 +266,11 @@ createServer(async (req, res) => {
     }
 
     if (url.pathname.startsWith('/api/')) {
+      if(url.pathname==='/api/channel'){
+        if(req.method!=='POST'||req.headers['content-type']!=='application/json'||!getSessionRow(getSid(req)))return sendJson(res,{error:'Сначала войдите в профиль'},403)
+        try{return sendJson(res,await exchangeChannel(await readJson(req,45000)))}
+        catch(e){return sendJson(res,{error:e.message},400)}
+      }
       if (url.pathname === '/api/telegram/auth' && req.method === 'POST') {
         if (!TELEGRAM_BOT_TOKEN) return sendJson(res, { error: 'TELEGRAM_BOT_TOKEN не настроен на сервере' }, 503)
         const body = await readJson(req, 16000)

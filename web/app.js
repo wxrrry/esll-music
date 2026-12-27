@@ -182,6 +182,7 @@ function nav(p){return btn(pages[p][0],pages[p][1],"go('"+p+"')","nav "+p+(p===p
 function library(){modal('Медиатека','<button class="nav" onclick="go(&quot;fav&quot;)">'+ic('heart')+'Любимые</button><button class="nav" onclick="go(&quot;recent&quot;)">'+ic('history')+'История</button><button class="nav" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'+state.lists.map(([n,i],k)=>'<button class="nav pl" onclick="go('+k+')">'+art(i)+'<span class="cut">'+esc(n)+'</span></button>').join('')+'<button class="nav" onclick="createList()">'+ic('plus')+'Создать плейлист</button>')}
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
 function go(p){
+ if(page!==p&&!state.still&&typeof view.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches)view.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:210,easing:'ease-out'})
  if(p==='queue')return toggleQueueDrawer(true)
  if(queueDrawerOpen)toggleQueueDrawer(false)
  if(!navigatingHistory&&p!==page){
@@ -289,6 +290,7 @@ side.innerHTML=[
  btn('search','Поиск','findTracks()','nav'),
  btn('library','Плейлисты','library()','nav'),
  typeof partyState==='object'?btn('radio','Jam-комната','openParty()','nav '+(partyState?.code?'active':'')):'',
+ btn('sparkles','Студия и устройства','studioPanel()','nav'),
  btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':'')),
  '</div>',
  '<div class="line"></div>',
@@ -333,13 +335,15 @@ const rm=repeatMode()
 buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
-refreshRibbon();icons();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
+refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
 function shiftCards(d){offset=(offset+d+waveIds.length)%waveIds.length;draw()}
 function selectTrack(i){start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  if(!retry)exactSelection=fromSearch?i:-1
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
+ if(typeof overlap!=='undefined'&&overlap&&(!automatic||overlap.next!==i))stopOverlap()
+ if(!retry&&typeof endJournal==='function')endJournal(!automatic&&id!==i)
  if(!retry){attempts=new Set();youtubeBackup=null}
  activeFile=null
  resolveJob++;playNote.hidden=true
@@ -427,7 +431,7 @@ audio.onpause=()=>{partyChanged();saveResume(true);draw()};audio.onended=()=>rep
 audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)}
 seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
-audio.onvolumechange=()=>{if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
+audio.onvolumechange=()=>{if(typeof overlap!=='undefined'&&overlap)overlap.muted=audio.muted;if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 window.addEventListener('beforeunload',()=>saveResume(true))
 let dropDepth=0
 function ensureDropVeil(){
@@ -447,3 +451,6 @@ document.addEventListener('drop',e=>{
  else notice('Поддерживаются только аудиофайлы')
 })
 audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initTelegramApp==='function')Promise.resolve(initTelegramApp()).finally(()=>{if(typeof initEsllId==='function')initEsllId()});else if(typeof initEsllId==='function')initEsllId()
+
+installStudio()
+installNetwork()

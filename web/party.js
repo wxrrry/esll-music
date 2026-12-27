@@ -93,7 +93,7 @@ async function leaveParty(){
  refreshIntegration(true);pop.close();draw()
  notice('Вы вышли из Jam-комнаты')
 }
-async function syncPartyHost(){
+async function syncPartyHost(transfer){
  if(!partyState?.code||!partyState.isHost)return
  if(partySyncBusy){partyPending=true;return}
  partySyncBusy=true
@@ -104,7 +104,7 @@ async function syncPartyHost(){
   const dur=(!partyStart&&usingAudio()&&Number.isFinite(audio.duration)&&audio.duration>0)?audio.duration:(t?.d||0)
   const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*dur/1000)
   const payload={
-   code:partyState.code,
+   code:partyState.code,transfer:typeof transfer==='string'?transfer:undefined,
    playing:!!t&&(!!partyStart||isPlaying()),startAt:partyStart,startIn:partyStart?Math.max(0,partyStart-Date.now()):0,seekId:partySeekId,
    rate:usingAudio()?audio.playbackRate:remote?.setPlaybackRate?Number(state.speed)||1:1,
    position:!partyStart&&Number.isFinite(pos)?pos:0,
@@ -116,7 +116,7 @@ async function syncPartyHost(){
   if(partyState?.code!==payload.code)return
   if(!data.room)throw Error()
   relayState(false)
-  partyState={...data.room,isHost:true}
+  partyState={...data.room,isHost:!(typeof transfer==='string'&&data.room.host===transfer)}
  }catch{relayState(true);if(partyState?.isHost){clearTimeout(partyEventTimer);partyEventTimer=setTimeout(syncPartyHost,5000)}}finally{partySyncBusy=false;if(partyPending){partyPending=false;syncPartyHost()}}
 }
 async function pollPartyListener(){
@@ -124,13 +124,25 @@ async function pollPartyListener(){
  listenerBusy=true
  const code=partyState.code
  try{
+  const sent=Date.now()
   const r=await fetch('/api/party?code='+encodeURIComponent(partyState.code),{cache:'no-store'})
   if(code!==partyState?.code)return
   if(!r.ok&&r.status!==404)throw Error()
   if(!r.ok){stopPartyLoop();partyState=null;applySpeed();refreshIntegration(true);draw();notice('Комната закрыта');return}
   const {room}=await r.json()
+  if(room&&room.sampledAt){
+   const half=Math.min(750,(Date.now()-sent)/2)
+   const shift=Date.now()-half-room.sampledAt
+   if(room.startAt)room.startAt+=shift
+   room.sampledAt+=shift
+  }
   if(code!==partyState?.code||!room) return
   relayState(false)
+  if(room.host!==partyState.host&&room.host===state.user){
+   partyState={...room,isHost:true};startPartyLoop();syncPartyHost();notice('Теперь вы ведущий Jam')
+   if(pop.open&&mode==='party')openParty()
+   return
+  }
   const force=room.seekId!==partyState.seekId||room.track?.key!==partyState.track?.key||room.playing!==partyState.playing
   const changed=room.updatedAt!==partyState.updatedAt||room.size!==partyState.size
   partyState={...room,isHost:false}
@@ -164,7 +176,7 @@ async function pollPartyListener(){
     partyCorrection=now
    }
   }else if(!rt&&partyLoaded&&isPlaying()&&!starting)toggle()
-  if(changed&&pop.open&&mode==='party')openParty()
+  if(changed&&pop.open&&mode==='party'&&document.activeElement?.name!=='msg')openParty()
  }catch{if(code===partyState?.code)relayState(true)}finally{listenerBusy=false}
 }
 async function copyPartyCode(){
@@ -192,7 +204,9 @@ function openParty(){
    +'<small>Ведущий выбирает трек и управляет перемоткой. Перед запуском нового трека есть 2,4 секунды на загрузку. Для точной синхронизации включите автоматическую настройку времени Windows.</small>'
    +'<div class="fxFooter" style="margin-top:16px"><button onclick="leaveParty()">Выйти</button><button class="cta" onclick="pop.close()">Готово</button></div>'
    +'</div>'
-  modal('Jam-комната',html,'party')
+  watchJam()
+  modal('Jam-комната',html.replace('<div class="fxFooter"',jamPanel()+'<div class="fxFooter"'),'party')
+  renderJamPanel()
   return
  }
  const html='<div class="partyBox">'

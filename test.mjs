@@ -1538,3 +1538,119 @@ test('Профиль публикует недавние записи тольк
  ctx.registerFriendTrack(card.recentTracks[0])
  assert.equal(ctx.track.ref,'/band/song')
 })
+
+test('Дневник учитывает пропуски и долю, отсеивает короткие пропуски из итогов и уважает приватность',()=>{
+ const ctx={tracks:[{artist:'A',name:'One',d:180},{artist:'B',name:'Two',d:180}],id:0,state:{},artistOf:t=>t.artist,localStorage:{getItem(){return null},setItem(){}}}
+ runInNewContext(readFileSync('web/studio.js','utf8'),ctx)
+ ctx.startJournal();runInNewContext('sessionListen.event.seconds=7',ctx);ctx.endJournal(true)
+ ctx.id=1;ctx.startJournal();runInNewContext('sessionListen.event.seconds=155',ctx);ctx.endJournal(false)
+ assert.equal(ctx.journalStats(7).seconds,155)
+ assert.equal(ctx.journalStats(365).artists[0][0],'B')
+ const score=ctx.listeningModel()
+ assert(score(ctx.tracks[0])<0&&score(ctx.tracks[1])>0)
+ ctx.state.noPlays=true
+ assert.equal(ctx.listeningModel()(ctx.tracks[0]),0)
+})
+test('Оценка темпа игнорирует отдельную пропущенную долю',()=>{
+ const ctx={}
+ runInNewContext(readFileSync('web/controls.js','utf8'),ctx)
+ assert.equal(ctx.estimateTempo([0,.5,1,1.5,2,2.5,3.5,4,4.5]),120)
+ assert.equal(ctx.estimateTempo([0,1]),0)
+})
+test('Две копии сервиса передают сообщения через канал с курсором и отбрасывают повреждённые записи',async t=>{
+ const messages=[]
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  assert.ok(new URL(url).pathname.split('/')[1].length<=64)
+  if(opts.method==='POST'){
+   assert.ok(!opts.body.includes('Привет'))
+   messages.push({event:'message',id:String(messages.length),message:opts.body})
+   return new Response('ok')
+  }
+  return new Response([...messages,{event:'message',id:'bad',message:'invalid'}].map(e=>JSON.stringify(e)+'\n').join(''))
+ })
+ const a=await import('./friends.mjs?sender2')
+ const b=await import('./friends.mjs?reader2')
+ const key='pair-'+'e'.repeat(32)
+ await a.exchangeChannel({key,send:{kind:'message',data:{text:'Привет'}}})
+ await b.exchangeChannel({key})
+ await new Promise(ok=>setImmediate(ok))
+ const first=await b.exchangeChannel({key})
+ assert.equal(first.events[0].data.text,'Привет')
+ assert.equal(first.events.length,1)
+ assert.equal((await b.exchangeChannel({key,cursor:first.cursor})).events.length,0)
+ await assert.rejects(a.exchangeChannel({key:'bad'}))
+})
+function networkClient(){
+ const ctx={crypto:globalThis.crypto,tracks:[{key:'au:1',source:'au',name:'Песня',artist:'Группа',d:200}],id:0,state:{user:'Юля',trackPresets:{}},partyState:null,
+  seek:{value:250},audio:{volume:.6,playbackRate:1},document:{getElementById:()=>null},usingAudio:()=>false,isPlaying:()=>true,upcomingQueue:()=>[],
+  setTimeout:()=>0,step:n=>ctx.stepBy=n,jump:n=>ctx.seekTo=n,notice(){},renderJamPanel(){},toPublicTrack:t=>t}
+ runInNewContext(readFileSync('web/network.js','utf8'),ctx)
+ return ctx
+}
+test('Connect передаёт позицию, принимает команды только от связанного устройства и отклоняет старые',()=>{
+ const host=networkClient(),controller=networkClient()
+ runInNewContext("connect={host:true,key:'test',peer:'phone',since:Date.now()}",host)
+ runInNewContext("connect={host:false,key:'test',peer:'',since:Date.now()}",controller)
+ controller.receivePair({kind:'snapshot',data:host.pairState(),at:Date.now(),sender:'pc'})
+ assert.equal(runInNewContext('connect.snapshot.position',controller),50)
+ const cmd={kind:'command',data:{op:'next'},at:Date.now(),sender:'other'}
+ host.receivePair(cmd)
+ host.receivePair({...cmd,sender:'phone',at:Date.now()-40000})
+ assert.equal(host.stepBy,undefined)
+ host.receivePair({...cmd,sender:'phone'})
+ assert.equal(host.stepBy,1)
+ host.receivePair({...cmd,sender:'phone',data:{op:'seek',value:400}})
+ assert.equal(host.seekTo,80)
+})
+test('Jam считает уникальные голоса для текущей записи и кворум больше половины',()=>{
+ const ctx=networkClient()
+ ctx.partyState={isHost:true,size:3,seekId:2,track:ctx.tracks[0]}
+ const e={kind:'vote',sender:'A',data:{round:2,key:'au:1'},at:Date.now()}
+ ctx.onJamEvent(e);ctx.onJamEvent(e);ctx.onJamEvent({...e,sender:'B',data:{round:1,key:'au:1'}})
+ assert.equal(ctx.stepBy,undefined)
+ ctx.onJamEvent({...e,sender:'B'})
+ assert.equal(ctx.stepBy,1)
+})
+test('Совместный список применяет изменения на обоих клиентах без повторного добавления',()=>{
+ const a=networkClient(),b=networkClient()
+ for(const c of [a,b]){
+  c.pop={open:false};c.studioStore=()=>{};c.studioRead=()=>[]
+  runInNewContext("sharedList={key:'list',name:'Test',items:[],seen:[]}",c)
+  const e={uid:'one',kind:'add',data:{item:a.tracks[0]}}
+  c.applyListEvent(e);c.applyListEvent(e)
+  assert.equal(runInNewContext('sharedList.items.length',c),1)
+  c.applyListEvent({uid:'two',kind:'remove',data:{key:'au:1'}})
+  c.applyListEvent(e)
+  assert.equal(runInNewContext('sharedList.items.length',c),0)
+ }
+})
+test('Передача Jam меняет ведущего и выход гостя не закрывает общую комнату',async t=>{
+ t.mock.method(globalThis,'fetch',async(url,opts)=>new Response(opts.method==='POST'?'ok':''))
+ const rooms=await import('./party.mjs?handoff')
+ const {code}=await rooms.createRoomRelay('Алекс')
+ await rooms.joinRoomRelay(code,'Маша')
+ await rooms.joinRoomRelay(code,'Аня')
+ await rooms.leaveRoomRelay(code,'Аня')
+ const current=await rooms.syncRoomRelay(code,{track:null,transfer:'Маша'})
+ assert.equal(current.host,'Маша')
+ assert.equal(rooms.getRoom(code).members.length,2)
+})
+
+test('Кроссфейд подмешивает только локальный или офлайн-файл и останавливается при отмене',()=>{
+ const ctx={id:0,tracks:[{url:'a'},{url:'b'}],state:{crossfade:4},queue:[0,1],partyState:null,
+  audio:{addEventListener(){},duration:100,currentTime:98,paused:false},window:{addEventListener(){}},
+  document:{getElementById:()=>null},localStorage:{volume:0.6},offlineEntry:()=>null,repeatMode:()=>'off',
+  Audio:class{constructor(url){this.url=url}play(){return Promise.resolve()}pause(){this.paused=true}load(){}removeAttribute(){}}
+ }
+ runInNewContext(readFileSync('web/audiofx.js','utf8'),ctx)
+ ctx.handleCrossfadeTail()
+ const tail=runInNewContext('overlap',ctx)
+ assert.equal(tail.url,'b')
+ assert.equal(tail.volume,.3)
+ assert.equal(ctx.audio.volume,.3)
+ ctx.audio.currentTime=20;ctx.handleCrossfadeTail()
+ assert.equal(tail.paused,true);assert.equal(ctx.audio.volume,.6)
+ ctx.partyState={isHost:true}
+ ctx.audio.currentTime=98;ctx.handleCrossfadeTail()
+ assert.equal(runInNewContext('overlap',ctx),null)
+})

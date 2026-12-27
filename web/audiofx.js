@@ -332,6 +332,7 @@ function setReverb(val){
 }
 function setCrossfade(sec){
  state.crossfade=clampCrossfade(sec)
+ if(!state.crossfade&&crossfadeActive){stopOverlap();clearInterval(fadeTimer);fadeTimer=null;audio.volume=Number(localStorage.volume??.7);crossfadeActive=false}
  save()
  if(pop.open&&mode==='audiofx')openAudioFx()
  else if(typeof page!=='undefined'&&page==='settings')draw()
@@ -398,7 +399,42 @@ function resetAudioFx(){
  save();applySpeed();applyEq()
  if(pop.open&&mode==='audiofx')openAudioFx()
 }
+// Overlap only directly playable files. Embedded players retain their own controls.
+let overlap=null
+function stopOverlap(){
+ if(!overlap)return
+ overlap.pause();overlap.removeAttribute('src');overlap.load();overlap=null
+}
+function blendNext(sec,left,base){
+ if(typeof queue==='undefined'||typeof partyState!=='undefined'&&partyState||state.noAutoplay||repeatMode()==='one'||audio.muted||audio.seeking||audio.duration<sec*2)return
+ const next=queue[queue.indexOf(id)+1],track=tracks[next]
+ if(!track)return
+ const source=offlineEntry(track),url=source?'/api/offline/file/'+source.id:!track.source&&track.url
+ if(!url)return
+ if(overlap&&overlap.next!==next)stopOverlap()
+ if(!overlap){
+  const element=new Audio(url)
+  overlap=element
+  element.next=next
+  element.volume=0
+  const shelf=state.trackPresets?.[trackFxKey(track)]
+  const sound=shelf?.items[shelf.active]?.sound||globalSound()||state
+  element.playbackRate=clampSpeed(sound.speed??1)
+  element.preservesPitch=sound.preservesPitch!==false
+  element.play().catch(()=>{if(overlap===element)stopOverlap()})
+ }
+ overlap.volume=Math.min(1,Math.max(0,base*(1-left/sec)))
+}
 function runFadeIn(){
+ if(overlap&&overlap.next===id){
+  const pos=overlap.currentTime
+  stopOverlap()
+  const resume=()=>{if(pos>0&&Number.isFinite(audio.duration)&&pos<audio.duration)audio.currentTime=pos}
+  if(audio.readyState>=1)resume()
+  else audio.addEventListener('loadedmetadata',resume,{once:true})
+  audio.volume=Number(localStorage.volume??.7)
+  return
+ }
  const sec=clampCrossfade(state.crossfade??0)
  if(!sec||typeof audio==='undefined')return
  clearInterval(fadeTimer)
@@ -428,7 +464,10 @@ function handleCrossfadeTail(){
   const base=Number(localStorage.volume??.7)
   crossfadeActive=true
   audio.volume=Math.max(0,base*(left/sec))
- }else if(crossfadeActive){
+  blendNext(sec,left,base)
+ }else if(crossfadeActive&&left>sec){
+  stopOverlap()
+  audio.volume=Number(localStorage.volume??.7)
   crossfadeActive=false
  }
 }
@@ -507,7 +546,8 @@ function initAudioFx(){
    if(eqCtx||fxActive()||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src)))applyEq()
    runFadeIn()
   })
-  audio.addEventListener('ended',()=>{if(fadeTimer){clearInterval(fadeTimer);fadeTimer=null}if(userVolumeBeforeFade!==null){audio.volume=userVolumeBeforeFade;userVolumeBeforeFade=null}crossfadeActive=false})
+  audio.addEventListener('pause',()=>{if(!audio.ended)stopOverlap()})
+  audio.addEventListener('ended',()=>{if(crossfadeActive)audio.volume=Number(localStorage.volume??.7);if(fadeTimer){clearInterval(fadeTimer);fadeTimer=null}if(userVolumeBeforeFade!==null){audio.volume=userVolumeBeforeFade;userVolumeBeforeFade=null}crossfadeActive=false})
  }
  applySpeed()
  updateFxButton()

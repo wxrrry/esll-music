@@ -1,5 +1,5 @@
 import {presence,consumePendingJoin} from './presence.mjs'
-import {desktopAccount,friendStore,publishProfileCard,fetchProfileCard} from './friends.mjs'
+import {exchangeChannel,desktopAccount,friendStore,publishProfileCard,fetchProfileCard} from './friends.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 import {checkUpdate,downloadAndInstall} from './update.mjs'
@@ -67,7 +67,11 @@ createServer(async(req,res)=>{
  }
  if(url.pathname.startsWith('/api/')){
   let result
-  if(url.pathname==='/api/activity'){
+  if(url.pathname==='/api/channel'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
+   try{result=Response.json(await exchangeChannel(await readJson(req,45000)))}
+   catch(e){result=Response.json({error:e.message},{status:400})}
+  }else if(url.pathname==='/api/activity'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
    const m=await readJson(req,6000)
    const meta={
@@ -96,7 +100,7 @@ createServer(async(req,res)=>{
   }else if(url.pathname==='/api/window'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
    const {action}=await readJson(req,500)
-   if(['minimize','maximize','close','drag'].includes(action)){
+   if(['minimize','maximize','close','drag','mini','restore'].includes(action)){
     await fetch('http://'+process.env.ESLL_ENGINE+'/window',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify({action}),signal:AbortSignal.timeout(1500)}).catch(()=>{})
    }
    result=Response.json({ok:true})

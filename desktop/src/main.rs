@@ -143,6 +143,10 @@ fn main(){
     #[cfg(feature="desktop")]
     let win_thread=std::sync::Arc::clone(&win_slot);
     std::thread::spawn(move||{
+        #[cfg(feature="desktop")]
+        let mut normal_size=None;
+        #[cfg(feature="desktop")]
+        let mut restore_maximized=false;
         for mut req in server.incoming_requests(){
             if !matches!(req.url(),"/resolve"|"/media"|"/window") || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
                 let _=req.respond(Response::empty(403));continue
@@ -165,6 +169,22 @@ fn main(){
                             Some("maximize")=>{
                                 if win.is_maximized().unwrap_or(false){let _=win.unmaximize();}
                                 else{let _=win.maximize();}
+                            }
+                            Some("mini")=>{
+                                if normal_size.is_none(){
+                                    restore_maximized=win.is_maximized().unwrap_or(false);
+                                    if restore_maximized{let _=win.unmaximize();}
+                                    normal_size=win.inner_size().ok();
+                                }
+                                let _=win.set_min_size(Some(tauri::LogicalSize::new(340.,96.)));
+                                let _=win.set_size(tauri::LogicalSize::new(420.,110.));
+                                let _=win.set_always_on_top(true);
+                            }
+                            Some("restore")=>{
+                                let _=win.set_always_on_top(false);
+                                let _=win.set_min_size(Some(tauri::LogicalSize::new(240.,240.)));
+                                if let Some(size)=normal_size.take(){let _=win.set_size(size);}
+                                if restore_maximized{let _=win.maximize();restore_maximized=false;}
                             }
                             Some("close")=>{let _=win.close();}
                             Some("drag")=>{let _=win.start_dragging();}

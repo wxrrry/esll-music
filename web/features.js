@@ -25,6 +25,7 @@ function extraTools(i){
  const disliked=typeof isDisliked==='function'&&isDisliked(i)
  let html='<button class="nav" onclick="like('+i+');pop.close()">'+ic('heart')+(state.fav.includes(i)?'Убрать из избранного':'В избранное')+'</button>'
  html+='<button class="nav" onclick="dislike('+i+');pop.close()">'+ic('heart-off')+(disliked?'Вернуть в рекомендации':'Не предлагать трек')+'</button>'
+ if(t.source&&typeof networkTrackTools==='function')html+=networkTrackTools(i)
  if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button><button class="nav" onclick="artistPage('+i+',true)">'+ic('radio')+'Радио по треку</button>'
  if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a>'
  html+='<button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться карточкой</button>'
@@ -182,6 +183,7 @@ function upcomingQueue(){
  return slice.filter(i=>Number.isInteger(i)&&i>=0&&tracks[i])
 }
 function syncQueueState(){
+ if(typeof overlap!=='undefined'&&overlap&&overlap.next!==queue[queue.indexOf(id)+1])stopOverlap()
  if(id<0&&queue.length){id=queue[0];if(typeof draw==='function')draw()}
  if(typeof saveResume==='function')saveResume(true)
  renderQueueDrawer()
@@ -341,7 +343,7 @@ function renderQueueDrawer(){
  el.scrollTop=offset||0
  if(typeof icons==='function')icons()
 }
-function manageList(){return '<div class="chips"><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
+function manageList(){return '<div class="chips"><button onclick="collabSetup(page)">Слушать с другом</button><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
 let newPlCover=''
 function editName(){
  const oldName=state.lists[page][0]
@@ -600,7 +602,7 @@ function renderWords(){
  // Keep scroll position, artwork animation and focused controls across pause/like redraws.
  if(stage?.dataset.stamp!==stamp){
   view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
-   '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
+   '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('languages','Показать или скрыть перевод','lyricLanguage()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
    '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+art(id)+
    '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
   stage=view.querySelector('.listening')

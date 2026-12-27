@@ -7,7 +7,7 @@ let esllIdHydrating=false
 
 const SYNC_FIELDS=[
  'user','bio','fav','recent','lists','listMeta','remote','count','stats',
- 'waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
+ 'trackPresets','banner','discovery','tempoWave','dayWave','waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
  'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
  'eqEnabled','pan','mode8d','normalize','autoResume','audioOnly','noClips',
  'noAutoplay','wordsSize','boldWords','centerWords','manualScroll',
@@ -29,6 +29,7 @@ function buildCloudSnapshot(){
   for(const k of SYNC_FIELDS){
    if(saved[k]!==undefined)out[k]=saved[k]
   }
+  if(out.trackPresets)out.trackPresets=Object.fromEntries(Object.entries(out.trackPresets).filter(([key])=>key.startsWith('track:')))
   return out
  }catch{
   return {}
@@ -53,7 +54,8 @@ function applyCloudSync(bundle){
   }
   const cloud=bundle.state
   if(cloud&&typeof cloud==='object'&&Object.keys(cloud).length>0){
-   const localFiles=tracks.filter(t=>!t.source)
+   const before=tracks.slice()
+   const localFiles=before.filter(t=>!t.source)
    tracks.length=0
    const remote=Array.isArray(cloud.remote)?cloud.remote:[]
    tracks.push(...remote)
@@ -61,12 +63,34 @@ function applyCloudSync(bundle){
     if(!lf.key||!tracks.some(x=>x.key===lf.key))tracks.push(lf)
    }
 
+   const byKey=new Map(tracks.map((t,i)=>[t.key,i]))
+   const translate=i=>{
+    const t=before[i]
+    if(!t)return -1
+    if(t.key&&byKey.has(t.key))return byKey.get(t.key)
+    const n=tracks.indexOf(t)
+    if(n>=0)return n
+    const next=tracks.push(t)-1
+    if(t.key)byKey.set(t.key,next)
+    return next
+   }
+   if(typeof queue!=='undefined'){
+    queue=queue.map(translate).filter(i=>i>=0)
+    if(typeof id!=='undefined'&&id>=0){
+     const old=id
+     id=translate(old)
+     if(typeof loadedAudio!=='undefined'&&loadedAudio===old)loadedAudio=id
+     if(typeof sessionListen!=='undefined'&&sessionListen)sessionListen.id=id
+    }
+    if(typeof waveIds!=='undefined')waveIds=waveIds.map(translate).filter(i=>i>=0)
+   }
    const nextState={...state,version:2}
    for(const k of SYNC_FIELDS){
     if(cloud[k]!==undefined&&k!=='remote')nextState[k]=cloud[k]
    }
    if(bundle.user?.displayName&&!cloud.user)nextState.user=bundle.user.displayName
    if(bundle.profile?.bio!==undefined&&!cloud.bio)nextState.bio=bundle.profile.bio
+   nextState.trackPresets={...state.trackPresets,...nextState.trackPresets}
    state=nextState
    state.fav=Array.isArray(state.fav)?state.fav.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
    state.recent=Array.isArray(state.recent)?state.recent.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]

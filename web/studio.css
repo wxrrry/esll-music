@@ -1,0 +1,75 @@
+/* Studio surfaces inherit the current record's artwork. */
+body{--album:242 56 77}
+body.adaptive:not(.expanded) main{background-image:radial-gradient(ellipse at 86% 0%,rgb(var(--album) / .16),transparent 53%)}
+body.adaptive:not(.expanded) footer{background-image:linear-gradient(105deg,rgb(var(--album) / .14),transparent 72%)}
+body.adaptive dialog{background-image:radial-gradient(ellipse at 100% 0%,rgb(var(--album) / .12),transparent 60%)}
+body.adaptive .hero{background-color:rgb(var(--album) / .08)}
+body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in srgb,var(--banner,#cb244b) 47%,#141416),transparent 78%),#131316}
+.studioMenu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px 0 24px}
+#pop .studioMenu .nav{display:flex;align-items:flex-start;justify-content:space-between;flex-direction:column;min-height:84px;gap:12px;padding:14px;background:#ffffff09;border:1px solid #ffffff0b;border-radius:14px;font-size:14px;text-align:left;white-space:normal;height:auto}
+#pop .studioMenu .nav:hover,#pop .nav:hover{background:#ffffff14}
+#pop .studioMenu svg{color:var(--red);width:20px;height:20px}
+.studioOption,.spread,.remoteKeys,.compat{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.studioOption{padding:14px 0;border-bottom:1px solid #ffffff14;font-size:15px}
+.studioOption input{width:19px;height:19px;accent-color:var(--red)}
+.explore{display:block;width:100%;margin:12px 0;accent-color:var(--red)}
+.wrapped{padding:24px;margin:18px 0;border-radius:18px;background:radial-gradient(ellipse at 95% 0,#ff3b5f,transparent 65%),linear-gradient(150deg,#6b1224,#170d1d)}
+.wrapped strong{display:block;font-size:clamp(35px,6vw,58px);letter-spacing:-.06em;line-height:1.2;margin:14px 0}
+.wrapped small{letter-spacing:.18em;color:#ffedf3;font-weight:800}
+.wrapped b{font-size:13px;font-weight:550}
+.calendar{display:grid;grid-template-rows:repeat(7,1fr);grid-auto-flow:column;grid-template-columns:repeat(var(--cols),1fr);gap:2px;margin-top:22px;max-width:min(100%,calc(var(--cols)*17px))}
+.calendar i{aspect-ratio:1;border-radius:2px;background:#ffb1ba}
+.topEntry{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #ffffff0e}
+.topEntry b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.topEntry .art{width:40px;height:40px;object-fit:cover;border-radius:8px}
+.topEntry small{color:#aaa;font-variant-numeric:tabular-nums}
+.compat{flex-wrap:wrap;font-size:13px;margin:12px 0;padding:16px;border-radius:14px;background:#ffffff08}
+.compat span{color:#aaa}
+.compat button,.remoteKeys button{background:#ffffff12;padding:9px 14px;border-radius:10px}
+.studioQR{background:white;border-radius:16px;max-width:210px;padding:8px;margin:20px auto}
+.studioQR svg{display:block;width:100%;height:auto}
+.secretKey{white-space:normal;overflow-wrap:anywhere;width:100%;font:600 14px monospace;letter-spacing:1px;padding:14px;background:#ffffff10;border-radius:12px}
+.remoteKeys{justify-content:center;margin:15px 0}
+#pop label:has(#pairSeek),#pop label:has(#pairVolume),#pop label:has(select){display:flex;gap:12px;justify-content:space-between;margin:16px 0}
+#pop select{padding:8px 12px;border:0;border-radius:10px;color:white;background:#2c2c32}
+#remoteNow{padding:22px 0;font-size:21px;font-weight:700;overflow-wrap:anywhere}
+.jamChat{max-height:160px;overflow:auto;overflow-wrap:anywhere}
+.jamChat p{font-size:14px;margin:8px 0}
+.jamChat b{color:#ff8490}
+.waveSeek{position:relative;display:flex;align-items:center;min-width:0;flex:1;height:18px}
+#peakMeter{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+#peakMeter[hidden]{display:none}
+.waveSeek #seek{width:100%;position:relative;margin:0}
+.expanded .waveSeek{grid-area:1/1/2/3;height:24px}
+#words .translation{display:none}
+#words.translated .translation{display:block;opacity:.72;margin-top:6px;white-space:pre-line}
+#words.translated .translation{font-size:.72em;line-height:1.35;font-weight:500}
+@media(prefers-reduced-motion:no-preference){
+ .motionArt.expanded .sleeve .art{animation:coverDrift 13s ease-in-out infinite alternate}
+ @keyframes coverDrift{from{transform:translateY(0)}to{transform:translateY(-4px) scale(1.015)}}
+ .loadingArt{background:linear-gradient(110deg,#161618 30%,#27272b 47%,#161618 64%);background-size:230% 100%;animation:studioLoading 1.65s linear infinite}
+ @keyframes studioLoading{to{background-position:-230% 0}}
+ #pop .nav{transition:background .16s ease,color .16s ease}
+}
+.miniTools{display:none}
+html[data-desktop] body.miniWindow :is(main,#side,#mobileTabs,#extra,.range,#updateBanner,#connectivity,#queueDrawer){display:none!important}
+html[data-desktop] body.miniWindow .miniTools{display:flex;position:fixed;inset:0 0 auto;height:30px;justify-content:flex-end;z-index:500;cursor:grab;background:rgb(var(--album) / .18)}
+.miniTools button{height:30px;width:40px;display:grid;place-items:center}
+html[data-desktop] body.miniWindow footer{display:flex!important;position:fixed;inset:30px 0 0;width:100%;height:calc(100% - 30px);justify-content:space-between;gap:6px;padding:8px 12px}
+html[data-desktop] .miniWindow #song{display:flex;flex:1;min-width:0;width:auto}
+html[data-desktop] .miniWindow .control{flex:none;width:auto}
+html[data-desktop] .miniWindow #song>button,html[data-desktop] .miniWindow #buttons button:is(:first-child,:last-child){display:none}
+@media(max-width:520px){.studioMenu{gap:6px}#pop .studioMenu .nav{padding:11px;min-height:79px;font-size:13px}.wrapped{padding:18px}.compat{align-items:flex-start;flex-direction:column}}
+
+
+#pop:has(.waveTune)>.title{flex-wrap:nowrap}
+#pop:has(.waveTune)>.title h2{font-size:clamp(18px,5vw,25px)}
+#pop .partyBox small,#pop .editor small,#pop .studioMenu+.hint{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.45}
+#pop .accountForm:has([name=msg]){display:flex;flex-flow:row nowrap;align-items:center;gap:8px}
+#pop [name=msg]{min-width:0;flex:1}
+#pop [name=msg]+button{flex:none;padding:10px 12px;border-radius:12px;background:var(--red);font-size:13px;font-weight:650}
+#pop input.explore{appearance:auto;background:none;height:20px;padding:0}
+#pop .waveTune .waveOptGroup{margin:12px 0}
+#pop:has(.waveTune)>.title button{flex:none}
+#pop:has(.partyBox) .chips{gap:4px}
+#pop:has(.partyBox) .chips button{padding:7px 9px}
