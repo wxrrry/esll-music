@@ -117,7 +117,7 @@ async function inviteFriendToJam(friendName='друга'){
   code=(typeof partyState==='object'&&partyState?.code)||''
  }
  if(!code)return notice('Не удалось создать Jam-комнату')
- const link='esllmusic://party/'+code
+ const link=typeof buildPartyShareLink==='function'?buildPartyShareLink(code):('https://esllstudio.ru/cases/esll-music?party='+code)
  try{await navigator.clipboard.writeText(link);notice('Ссылка на Jam '+code+' скопирована для '+friendName)}
  catch{notice('Jam '+code+': '+link)}
 }

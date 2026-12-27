@@ -65,6 +65,8 @@ function typeSearch(){
 async function runSearch(explicit=true){
  clearTimeout(debounce)
  const q=query.value.trim()
+ const esllPartyMatch=q.match(/^esllmusic:\/\/party\/([A-Za-z0-9]{6})/)||q.match(/[?&]party=([A-Za-z0-9]{6})/)
+ if(esllPartyMatch&&typeof joinParty==='function'){hideFinder();return joinParty(esllPartyMatch[1].toUpperCase())}
  const esllTrackMatch=q.match(/^esllmusic:\/\/track\/([A-Za-z0-9_-]+)/)||q.match(/[?&]track=([A-Za-z0-9_-]+)/)
  if(esllTrackMatch&&typeof openSharedTrack==='function'){hideFinder();return openSharedTrack(esllTrackMatch[1])}
  const spArtistMatch=q.match(/^https:\/\/open\.spotify\.com\/(?:intl-[a-z]+\/)?artist\/([a-zA-Z0-9]{22})/)
@@ -150,7 +152,7 @@ function renderResults(){
  if(!q){
   resultIds=[]
   results.innerHTML='<div class="historyTop"><b>Недавние поиски</b>'+(historyItems.length?'<button onclick="removeHistory()">Очистить</button>':'')+'</div>'+(historyItems.length?historyItems.map((h,k)=>h.t?resultRow(historyId(h),k):'<div class="hit saved"><button class="hitMain" onclick="restoreHistory('+k+')">'+ic('search')+'<b>'+esc(h.q)+'</b></button>'+btn('x','Убрать из истории','removeHistory('+k+')')+'</div>').join(''):'<p>Здесь появятся ваши запросы и выбранные треки.</p>')
- }else if(/^https?:|^esllmusic:\/\/track\//.test(q)){
+ }else if(/^https?:|^esllmusic:\/\//.test(q)){
   results.innerHTML='<button class="nav" onclick="runSearch()">'+ic('list-plus')+'Открыть ссылку</button>'
  }else{
   const local=tracks.map((_,i)=>i).filter(i=>!tracks[i].source&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(q))

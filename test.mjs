@@ -1268,3 +1268,13 @@ test('openFriendProfile and renderFriendProfile show friend avatar, bio, code, a
  assert.match(view.innerHTML,/Слушать вместе/)
  assert.match(view.innerHTML,/К друзьям/)
 })
+
+test('share links use clickable https://esllstudio.ru/cases/esll-music URLs on desktop',()=>{
+ const fCtx={tracks:[{key:'sc:1',source:'sc',name:'Песня',artist:'Артист',d:120}],location:{hostname:'127.0.0.1',origin:'http://127.0.0.1:5197'},artUrl:()=>'',esc:s=>s,TextEncoder,TextDecoder,btoa,atob}
+ runInNewContext(readFileSync('web/features.js','utf8'),fCtx)
+ const tLink=fCtx.buildTrackShareLink(0)
+ assert.match(tLink,/^https:\/\/esllstudio\.ru\/cases\/esll-music\?track=[A-Za-z0-9_-]+$/)
+ const pCtx={window:{addEventListener(){}},location:{hostname:'127.0.0.1',origin:'http://127.0.0.1:5197'}}
+ runInNewContext(readFileSync('web/party.js','utf8'),pCtx)
+ assert.equal(pCtx.buildPartyShareLink('AB12CD'),'https://esllstudio.ru/cases/esll-music?party=AB12CD')
+})

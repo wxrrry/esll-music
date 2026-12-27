@@ -172,9 +172,13 @@ async function copyPartyCode(){
  try{await navigator.clipboard.writeText(partyState.code);notice('Код комнаты скопирован')}
  catch{notice(partyState.code)}
 }
+function buildPartyShareLink(code){
+ const isWeb=(typeof isWebMode==='function'&&isWebMode())||location.hostname!=='127.0.0.1'
+ return isWeb?(location.origin+'/?party='+code):('https://esllstudio.ru/cases/esll-music?party='+code)
+}
 async function copyPartyLink(){
  if(!partyState?.code)return
- const link='esllmusic://party/'+partyState.code
+ const link=buildPartyShareLink(partyState.code)
  try{await navigator.clipboard.writeText(link);notice('Ссылка-приглашение скопирована')}
  catch{notice(link)}
 }
