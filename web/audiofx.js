@@ -125,8 +125,8 @@ function ensureEqGraph(){
   panner=eqCtx.createStereoPanner?eqCtx.createStereoPanner():null
   analyser=eqCtx.createAnalyser()
   analyser.fftSize=1024
-  analyser.smoothingTimeConstant=0.65
-  analyserData=new Uint8Array(analyser.frequencyBinCount)
+  analyser.smoothingTimeConstant=0.18
+  analyserData=new Float32Array(analyser.frequencyBinCount)
 
   dryGain.gain.value=1
   wetGain.gain.value=0
@@ -221,20 +221,24 @@ function getAudioEnergy(){
  if(!analyser||!analyserData||!eqCtx||eqCtx.state!=='running')return null
  if(typeof isPlaying==='function'&&!isPlaying())return null
  try{
-  analyser.getByteFrequencyData(analyserData)
+  if(audio.paused||audio.seeking||audio.readyState<2)return null
+  analyser.getFloatFrequencyData(analyserData)
   const binHz=eqCtx.sampleRate/analyser.fftSize
   const n=Math.min(analyserData.length,Math.floor(12000/binHz))
-  let bass=0,mid=0,high=0
+  let bass=0,mid=0,high=0,kick=0
   const bEnd=Math.max(1,Math.round(220/binHz))
   const mEnd=Math.max(bEnd+1,Math.round(2400/binHz))
   for(let i=0;i<n;i++){
-   const v=analyserData[i]/255
+   const db=analyserData[i]
+   // Track transients before the display bands saturate on mastered tracks.
+   if(i>0&&i*binHz<=180)kick=Math.max(kick,Math.pow(10,db/40))
+   const v=Math.max(0,Math.min(1,(db+85)/65))
    if(i<bEnd)bass+=v
    else if(i<mEnd)mid+=v
    else high+=v
   }
   bass/=bEnd;mid/=(mEnd-bEnd);high/=(n-mEnd)
-  return {bass,mid,high,level:Math.min(1,bass*0.55+mid*0.35+high*0.1)}
+  return {bass,mid,high,kick,level:Math.min(1,bass*0.55+mid*0.35+high*0.1)}
  }catch{return null}
 }
 function setSpeed(val){

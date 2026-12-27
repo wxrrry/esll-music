@@ -19,6 +19,7 @@ function trackArt(t,i){
  return '<span class="art badge neutral"'+data+'>'+ic('disc-3')+'</span>'
 }
 function updateArt(i){
+ if(i===id&&page==='home')refreshRibbon()
  const bg=document.querySelector('.atmosphere')
  if(bg&&i===id){
   const url=artUrl(tracks[i])

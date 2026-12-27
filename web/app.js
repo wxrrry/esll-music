@@ -1,6 +1,7 @@
 const tracks=[]
 let state=JSON.parse(localStorage.esll1||'null')||{version:2,user:'Слушатель',fav:[],recent:[],lists:[],remote:[]}
 state.noClips??=true
+state.reactiveWave??=true
 if(state.version!==2){
  const migrate=ids=>ids.filter(i=>i>=6).map(i=>i-6)
  state.fav=migrate(state.fav);state.recent=migrate(state.recent)
@@ -252,6 +253,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   if(activeFile){
    starting=false;loadedAudio=i
    audio.onerror=()=>{if(id===i&&activeFile){activeFile=null;start(i,ids,w,true)}}
+   prepareAudioCors(activeFile.url)
    audio.src=activeFile.url;playAudio();draw();return
   }
   restoreSuccess(track)
@@ -264,7 +266,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
   if(isFragment(t))notice('Доступен фрагмент · '+provider(t))
   return playOnline(i)
  }
- loadedAudio=i;audio.src=tracks[i].url;playAudio();draw()
+ loadedAudio=i;prepareAudioCors(tracks[i].url);audio.src=tracks[i].url;playAudio();draw()
 }
 function playAudio(){audio.play().catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
 function toggle(){

@@ -641,3 +641,36 @@ test('Смещение текста учитывается при переход
  assert.equal(ctx.lyricShift(),0)
  assert.match(ctx.renderSyncedHtml([{at:2,words:[]}]),/jumpToLine\(2\)/)
 })
+
+test('Волна ловит удары 120 BPM и не пульсирует повторно на ровном басе',()=>{
+ const ctx={}
+ runInNewContext(readFileSync('web/ribbon.js','utf8'),ctx)
+ for(const fps of [30,60,120]){
+  const s={}
+  let hits=0
+  for(let i=0;i<13*fps;i++){
+   const t=i/fps,prev=s.pulse||0
+   const kick=t<.5?0:t<5?.45*Math.exp(-10*(t%.5)):.45
+   ctx.followBeat(s,1/fps,kick)
+   if(s.pulse>prev)hits++
+  }
+  assert.equal(hits,10)
+  ctx.followBeat(s,1/fps,null)
+  assert.equal(s.pulse,0)
+  ctx.followBeat(s,1/fps,.8)
+  assert.equal(s.pulse,0)
+ }
+})
+test('Цвета волны следуют обложке и плавно переходят между треками',()=>{
+ const ctx={}
+ runInNewContext(readFileSync('web/ribbon.js','utf8'),ctx)
+ const cold=ctx.coverPalette([0,94,168,255,0,94,168,255,30,230,188,255])
+ const warm=ctx.coverPalette([237,99,0,255,237,99,0,255,255,36,161,255])
+ assert.ok(cold[0][2]>cold[0][0]&&cold[1][1]>cold[1][2])
+ assert.ok(warm[0][0]>warm[0][2]&&warm[1][2]>warm[1][1])
+ const middle=ctx.blendPalette(cold,warm,.5)
+ assert.ok(middle[0][0]>cold[0][0]&&middle[0][0]<warm[0][0])
+ assert.deepEqual(ctx.blendPalette(cold,warm,1),warm)
+ const grey=ctx.coverPalette([0,0,0,255,128,128,128,255,255,0,0,0])
+ assert.ok(grey.every(rgb=>Math.max(...rgb)-Math.min(...rgb)<25))
+})
