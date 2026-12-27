@@ -38,7 +38,7 @@ function syncTelegramBackButton() {
   try {
     const bb = window.Telegram?.WebApp?.BackButton
     if (!bb || !isTelegramApp()) return
-    const show = (typeof pop !== 'undefined' && pop.open) ||
+    const show = (typeof queueDrawerOpen!=='undefined' && queueDrawerOpen) || (typeof pop !== 'undefined' && pop.open) ||
       (typeof results !== 'undefined' && !results.hidden) ||
       (typeof page !== 'undefined' && page !== 'home')
     if (show) bb.show()
@@ -62,6 +62,7 @@ async function initTelegramApp() {
     try {
       tg.ready()
       tg.expand()
+      if(tg.isVersionAtLeast?.("7.7"))tg.disableVerticalSwipes?.()
       tg.setHeaderColor?.('#070709')
       tg.setBackgroundColor?.('#070709')
       syncTelegramInsets()
@@ -70,13 +71,19 @@ async function initTelegramApp() {
       tg.onEvent?.('contentSafeAreaChanged', syncTelegramInsets)
       tg.BackButton?.onClick?.(() => {
         if (typeof pop !== 'undefined' && pop.open) pop.close()
+        else if (typeof queueDrawerOpen!=='undefined' && queueDrawerOpen) toggleQueueDrawer(false)
         else if (typeof results !== 'undefined' && !results.hidden && typeof hideFinder === 'function') hideFinder()
         else if (typeof page !== 'undefined' && page === 'words' && typeof go === 'function') go(typeof previousPage === 'string' ? previousPage : 'home')
+        else if (typeof page!=='undefined' && page==='friend') {profilePane='friends';go('profile')}
+        else if (typeof navBack==='function' && navIndex>0) navBack()
         else if (typeof go === 'function') go('home')
+        syncTelegramBackButton()
       })
     } catch {}
   }
 
+  syncTelegramBackButton()
+  document.getElementById('pop')?.addEventListener('close',syncTelegramBackButton)
   try {
     const startParam = tg?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('tgWebAppStartParam') || ''
     if (tg?.initData) {

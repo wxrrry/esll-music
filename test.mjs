@@ -1472,3 +1472,69 @@ test('queue drawer manages enqueueNext, enqueueLast, move, shuffle, clear, and s
  assert.equal(drawer.hidden,true)
  assert.ok(notices.length>=4)
 })
+
+test('Волна исключает три повтора, запрашивает свежие треки и сохраняет ручную очередь',async()=>{
+ const tracks=['А','Б','В','Вручную','Г','Д','Е','Ж','З','И'].map((name,k)=>({name,artist:'Исполнитель',source:k%2?'sc':'au',key:'au:'+k}))
+ let calls=0
+ const ctx={tracks,id:2,mix:true,queue:[0,1,2,3],state:{fav:[],recent:[2,1,0]},page:'home',offset:0,
+  URLSearchParams,setInterval(){},draw(){},saveResume(){},failedRecently:()=>false,resolved:i=>tracks[i],remember:t=>tracks.indexOf(t),
+  callApi:async()=>({items:++calls===1?tracks.slice(0,3):tracks})}
+ runInNewContext(readFileSync('web/wave.js','utf8'),ctx)
+ await ctx.loadWave(true)
+ assert.equal(calls,2)
+ assert.deepEqual(ctx.queue.slice(0,4).join(','),'0,1,2,3')
+ assert.equal(ctx.queue.length,10)
+ assert.equal(new Set(ctx.queue).size,10)
+ ctx.id=ctx.queue.at(-1)
+ ctx.onlineState=()=>{};ctx.notice=()=>{};ctx.start=()=>assert.fail('stale wave replayed')
+ runInNewContext('waitingWave=true',ctx)
+ await ctx.loadWave(true)
+ assert.equal(calls,5)
+ assert.equal(ctx.mix,false)
+ assert.equal(runInNewContext('waveIds.length',ctx),0)
+})
+test('Очередь перемешивается один раз, ручной следующий трек имеет приоритет, очистка отменяется',()=>{
+ const ctx={tracks:[{},{},{},{},{}],id:1,queue:[0,1,2,3,4],shuffle:false,mix:true,page:'home',
+  draw(){},saveResume(){},notice(){},document:{getElementById:()=>null}}
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ ctx.toggleQueueShuffle()
+ ctx.enqueueNext(4)
+ assert.deepEqual([...ctx.queue.slice(0,3)],[0,1,4])
+ const before=[...ctx.queue]
+ ctx.clearQueue()
+ assert.equal(ctx.mix,false)
+ assert.deepEqual([...ctx.queue],[0,1])
+ ctx.undoQueue()
+ assert.deepEqual([...ctx.queue],before)
+ assert.equal(ctx.mix,true)
+ ctx.enqueueLast(0)
+ assert.equal(ctx.queue.at(-1),0)
+ assert.equal(new Set(ctx.queue).size,5)
+})
+test('После перезапуска восстанавливаются и треки вне медиатеки за пределами первых 40',()=>{
+ const app=readFileSync('web/app.js','utf8')
+ const tracks=Array.from({length:66},(_,i)=>({key:'au:'+i,source:'au',ref:String(i),name:'Трек '+i}))
+ const ctx={tracks,id:42,queue:tracks.map((_,i)=>i),shuffle:false,mix:false,repeat:'off',state:{},localStorage:{},usingAudio:()=>false,seek:{value:0},lastResumeSave:0,
+  remember(t){let n=ctx.tracks.findIndex(x=>x.key===t.key);return n<0?ctx.tracks.push(t)-1:n}}
+ runInNewContext(app.slice(app.indexOf('function saveResume('),app.indexOf('function offlineSectionHtml')),ctx)
+ ctx.saveResume(true)
+ ctx.tracks=[];ctx.queue=[];ctx.id=-1
+ ctx.restoreResume()
+ assert.equal(ctx.queue.length,66)
+ assert.equal(ctx.tracks[ctx.id].key,'au:42')
+ assert.deepEqual([...ctx.queue].map(n=>ctx.tracks[n].ref),tracks.map(t=>t.ref))
+})
+test('Профиль публикует недавние записи только по выбору пользователя и без локальных файлов',async()=>{
+ const {sanitizeProfileCard}=await import('./friends.mjs')
+ const ctx={state:{fav:[],recent:[0,1],lists:[['Музыка',0,1]]},tracks:[{key:'sc:/band/song',source:'sc',name:'Трек'},{key:'local:2',name:'Приватный файл'}],
+  location:{hostname:'localhost'},setInterval(){},window:{addEventListener(){}},remember:t=>{ctx.track=t;return 0}}
+ runInNewContext(readFileSync('web/profile.js','utf8'),ctx)
+ assert.equal(ctx.buildPublicProfileCard().recentTracks.length,0)
+ ctx.state.shareListening=true
+ const card=sanitizeProfileCard(ctx.buildPublicProfileCard())
+ assert.equal(card.recentTracks.length,1)
+ assert.equal(card.playlists[0].tracks.length,1)
+ assert.doesNotMatch(JSON.stringify(card),/Приватный файл/)
+ ctx.registerFriendTrack(card.recentTracks[0])
+ assert.equal(ctx.track.ref,'/band/song')
+})

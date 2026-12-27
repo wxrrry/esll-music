@@ -64,7 +64,8 @@ export function sanitizeProfileCard(raw){
   if(!p||typeof p!=='object')return null
   const name=String(p.name||'').trim().slice(0,80)
   if(!name)return null
-  return {name,count:nonNegInt(p.count),cover:safeUrl(p.cover,512)}
+  const tracks=(Array.isArray(p.tracks)?p.tracks:[]).slice(0,10).map(sanitizeRemoteTrack).filter(Boolean)
+  return {name,count:nonNegInt(p.count),cover:safeUrl(p.cover,512),...(tracks.length?{tracks}:{})}
  }).filter(Boolean)
  return {
   name:String(c.name||'').trim().slice(0,32),
@@ -72,6 +73,7 @@ export function sanitizeProfileCard(raw){
   avatarUrl:safeUrl(c.avatarUrl,512),
   waveMood:String(c.waveMood||'').trim().slice(0,40),
   updatedAt:Number.isFinite(Number(c.updatedAt))&&Number(c.updatedAt)>0?Number(c.updatedAt):Date.now(),
+  recentTracks:(Array.isArray(c.recentTracks)?c.recentTracks:[]).slice(0,8).map(sanitizeRemoteTrack).filter(Boolean),
   nowPlaying,
   stats:{
    seconds:nonNegInt(st.seconds),
@@ -113,7 +115,11 @@ function openBytes(code,message,purpose){
  return Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()])
 }
 function sealCard(code,card){
+ const full=card
+ card={...full,recentTracks:[],playlists:full.playlists.map(({tracks,...meta})=>meta)}
  const variants=[
+  full,
+  {...full,recentTracks:full.recentTracks.map(t=>({...t,cover:''})),playlists:full.playlists.map(p=>({...p,tracks:p.tracks?.slice(0,3)}))},
   card,
   {...card,favTracks:(card.favTracks||[]).slice(0,6),playlists:(card.playlists||[]).slice(0,4)},
   {...card,favTracks:(card.favTracks||[]).slice(0,4).map(t=>({...t,cover:''})),topTracks:(card.topTracks||[]).map(t=>({...t,cover:''})),playlists:(card.playlists||[]).slice(0,4).map(p=>({...p,cover:''}))},

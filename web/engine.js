@@ -96,7 +96,7 @@ function loadClip(clip){
  return request
 }
 function prepareNext(){
- if(!state.noAutoplay&&!shuffle&&!repeat){
+ if(!state.noAutoplay&&repeat!=='one'&&repeat!==true){
   const k=queue.indexOf(id)
   const following=queue.slice(k+1,k+3)
   prepare(following,true)

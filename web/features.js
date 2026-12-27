@@ -140,18 +140,57 @@ function moveTrack(i,dir){
  save();draw()
 }
 let queueDrawerOpen=false,qDragIdx=-1
+let queueUndo=null,originalOrder=[]
+function randomizeTail(items,start){
+ for(let j=items.length-1;j>start;j--){
+  const r=start+Math.floor(Math.random()*(j-start+1))
+  ;[items[j],items[r]]=[items[r],items[j]]
+ }
+ return items
+}
+function buildQueue(i,ids,continuation){
+ const list=[...new Set(ids.includes(i)?ids:[i,...ids])].filter(n=>tracks[n]&&!tracks[n].removed)
+ if(ids===queue||continuation)return list
+ originalOrder=list.slice()
+ queueUndo=null
+ return shuffle?[i,...randomizeTail(list.filter(n=>n!==i),0)]:list
+}
+function toggleQueueShuffle(){
+ shuffle=!shuffle
+ const pos=queue.indexOf(id)+1
+ if(shuffle){
+  originalOrder=queue.slice()
+  randomizeTail(queue,pos)
+ }else{
+  const tail=queue.slice(pos),remaining=new Set(tail)
+  queue=[...queue.slice(0,pos),...originalOrder.filter(i=>remaining.delete(i)),...remaining]
+ }
+ queueUndo=null
+ syncQueueState();draw()
+}
+function checkpointQueue(){queueUndo={id,queue:queue.slice(),wave:typeof mix!=='undefined'&&mix}}
+function undoQueue(){
+ if(queueUndo?.id!==id)return
+ queue=queueUndo.queue
+ if(typeof mix!=='undefined')mix=queueUndo.wave
+ queueUndo=null
+ syncQueueState()
+}
 function upcomingQueue(){
  const curIdx=id>=0?queue.indexOf(id):-1
  const slice=curIdx>=0?queue.slice(curIdx+1):queue
  return slice.filter(i=>Number.isInteger(i)&&i>=0&&tracks[i])
 }
 function syncQueueState(){
+ if(id<0&&queue.length){id=queue[0];if(typeof draw==='function')draw()}
  if(typeof saveResume==='function')saveResume(true)
  renderQueueDrawer()
  if(typeof draw==='function'&&page==='queue')draw()
 }
 function enqueueNext(i){
  if(!tracks[i])return
+ if(i===id)return notice('Этот трек уже играет')
+ checkpointQueue()
  if(i!==id){
   queue=queue.filter(x=>x!==i)
   const at=id>=0?queue.indexOf(id):-1
@@ -165,9 +204,11 @@ function enqueueNext(i){
 }
 function enqueueLast(i){
  if(!tracks[i])return
+ if(i===id)return notice('Этот трек уже играет')
+ checkpointQueue()
  if(i!==id){
   const curIdx=id>=0?queue.indexOf(id):-1
-  queue=queue.filter((x,pos)=>x!==i||pos<=curIdx)
+  queue=queue.filter(x=>x!==i)
   if(id>=0&&curIdx<0)queue.unshift(id)
   queue.push(i)
  }
@@ -180,6 +221,7 @@ function moveQueueTrack(i,dir){
  const minPos=curIdx>=0?curIdx+1:0
  const k=queue.indexOf(i,minPos)
  if(k<0)return
+ checkpointQueue()
  if(!dir){
   if(i!==id)queue.splice(k,1)
  }else{
@@ -196,6 +238,7 @@ function reorderQueueTrack(from,to){
  const fromPos=queue.indexOf(from,minPos)
  const toPos=queue.indexOf(to,minPos)
  if(fromPos<minPos||toPos<minPos)return
+ checkpointQueue()
  const [moved]=queue.splice(fromPos,1)
  queue.splice(toPos,0,moved)
  syncQueueState()
@@ -205,21 +248,21 @@ function shuffleQueue(){
  const startAt=curIdx>=0?curIdx+1:0
  const rest=queue.slice(startAt)
  if(rest.length<2)return
- for(let j=rest.length-1;j>0;j--){
-  const r=Math.floor(Math.random()*(j+1))
-  ;[rest[j],rest[r]]=[rest[r],rest[j]]
- }
- queue=[...queue.slice(0,startAt),...rest]
+ checkpointQueue()
+ randomizeTail(queue,startAt)
  syncQueueState()
  if(typeof notice==='function')notice('Очередь перемешана')
 }
 function clearQueue(){
- queue=id>=0&&tracks[id]?[id]:[]
+ checkpointQueue()
+ if(typeof waitingWave!=='undefined')waitingWave=false
+ if(typeof mix!=='undefined')mix=false
+ queue=id>=0&&tracks[id]?queue.includes(id)?queue.slice(0,queue.indexOf(id)+1):[id]:[]
  syncQueueState()
  if(typeof notice==='function')notice('Очередь очищена')
 }
 function saveQueueAsPlaylist(){
- const items=queue.filter(i=>Number.isInteger(i)&&i>=0&&tracks[i])
+ const items=[...(tracks[id]?[id]:[]),...upcomingQueue()]
  if(!items.length)return
  const now=new Date()
  const label='Очередь · '+now.toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})
@@ -236,7 +279,7 @@ function onQDragEnd(){qDragIdx=-1;document.querySelectorAll?.('.qItem.dragging,.
 function ensureQueueDrawer(){
  let el=document.getElementById('queueDrawer')
  if(!el){
-  el=document.createElement('aside')
+  el=document.createElement('section')
   el.id='queueDrawer'
   el.className='queueDrawer'
   el.setAttribute('aria-label','Очередь треков')
@@ -247,10 +290,14 @@ function ensureQueueDrawer(){
 }
 function toggleQueueDrawer(force){
  queueDrawerOpen=typeof force==='boolean'?force:!queueDrawerOpen
+ if(queueDrawerOpen&&typeof hideFinder==='function')hideFinder()
  renderQueueDrawer()
+ if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
 }
 function renderQueueDrawer(){
  const up=upcomingQueue()
+ const mobileQueue=document.getElementById('mobileQueue')
+ mobileQueue?.classList.toggle('active',queueDrawerOpen)
  const qBtn=document.getElementById('queueBtn')
  if(qBtn){
   qBtn.classList.toggle('on',queueDrawerOpen)
@@ -275,14 +322,23 @@ function renderQueueDrawer(){
     +'</div></div>'
   }).join('')+'</div></div>'
   :'<div class="qEmpty">'+ic('list-music')+'<b>Очередь пуста</b><small>Добавляйте треки через меню «⋯» или запустите Мою волну.</small><button class="cta" onclick="toggleQueueDrawer(false);wave()">Включить Мою волну</button></div>'
+ const seconds=up.reduce((sum,n)=>sum+(Number(tracks[n].d)||0),0)
+ const duration=seconds?' · '+Math.ceil(seconds/60)+' мин':''
+ const history=queue.slice(0,Math.max(0,queue.indexOf(id))).reverse().filter(n=>tracks[n])
+ const past=history.length?'<details class="qPast"><summary>Уже сыграло · '+history.length+'</summary>'+history.map(n=>'<button class="qItemMain" onclick="start('+n+',queue,mix)">'+artHtml(n)+'<span class="cut"><b>'+esc(tracks[n].name)+'</b><small>'+esc(tracks[n].artist||'')+'</small></span></button>').join('')+'</details>':''
  const toolsHtml='<div class="qTools">'
+  +(queueUndo?.id===id?btn('undo-2','Отменить изменение','undoQueue()'):'')
   +(up.length>1?btn('shuffle','Перемешать очередь','shuffleQueue()'):'')
-  +(queue.length?btn('list-plus','Сохранить в плейлист','saveQueueAsPlaylist()'):'')
+  +(tracks[id]||up.length?btn('list-plus','Сохранить в плейлист','saveQueueAsPlaylist()'):'')
   +(up.length?btn('trash-2','Очистить очередь','clearQueue()'):'')
   +btn('x','Закрыть','toggleQueueDrawer(false)')
   +'</div>'
- el.innerHTML='<div class="qHead"><div><b>Очередь</b><small>'+(up.length?'Далее: '+up.length:'Нет следующих треков')+'</small></div>'+toolsHtml+'</div>'+nowHtml+listHtml
+ const offset=el.scrollTop,expanded=el.querySelector?.('.qPast')?.open
+ el.innerHTML='<div class="qHead"><div><b>Очередь</b><small>'+(up.length?'Далее: '+up.length+duration:'Нет следующих треков')+'</small></div>'+toolsHtml+'</div>'+nowHtml+listHtml+past
  el.hidden=false
+ const details=el.querySelector?.('.qPast')
+ if(details&&expanded)details.open=true
+ el.scrollTop=offset||0
  if(typeof icons==='function')icons()
 }
 function manageList(){return '<div class="chips"><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}

@@ -146,3 +146,20 @@ button.friendNowPlaying:hover{border-color:color-mix(in srgb,var(--red) 60%,#fff
 .qEmpty small{font-size:13px;color:var(--sub);line-height:1.45;white-space:normal}
 .qEmpty .cta{margin-top:4px}
 @media(max-width:720px){.queueDrawer{width:100vw;bottom:128px;border-left:0}}
+
+#queueDrawer{overscroll-behavior:contain;background:linear-gradient(165deg,#271419 0,#121215 210px,#0d0d10);padding-top:0}
+.qHead{position:sticky;top:0;padding:16px 0 12px;background:#1c1216;z-index:2}
+.qHead small{font-variant-numeric:tabular-nums}
+.qPast summary{cursor:pointer;color:var(--sub);padding:12px 0}
+.qPast .qItemMain,#pop .qItemMain{width:100%;padding:7px;border-radius:10px}
+.qPast .qItemMain:hover,#pop .qItemMain:hover{background:#ffffff0d}
+.friendStamp{display:block;color:var(--sub);margin:10px 0}
+.friendTabs{margin:22px 0 14px;display:flex;gap:6px}
+.shareListening{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--sub)}
+.editor .shareListening input{width:18px;height:18px;flex-shrink:0;accent-color:var(--red)}
+.friendListCard:disabled{opacity:.8;cursor:default}
+
+body:has(#queueDrawer:not([hidden])) #mobileTabs button.active:not(#mobileQueue){background:none;color:#9393a2}
+body:has(#queueDrawer:not([hidden])) #mobileTabs button.active:not(#mobileQueue) svg{color:inherit}
+#mobileTabs #mobileQueue.active{background:#ffffff0e}
+.friendTabs{scrollbar-width:none}

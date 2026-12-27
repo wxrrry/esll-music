@@ -49,7 +49,7 @@ sessionDb.exec(`
   );
 `)
 
-const appDb = openDB()
+const appDb = openDB(false,DATA_DIR)
 
 function publicBase(req) {
   if (process.env.PUBLIC_URL) return String(process.env.PUBLIC_URL).replace(/\/+$/, '')
@@ -403,9 +403,9 @@ createServer(async (req, res) => {
           avatarUrl: esllCard.profile?.avatarUrl || esllCard.avatarUrl || esllCard.avatar || relayCard?.avatarUrl || '',
           waveMood: esllCard.waveMood || relayCard?.waveMood || '',
           stats: relayCard?.stats || esllCard.stats || null,
-          nowPlaying: relayCard?.nowPlaying || esllCard.currentTrack || null,
-          topTracks: relayCard?.topTracks?.length ? relayCard.topTracks : [],
-          topArtists: relayCard?.topArtists?.length ? relayCard.topArtists : [],
+          nowPlaying: relayCard ? relayCard.nowPlaying : esllCard.nowPlaying || esllCard.currentTrack || null,
+          topTracks: relayCard?.topTracks?.length ? relayCard.topTracks : (Array.isArray(esllCard.topTracks) ? esllCard.topTracks : []),
+          topArtists: relayCard?.topArtists?.length ? relayCard.topArtists : (Array.isArray(esllCard.topArtists) ? esllCard.topArtists : []),
           favTracks: relayCard?.favTracks?.length ? relayCard.favTracks : (Array.isArray(esllCard.favTracks) ? esllCard.favTracks : []),
           playlists: relayCard?.playlists?.length ? relayCard.playlists : (Array.isArray(esllCard.playlists) ? esllCard.playlists : []),
         } : relayCard
@@ -551,7 +551,7 @@ createServer(async (req, res) => {
     if (!/^[a-z0-9_-]+\.[a-z0-9]+$/i.test(name)) throw Error()
     let buf = await readFile(new URL('./web/' + name, import.meta.url))
     if (name === 'index.html') {
-      buf = Buffer.from(buf.toString().replace('<html lang="ru">', '<html lang="ru" data-web>'))
+      buf = Buffer.from(buf.toString().replace('<html lang="ru">', '<html lang="ru" data-web>').replace('<!--telegram-sdk-->','<script src="https://telegram.org/js/telegram-web-app.js"></script>'))
     }
     res.setHeader('Content-Type', types[name.split('.').pop()] || 'application/octet-stream')
     const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)

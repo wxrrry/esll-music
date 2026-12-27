@@ -1,4 +1,4 @@
-const onDevice=location.hostname==='127.0.0.1'
+const onDevice=location.hostname==='127.0.0.1'&&!(typeof document!=='undefined'&&document.documentElement?.hasAttribute?.('data-web'))
 async function profileApi(payload,restore=false){
  if(typeof isEsllIdReady==='function'&&isEsllIdReady()){
   const on401=async()=>{
@@ -129,7 +129,8 @@ function buildPublicProfileCard(){
  const favTracks=(state.fav||[]).map(i=>toPublicTrack(tracks[i])).filter(Boolean).slice(0,10)
  const playlists=(state.lists||[]).slice(0,6).map(([name,first,...rest])=>{
   const t=first!==undefined?tracks[first]:null
-  return {name:String(name||'').slice(0,80),count:first===undefined?0:rest.length+1,cover:isHttpUrl(t?.cover)?String(t.cover).slice(0,512):''}
+  const preview=state.shareListening?[first,...rest].map(i=>toPublicTrack(tracks[i])).filter(Boolean).slice(0,10).map(t=>({...t,cover:''})):[]
+  return {tracks:preview,name:String(name||'').slice(0,80),count:first===undefined?0:rest.length+1,cover:isHttpUrl(t?.cover)?String(t.cover).slice(0,512):''}
  }).filter(x=>x.name)
  const rawAvatar=typeof esllAvatarUrl==='function'?esllAvatarUrl():''
  return {
@@ -138,6 +139,7 @@ function buildPublicProfileCard(){
   avatarUrl:/^(https?:\/\/|\/)/i.test(String(rawAvatar||'').trim())?String(rawAvatar).trim().slice(0,512):'',
   waveMood:String(state.waveMood||'').slice(0,40),
   updatedAt:Date.now(),
+  recentTracks:state.shareListening?(state.recent||[]).map(i=>toPublicTrack(tracks[i])).filter(Boolean).slice(0,8):[],
   nowPlaying:cur,
   stats:{
    seconds:Math.max(0,Math.floor(Number(st.seconds)||0)),
@@ -222,7 +224,36 @@ async function refreshFriends(background=false){
  finally{checkingFriends=false}
 }
 setInterval(()=>refreshFriends(page!=='profile'||profilePane!=='friends'),30000)
-let activeFriend=null,friendLoading=false
+let activeFriend=null,friendLoading=false,friendRequest=0,friendSection='overview'
+function showFriendSection(key){
+ friendSection=key
+ draw()
+}
+function registerFriendTrack(t){
+ if(!t?.name||typeof t.key!=='string'||!REMOTE_TRACK_KEY_RE.test(t.key)||typeof remember!=='function')return -1
+ const {key,name,artist,cover,d}=t
+ return remember({key,name,artist,cover,d,source:key.split(':')[0],ref:key.slice(3)})
+}
+function friendTrackIds(items){
+ return (items||[]).map(registerFriendTrack).filter(i=>i>=0)
+}
+function openFriendList(index){
+ const list=activeFriend?.playlists?.[index]
+ const ids=friendTrackIds(list?.tracks)
+ if(!ids.length)return
+ modal(esc(list.name),'<p>Доступно '+ids.length+' из '+Number(list.count||ids.length)+'</p><div class="chips"><button onclick="pop.close();playFriendList('+index+')">Слушать</button><button onclick="copyFriendList('+index+')">Добавить в медиатеку</button></div>'+ids.map(i=>'<button class="qItemMain" onclick="pop.close();start('+i+',['+ids.join(',')+'])">'+art(i)+info(i)+'</button>').join(''))
+}
+function playFriendList(index){
+ const ids=friendTrackIds(activeFriend?.playlists?.[index]?.tracks)
+ if(ids.length)start(ids[0],ids)
+}
+function copyFriendList(index){
+ const list=activeFriend?.playlists?.[index],ids=friendTrackIds(list?.tracks)
+ if(!ids.length)return
+ state.lists.push([list.name,...new Set(ids)])
+ if(save()===false){state.lists.pop();return}
+ pop.close();draw();notice('Плейлист добавлен в медиатеку')
+}
 async function copyCodeValue(code){
  if(!code)return
  try{await navigator.clipboard.writeText(code);notice('Код скопирован')}
@@ -230,24 +261,29 @@ async function copyCodeValue(code){
 }
 async function openFriendProfile(code,force=false){
  const clean=String(code||'').trim().toLowerCase()
+ const request=++friendRequest
+ const previous=activeFriend?.code===clean?activeFriend:null
+ if(!previous)friendSection='overview'
  const found=(accountData?.links||[]).find(x=>String(x.code||'').toLowerCase()===clean)
- activeFriend=found?{...found}:{code:clean,name:'Пользователь',accepted:0}
+ activeFriend=found?{...previous,...found,unavailable:false}:{code:clean,name:'Пользователь',accepted:0}
  friendLoading=true
- go('friend')
+ if(page!=='friend')go('friend')
+ else draw()
  try{
   const r=await fetch('/api/friend/card?code='+encodeURIComponent(clean)+(force?'&force=1':''),{cache:'no-store'})
   if(r.ok){
    const payload=await r.json().catch(()=>null)
    const card=payload?.card||payload
-   if(card&&typeof card==='object'&&activeFriend?.code===clean){
+   if(request===friendRequest&&card&&typeof card==='object'&&activeFriend?.code===clean){
     activeFriend={
      ...activeFriend,
-     ...(card.profile||{}),
+
      name:card.profile?.name||card.name||activeFriend.name,
      bio:card.profile?.bio??card.bio??activeFriend.bio??'',
      avatarUrl:card.profile?.avatarUrl||card.avatarUrl||card.avatar||activeFriend.avatarUrl||'',
      stats:card.stats||activeFriend.stats||null,
-     nowPlaying:card.nowPlaying||card.currentTrack||activeFriend.nowPlaying||null,
+     nowPlaying:card.nowPlaying||card.currentTrack||null,
+     recentTracks:Array.isArray(card.recentTracks)?card.recentTracks:[],
      topTracks:Array.isArray(card.topTracks)?card.topTracks:activeFriend.topTracks||[],
      topArtists:Array.isArray(card.topArtists)?card.topArtists:activeFriend.topArtists||[],
      favTracks:Array.isArray(card.favTracks)?card.favTracks:Array.isArray(card.tracks)?card.tracks:activeFriend.favTracks||[],
@@ -256,8 +292,9 @@ async function openFriendProfile(code,force=false){
      updatedAt:card.updatedAt||activeFriend.updatedAt||0
     }
    }
-  }
- }catch{}finally{
+  }else if(request===friendRequest)activeFriend.unavailable=true
+ }catch{if(request===friendRequest)activeFriend.unavailable=true}finally{
+  if(request!==friendRequest)return
   friendLoading=false
   if(page==='friend'&&activeFriend?.code===clean)draw()
  }
@@ -299,11 +336,11 @@ function renderFriendProfile(){
   buttons='<button data-code="'+safeCode+'" onclick="copyCodeValue(this.dataset.code)">'+ic('copy')+'Скопировать код</button>'
    +'<button data-code="'+safeCode+'" onclick="accountAction(&quot;remove&quot;,this.dataset.code).then(()=>{profilePane=&quot;friends&quot;;go(&quot;profile&quot;)})">'+ic('x')+'Отменить заявку</button>'
  }
- const reg=t=>t?.name&&t?.key&&REMOTE_TRACK_KEY_RE.test(String(t.key))&&typeof remember==='function'?remember(t):-1
- const np=f.nowPlaying?.name?f.nowPlaying:null
+ const reg=registerFriendTrack
+ const np=f.nowPlaying?.name&&(!f.updatedAt||Date.now()-f.updatedAt<300000)?f.nowPlaying:null
  const npIdx=np?reg(np):-1
  const npCover=np&&isHttpUrl(np.cover)?'<img class="art" referrerpolicy="no-referrer" alt="" src="'+esc(np.cover)+'" onerror="this.remove()">':'<span class="art neutral">'+ic('music-2')+'</span>'
- const nowPlayingHtml=np?(npIdx>=0?'<button class="friendNowPlaying" onclick="selectTrack('+npIdx+')">':'<div class="friendNowPlaying">')
+ const nowPlayingHtml=np?(npIdx>=0?'<button class="friendNowPlaying" onclick="start('+npIdx+',['+npIdx+'])">':'<div class="friendNowPlaying">')
   +npCover+'<span class="cut"><small class="friendNpLabel">● СЕЙЧАС СЛУШАЕТ</small><b>'+esc(np.name)+'</b><small>'+esc(np.artist||'')+'</small></span>'
   +'<span class="friendNpPlay">'+ic('play')+'</span>'+(npIdx>=0?'</button>':'</div>'):''
 
@@ -312,20 +349,22 @@ function renderFriendProfile(){
  const topArtists=(Array.isArray(f.topArtists)?f.topArtists:[]).filter(a=>a?.name)
  const playlists=(Array.isArray(f.playlists)?f.playlists:[]).filter(p=>p?.name)
 
+ const allTop=friendTrackIds(topTracks)
  const statsItems=[]
+ if(f.stats?.artistsCount>0)statsItems.push([f.stats.artistsCount,'Артисты'])
  if(f.stats?.seconds>0)statsItems.push([formatDurationRu(f.stats.seconds),'Время'])
  if(f.stats?.listens>0)statsItems.push([f.stats.listens,'Прослушивания'])
  if(f.stats?.favCount>0||favIds.length)statsItems.push([f.stats?.favCount||favIds.length,'Избранное'])
  if(f.stats?.listsCount>0||playlists.length)statsItems.push([f.stats?.listsCount||playlists.length,'Плейлисты'])
- if(f.waveMood)statsItems.push([esc(f.waveMood),'Волна'])
- const statsHtml=statsItems.length?'<div class="stats">'+statsItems.map(([v,l])=>'<div><b>'+v+'</b><small>'+l+'</small></div>').join('')+'</div>':''
+ if(f.waveMood)statsItems.push([f.waveMood,'Волна'])
+ const statsHtml=statsItems.length?'<div class="stats">'+statsItems.map(([v,l])=>'<div><b>'+esc(v)+'</b><small>'+l+'</small></div>').join('')+'</div>':''
 
  const topTracksHtml=topTracks.length?'<div class="title"><h2>Самые <em>прослушиваемые</em></h2></div><div class="friendTopList">'
   +topTracks.map((t,idx)=>{
    const tIdx=reg(t)
    const cov=isHttpUrl(t.cover)?'<img class="art" referrerpolicy="no-referrer" alt="" src="'+esc(t.cover)+'" onerror="this.remove()">':'<span class="art neutral">'+ic('music-2')+'</span>'
-   const main=tIdx>=0?'<button class="track" onclick="selectTrack('+tIdx+')">'+cov+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></button>'
-    :'<div class="track">'+cov+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></div>'
+   const main=tIdx>=0?'<button class="track" onclick="start('+tIdx+',['+allTop.join(',')+'])">'+cov+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></button>'
+    :'<button class="track" data-query="'+esc([t.artist,t.name].filter(Boolean).join(' '))+'" onclick="showFinder();query.value=this.dataset.query;typeSearch();runSearch()">'+cov+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></button>'
    const countHtml=t.count?'<span class="friendTopCount">'+formatPlayCount(t.count)+'</span>':''
    const likeHtml=tIdx>=0&&typeof heart==='function'?heart(tIdx):''
    return '<div class="friendTopRow"><span class="friendTopRank">'+(idx+1)+'</span>'+main+countHtml+likeHtml+'</div>'
@@ -339,17 +378,27 @@ function renderFriendProfile(){
 
  const favHtml=favIds.length&&typeof rows==='function'?'<div class="title"><h2>Избранное <em>друга</em></h2></div>'+rows(favIds.slice(0,20)):''
  const listsHtml=playlists.length?'<div class="title"><h2>Плейлисты <em>друга</em></h2></div><div class="myLists">'
-  +playlists.map(p=>{
+  +playlists.map((p,k)=>{
    const cov=isHttpUrl(p.cover)?'<img class="art" referrerpolicy="no-referrer" alt="" src="'+esc(p.cover)+'" onerror="this.remove()">':'<span class="createArt">'+ic('list-music')+'</span>'
-   return '<div class="friendListCard">'+cov+'<span class="cut"><b>'+esc(p.name)+'</b><small>Треков · '+Math.max(0,Math.floor(Number(p.count)||0))+'</small></span></div>'
+   const available=friendTrackIds(p.tracks).length
+   return '<button class="friendListCard" '+(available?'onclick="openFriendList('+k+')"':'disabled')+'>'+cov+'<span class="cut"><b>'+esc(p.name)+'</b><small>Треков · '+Math.max(0,Math.floor(Number(p.count)||0))+(available?' · Открыть':' · Только обложка')+'</small></span></button>'
   }).join('')+'</div>':''
 
- const hasBody=Boolean(np||topTracks.length||topArtists.length||favIds.length||playlists.length)
+ const recentIds=friendTrackIds(f.recentTracks)
+ const mine=new Set((state.fav||[]).map(i=>tracks[i]?.key).filter(Boolean))
+ const common=favIds.filter(i=>mine.has(tracks[i]?.key))
+ const tabs=[['overview','Обзор'],['top','Топ',allTop],['favorites','Любимые',favIds],['recent','Недавно',recentIds],['common','Общие',common],['lists','Плейлисты',playlists]].filter(([,key,items])=>!items||items.length||key==='Топ'&&topTracks.length)
+ const selected=tabs.find(([key])=>key===friendSection)||tabs[0]
+ const nav=tabs.length>1?'<div class="chips friendTabs">'+tabs.map(([key,label,items])=>'<button class="'+(key===selected[0]?'selected':'')+'" data-key="'+key+'" onclick="showFriendSection(this.dataset.key)">'+label+(items?.length?' · '+items.length:'')+'</button>').join('')+'</div>':''
+ const detail=selected[0]==='overview'?topTracksHtml+topArtistsHtml+favHtml+listsHtml:selected[0]==='lists'?listsHtml:selected[0]==='top'?topTracksHtml+topArtistsHtml:rows(selected[2])
+ const stamp=Number(f.updatedAt)>0?'Обновлено '+new Date(Number(f.updatedAt)).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''
+ const status=friendLoading?'Обновляем профиль…':f.unavailable?'Профиль недоступен. Попробуйте обновить позже.':stamp
+ const hasBody=Boolean(recentIds.length||np||topTracks.length||topArtists.length||favIds.length||playlists.length)
  const emptyHtml=hasBody?'':(friendLoading?'<p style="color:var(--sub)">Загружаем профиль…</p>':'<div class="friendsEmpty">'+ic('music-2')+'<b>'+(isAccepted?'Пока нет данных о прослушиваниях':'Профиль ESLL ID')+'</b><small>'+(isAccepted?'Когда '+safeName+' откроет новую версию приложения и послушает треки, здесь появятся топ треков, артисты и текущий трек.':'После подтверждения заявки вы сможете приглашать друг друга в Jam-комнаты.')+'</small></div>')
 
  view.innerHTML='<div class="friendBackBar"><button class="friendBackBtn" onclick="profilePane=&quot;friends&quot;;go(&quot;profile&quot;)">'+ic('chevron-left')+'К друзьям</button><button class="friendBackBtn" data-code="'+safeCode+'" onclick="openFriendProfile(this.dataset.code,true)">'+ic('refresh-cw')+'Обновить</button></div>'
   +'<div class="profileCover"><div class="portrait">'+portraitHtml+'</div><div class="identity">'+metaRow+'<h1>'+safeName+'</h1>'+(f.bio?'<p>'+esc(f.bio)+'</p>':'')+'<div class="profileButtons">'+buttons+'</div></div></div>'
-  +nowPlayingHtml+statsHtml+topTracksHtml+topArtistsHtml+favHtml+listsHtml+emptyHtml
+  +'<small class="friendStamp">'+esc(status)+'</small>'+nowPlayingHtml+statsHtml+nav+detail+emptyHtml
 }
 function accountBlock(){
  if(accountBusy)return '<p>Загружаем профиль…</p>'
@@ -397,7 +446,7 @@ function editProfile(){
   ?'<button type="button" onclick="openEsllAccount()">Сменить аватар в ESLL ID ↗</button>'
   :'<button type="button" onclick="document.getElementById(&quot;photoFile&quot;).click()">Выбрать фото</button><button type="button" onclick="clearPhoto()">Убрать</button><input hidden type="file" id="photoFile" accept="image/png,image/jpeg,image/webp" onchange="pickPhoto(this)">'
  const hint=readyEsll?'Аватар меняется на сайте ESLL ID и подтягивается автоматически у вас и ваших друзей. Имя и описание синхронизируются между устройствами.':'Фото и описание хранятся в этом браузере.'
- modal('Редактировать профиль','<form class="editor" onsubmit="event.preventDefault();updateProfile(this)"><div class="choosePhoto"><div class="portrait" id="photoPreview">'+portrait()+'</div>'+photoControls+'</div><small>Отображаемое имя</small><input name="nick" required maxlength="30" value="'+esc(state.user)+'"><small>О себе</small><textarea name="bio" maxlength="160" placeholder="Что вы слушаете?">'+esc(state.bio||'')+'</textarea><small>'+hint+'</small><button class="cta">Сохранить</button></form>')
+ modal('Редактировать профиль','<form class="editor" onsubmit="event.preventDefault();updateProfile(this)"><div class="choosePhoto"><div class="portrait" id="photoPreview">'+portrait()+'</div>'+photoControls+'</div><small>Отображаемое имя</small><input name="nick" required maxlength="30" value="'+esc(state.user)+'"><small>О себе</small><textarea name="bio" maxlength="160" placeholder="Что вы слушаете?">'+esc(state.bio||'')+'</textarea><small>'+hint+'</small><label class="shareListening"><input type="checkbox" name="sharing" '+(state.shareListening?'checked':'')+'>Показывать по коду профиля 8 недавних треков и до 10 треков из каждого из первых 6 плейлистов</label><button class="cta">Сохранить</button></form>')
 }
 function clearPhoto(){
  newPhoto=''
@@ -427,6 +476,7 @@ async function updateProfile(form){
  }else if(accountData?.profile){
   await profileApi({action:'register',name})
  }
+ state.shareListening=!!form.sharing?.checked
  localStorage.esllPortrait=newPhoto;state.user=name;state.bio=bio;save()
  if(typeof scheduleEsllSync==='function')scheduleEsllSync(true)
  publishMyProfileCard(true)

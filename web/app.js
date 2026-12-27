@@ -83,7 +83,10 @@ function saveResume(force=false){
  const data={
   track:(t.source||t.localSaved)?t:null,
   key:t.key||'',
-  queueKeys:queue.map(i=>tracks[i]?.key).filter(Boolean).slice(0,40),
+  queueTracks:queue.map(i=>tracks[i]).filter(t=>t?.key&&!t.removed&&(t.source||t.localSaved)).map(t=>{
+   const {key,source,ref,name,artist,d,cover,album,link,access,localSaved,url}=t
+   return {key,source,ref,name,artist,d,cover:cover?.startsWith?.('data:')?'':cover,album,link,access,localSaved,url:localSaved?url:undefined}
+  }),
   time:Math.max(0,Math.floor(pos||0)),
   mix,shuffle,repeat,savedAt:now
  }
@@ -97,8 +100,8 @@ function restoreResume(){
   if(data.track?.key){
    const idx=remember(data.track)
    id=idx;mix=!!data.mix
-   const q=Array.isArray(data.queueKeys)?data.queueKeys.map(k=>tracks.findIndex(t=>t.key===k)).filter(i=>i>=0):[]
-   queue=q.includes(idx)?q:[idx,...q]
+   const q=Array.isArray(data.queueTracks)?data.queueTracks.filter(t=>t?.key).map(remember):Array.isArray(data.queueKeys)?data.queueKeys.map(k=>tracks.findIndex(t=>t.key===k)).filter(i=>i>=0):[]
+   queue=[...new Set(q.includes(idx)?q:[idx,...q])]
    if(data.time>3){
     pendingResumeTime=data.time
     pos.textContent=time(data.time)
@@ -176,9 +179,11 @@ const icons=()=>lucide.createIcons(),ic=(n,c='')=>'<i data-lucide="'+n+'" class=
 const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['heart','Избранное'],recent:['history','Недавние'],local:['folder','Мои файлы'],queue:['list-music','Очередь'],search:['search','Результаты поиска']}
 
 function nav(p){return btn(pages[p][0],pages[p][1],"go('"+p+"')","nav "+p+(p===page?" active":""))}
-function library(){modal('Плейлисты','<button class="nav" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'+state.lists.map(([n,i],k)=>'<button class="nav pl" onclick="go('+k+')">'+art(i)+'<span class="cut">'+esc(n)+'</span></button>').join('')+'<button class="nav" onclick="createList()">'+ic('plus')+'Создать плейлист</button>')}
+function library(){modal('Медиатека','<button class="nav" onclick="go(&quot;fav&quot;)">'+ic('heart')+'Любимые</button><button class="nav" onclick="go(&quot;recent&quot;)">'+ic('history')+'История</button><button class="nav" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'+state.lists.map(([n,i],k)=>'<button class="nav pl" onclick="go('+k+')">'+art(i)+'<span class="cut">'+esc(n)+'</span></button>').join('')+'<button class="nav" onclick="createList()">'+ic('plus')+'Создать плейлист</button>')}
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
 function go(p){
+ if(p==='queue')return toggleQueueDrawer(true)
+ if(queueDrawerOpen)toggleQueueDrawer(false)
  if(!navigatingHistory&&p!==page){
   navHistory=navHistory.slice(0,navIndex+1)
   navHistory.push(p)
@@ -305,7 +310,8 @@ if(mobileTabsEl){
   '<button class="'+(page==='home'?'active':'')+'" onclick="go(&quot;home&quot;)">'+ic('home')+'<span>Главная</span></button>',
   '<button onclick="showFinder()">'+ic('search')+'<span>Поиск</span></button>',
   '<button class="'+(page==='library'||page==='fav'||page==='recent'||typeof page==='number'?'active':'')+'" onclick="library()">'+ic('library')+'<span>Медиатека</span></button>',
-  '<button class="'+(page==='profile'?'active':'')+(inc?' hasBadge':'')+'" onclick="profile()">'+ic('user-round')+'<span>Профиль</span></button>'
+  '<button id="mobileQueue" onclick="toggleQueueDrawer()">'+ic('list-music')+'<span>Очередь</span></button>',
+  '<button class="'+(page==='profile'||page==='friend'?'active':'')+(inc?' hasBadge':'')+'" onclick="profile()">'+ic('user-round')+'<span>Профиль</span></button>'
  ].join('')
 }
 if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
@@ -324,7 +330,7 @@ const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div cl
 view.innerHTML=plHead+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':page==='queue'&&queue.length?'<div class="chips"><button onclick="shuffleQueue()">Перемешать</button><button onclick="saveQueueAsPlaylist()">Сохранить в плейлист</button><button onclick="clearQueue()">Очистить</button></div>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)+dislikeBtn(id)+btn('share-2','Поделиться треком','shareTrack('+id+')')
 const rm=repeatMode()
-buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
+buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 refreshRibbon();icons();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
@@ -338,7 +344,8 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  activeFile=null
  resolveJob++;playNote.hidden=true
  audio.pause();closeOnline()
- queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
+ waitingWave=false
+ queue=buildQueue(i,ids,retry||automatic)
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
  if(typeof selectTrackSound==='function')selectTrackSound(track)
@@ -393,8 +400,8 @@ function toggle(){
  if(loadedAudio!==id)return start(id,queue,mix)
  audio.paused?playAudio():audio.pause()
 }
-function step(d,automatic=false){if(automatic)autoSkipped=new Set([id]);if(!queue.length)return wave();let k=queue.indexOf(id),n=queue.length;start(queue[(k+(shuffle&&n>1?1+Math.floor(Math.random()*(n-1)):d)+n)%n],queue,mix,false,automatic)}
-function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();icons()}
+function step(d,automatic=false){if(automatic)autoSkipped=new Set([id]);if(!queue.length)return wave();let k=queue.indexOf(id),n=queue.length;if(mix&&d>0&&k===n-1)return continueWave();start(queue[(k+d+n)%n],queue,mix,false,automatic)}
+function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();syncTelegramBackButton();icons()}
 function expand(){if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
 function createList(i=-1){modal('Новый плейлист','<form onsubmit="event.preventDefault();make(this.nick.value,'+i+')"><input name="nick" required pattern=".*\\S.*" autofocus placeholder="Название" maxlength="50"><button class="cta">Создать</button></form>')}
 function make(n,i){state.lists.push(i<0?[n]:[n,i]);save();go(state.lists.length-1)}

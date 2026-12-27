@@ -687,26 +687,33 @@ export async function buildWave(refs,artists,seed=0){
  const tasks=sources.map(feed)
  for(const profile of profiles.slice(0,3))tasks.push(feed(profile))
  for(const artist of artists.slice(0,2))tasks.push(cached('sc:q:'+artist,()=>soundcloud(artist)).then(x=>x.items))
- const settled=await Promise.allSettled(tasks)
- let groups=settled.map(r=>r.value||[])
+ const [num,...terms]=String(seed).split(/\s+/)
+ const round=Math.abs(parseInt(num,10)||0)
+ const hints=terms.join(' ').slice(0,80)
  const fallback=['/odesza','/theweeknd','/billieeilish','/ashe','/disclosuremusic','/flumemusic','/bonobo','/lanadelrey','/daftpunkofficialmusic','/londongrammar','/rufusdusol','/gorillaz']
- if(roundRobin(groups).length<8){
-  const shift=Math.abs(Math.trunc(Date.now()/86400000)+(Number(seed)||0))%fallback.length
-  const fresh=await Promise.allSettled([...fallback,...fallback].slice(shift,shift+9).map(feed))
-  groups.push(...fresh.map(r=>r.value||[]))
- }
- const items=roundRobin(groups).filter(t=>!sources.includes(t.ref)).slice(0,45)
- if(!items.length)throw Error('Каталог временно недоступен')
- const shortlist=items.slice(0,15)
- for(let i=0;i<shortlist.length;i+=5){
-  await Promise.allSettled(shortlist.slice(i,i+5).map(async t=>{
+ const shift=(Math.trunc(Date.now()/86400000)+round*5)%fallback.length
+ const discovery=hints||artists[round%artists.length]||fallback[shift].slice(1)
+ if(hints)tasks.push(cached('sc:q:'+hints,()=>soundcloud(hints)).then(x=>x.items))
+ const extra=cached('au:q:'+discovery,()=>audius(discovery)).then(x=>x.items,()=>[])
+ const related=tasks.length
+ for(const ref of [...fallback,...fallback].slice(shift,shift+(related?2:6)))tasks.push(feed(ref))
+ const settled=await Promise.allSettled(tasks)
+ const groups=settled.map(r=>r.value||[]).map(group=>{
+  const k=round*7%(group.length||1)
+  return [...group.slice(k),...group.slice(0,k)]
+ })
+ const items=roundRobin(groups).filter(t=>!sources.includes(t.ref))
+ const checked=[]
+ for(let i=0;i<Math.min(32,items.length)&&checked.length<14;i+=8){
+  const batch=await Promise.allSettled(items.slice(i,i+8).map(async t=>{
    const meta=await trackDetail(t.ref)
-   if(meta.cover)t.cover=meta.cover
-   if(meta.d)t.d=meta.d
-   if(meta.genre)t.genre=meta.genre;t.plays=meta.plays;t.access=meta.access
+   return {...t,cover:meta.cover||t.cover,d:meta.d||t.d,genre:meta.genre,plays:meta.plays,access:meta.access}
   }))
+  for(const {value:t} of batch)if(t?.access&&!['BLOCK','SNIP'].includes(t.access))checked.push(t)
  }
- return {items:shortlist.filter(x=>x.access&&!['BLOCK','SNIP'].includes(x.access)&&(!x.d||x.d>=35&&x.d<=900))}
+ const results=unique([...checked,...await extra]).filter(t=>!t.d||t.d>=35&&t.d<=900)
+ if(!results.length)throw Error('Каталог временно недоступен')
+ return {items:results}
 }
 
 async function deezerSearch(q){

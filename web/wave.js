@@ -47,9 +47,29 @@ function seeds(){
  const chosen=new Set([...favorites.slice(0,2),...recent.slice(0,2),...rank])
  return {chosen:Array.from(chosen).slice(0,7),rank,score}
 }
+const waveMemory=[]
+function waveKey(i){
+ const t=tracks[i]
+ return (artistOf(t)+'|'+String(t?.name||'').toLowerCase()).replace(/ё/g,'е').replace(/\s*\((official (audio|video)|lyrics?)\)/g,'').replace(/[^\p{L}\p{N}|]/gu,'')
+}
+function freshWave(ids){
+ const blocked=new Set([...waveMemory,...state.recent.slice(0,30).map(waveKey)])
+ if(mix)for(const i of queue)blocked.add(waveKey(i))
+ return ids.filter(i=>{
+  const key=waveKey(i)
+  if(blocked.has(key))return false
+  blocked.add(key)
+  return true
+ })
+}
 function recordListen(){
  if(id<0||lastCounted===id)return
  lastCounted=id
+ scheduleWave()
+ if(mix){
+  waveMemory.unshift(waveKey(id))
+  waveMemory.length=Math.min(60,waveMemory.length)
+ }
  if(!state.noPlays){
   state.recent=[id,...state.recent.filter(i=>i!==id)].slice(0,100)
   state.count=(state.count??Math.max(0,state.recent.length-1))+1
@@ -62,7 +82,7 @@ function recordListen(){
    state.stats.tracks[tk]=(state.stats.tracks[tk]||0)+1
    if(t.genre)state.stats.genres[t.genre]=(state.stats.genres[t.genre]||0)+1
   }
-  save();scheduleWave()
+  save()
   if(typeof publishMyProfileCard==='function')publishMyProfileCard(false)
  }
 }
@@ -73,7 +93,10 @@ setInterval(()=>{
   save()
  }
 },15000)
-function scheduleWave(){clearTimeout(waveTimer);waveTimer=setTimeout(()=>loadWave(),1400)}
+function scheduleWave(){
+ clearTimeout(waveTimer)
+ waveTimer=setTimeout(()=>{if(!waveLoading&&(!mix||queue.length-queue.indexOf(id)<=6))loadWave(true)},1400)
+}
 function rateWave(ids){
  const {score,rank}=seeds(),artists=new Map(),genres=new Map(),heard=new Set()
  for(const i of rank){
@@ -82,7 +105,7 @@ function rateWave(ids){
   if(t.genre)genres.set(t.genre,(genres.get(t.genre)||0)+s)
   heard.add(resolved(i)?.key||t.key)
  }
- let choices=Array.from(new Set(ids)).filter(i=>tracks[i]?.source==='sc'&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
+ let choices=Array.from(new Set(ids)).filter(i=>['sc','au'].includes(tracks[i]?.source)&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
  if(state.waveMode==='new'&&choices.some(i=>!heard.has(tracks[i].key)))choices=choices.filter(i=>!heard.has(tracks[i].key))
  const ranked=choices.map((i,k)=>{
   const t=tracks[i],affinity=Math.log2(1+(artists.get(artistOf(t))||0))
@@ -104,10 +127,11 @@ async function loadWave(refresh=false){
  if(refresh)waveSalt++
  const params=new URLSearchParams({q:waveSalt.toString()})
  const authors=new Set()
- for(const i of chosen){
+ const pivot=waveSalt%(chosen.length||1)
+ for(const i of [...chosen.slice(pivot),...chosen.slice(0,pivot)]){
   const t=tracks[i],sc=resolved(i)
   if(sc?.source==='sc'&&sc.ref&&!sc.ref.startsWith('/tracks/'))params.append('ref',sc.ref)
-  else if(t.artist)authors.add(t.artist.split(',')[0])
+  if(t.artist)authors.add(t.artist.split(',')[0])
  }
  const moodObj=WAVE_MOODS.find(x=>x[0]===state.waveMood)
  const langObj=WAVE_LANGS.find(x=>x[0]===state.waveLang)
@@ -117,21 +141,47 @@ async function loadWave(refresh=false){
  for(const a of Array.from(authors).slice(0,2))params.append('artist',a)
  waveLoading=true;waveError=''
  if(page==='home'||page==='wave')draw()
- waveRequest=callApi('wave',params)
- try{
-  const result=await waveRequest
-  if(token!==waveSeq)return
-  const rated=rateWave(result.items.map(remember))
-  waveIds=rated;offset=0
-  if(!waveIds.length)waveError='Не удалось подобрать треки. Попробуйте обновить волну.'
- }catch(e){if(token===waveSeq)waveError='Каталог временно недоступен. Попробуйте обновить волну.'}
+
+ let fresh=[]
+ for(let pass=0;pass<3;pass++){
+  if(pass)params.set('q',String(++waveSalt)+(moodTerms?' '+moodTerms:''))
+  try{
+   waveRequest=callApi('wave',params)
+   const result=await waveRequest
+   if(token!==waveSeq)return
+   fresh=freshWave(rateWave([...fresh,...result.items.map(remember)]))
+   if(fresh.length>=6||fresh.length&&waitingWave)break
+  }catch{
+   if(token!==waveSeq)return
+   if(!fresh.length)waveError='Каталог временно недоступен. Попробуйте обновить волну.'
+   break
+  }
+ }
  if(token!==waveSeq)return
  waveLoading=false
- if(id<0&&waveIds.length){id=waveIds[0];queue=[...waveIds]}
- if(waitingWave){waitingWave=false;if(waveIds.length)start(waveIds[0],waveIds,true)}
+ waveIds=fresh;offset=0
+ if(fresh.length)waveError=''
+ else waveError||='Свежих треков пока нет. Измените настройки волны или обновите подборку.'
+ if(id<0&&!queue.length&&fresh.length){id=fresh[0];queue=[...fresh]}
+ if(mix&&fresh.length&&(waitingWave||queue.length-queue.indexOf(id)<=6)){
+  if(typeof queueUndo!=='undefined')queueUndo=null
+  queue=[...queue.slice(-60),...fresh]
+  saveResume(true)
+ }
+ if(waitingWave){
+  waitingWave=false
+  if(fresh.length)start(fresh[0],mix?queue:fresh,true)
+  else {mix=false;onlineState(false);notice(waveError)}
+ }
  draw()
 }
+function continueWave(){
+ waitingWave=true
+ clearTimeout(waveTimer)
+ if(!waveLoading)loadWave(true)
+}
 function wave(){
+ if(waitingWave){waitingWave=false;draw();return}
  if(mix&&id>=0&&(starting||remote||loadedAudio===id))return toggle()
  if(!waveIds.length){waitingWave=!waitingWave;if(!waveLoading)loadWave(true);else draw();return}
  start(waveIds[0],waveIds,true)
@@ -140,7 +190,7 @@ function advanceQueue(){
  if(state.noAutoplay)return onlineState(false)
  const rm=typeof repeatMode==='function'?repeatMode():(repeat?'one':'off')
  if(queue.length&&queue.at(-1)===id&&rm==='off'&&!mix)return onlineState(false)
- if(mix&&queue.at(-1)===id){mix=false;waitingWave=true;loadWave(true);return}
+ if(mix&&queue.at(-1)===id)return continueWave()
  step(1,true)
 }
 function unavailable(i){
@@ -148,6 +198,7 @@ function unavailable(i){
  badTracks.add(i)
  waveIds=waveIds.filter(n=>n!==i)
  draw()
+ if(mix&&queue.at(-1)===i&&!state.noAutoplay&&badTracks.size<12)return continueWave()
  skipUnavailable(i,queue,true)
 }
 const WAVE_MODES=[

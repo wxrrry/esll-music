@@ -1,0 +1,7 @@
+*
+!*.mjs
+!package.json
+!web/
+!web/**
+!drizzle/
+!drizzle/**

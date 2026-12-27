@@ -260,9 +260,9 @@ createServer(async(req,res)=>{
      avatarUrl:esllCard.profile?.avatarUrl||esllCard.avatarUrl||esllCard.avatar||relayCard?.avatarUrl||'',
      waveMood:esllCard.waveMood||relayCard?.waveMood||'',
      stats:relayCard?.stats||esllCard.stats||null,
-     nowPlaying:relayCard?.nowPlaying||esllCard.currentTrack||null,
-     topTracks:relayCard?.topTracks?.length?relayCard.topTracks:[],
-     topArtists:relayCard?.topArtists?.length?relayCard.topArtists:[],
+     nowPlaying: relayCard ? relayCard.nowPlaying : esllCard.nowPlaying || esllCard.currentTrack || null,
+     topTracks: relayCard?.topTracks?.length ? relayCard.topTracks : (Array.isArray(esllCard.topTracks) ? esllCard.topTracks : []),
+     topArtists: relayCard?.topArtists?.length ? relayCard.topArtists : (Array.isArray(esllCard.topArtists) ? esllCard.topArtists : []),
      favTracks:relayCard?.favTracks?.length?relayCard.favTracks:(Array.isArray(esllCard.favTracks)?esllCard.favTracks:[]),
      playlists:relayCard?.playlists?.length?relayCard.playlists:(Array.isArray(esllCard.playlists)?esllCard.playlists:[])
     }:relayCard

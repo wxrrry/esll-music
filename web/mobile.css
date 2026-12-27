@@ -52,7 +52,7 @@ body.tma .discord {
 
   #mobileTabs {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: center;
     position: fixed;
     left: 0;
@@ -166,65 +166,25 @@ body.tma .discord {
 body.tma #mobileTabs {
   display: grid;
 }
-
-/* Pure cover-only mode when desktop expanded track window is shrunk */
-@media (max-width: 520px), (max-height: 400px) {
-  body.expanded header,
-  body.expanded header *,
-  body.expanded aside,
-  body.expanded #mobileTabs,
-  body.expanded footer,
-  body.expanded .nowBar,
-  body.expanded #words,
-  body.expanded .trackDeck,
-  body.expanded .trackCaption,
-  body.expanded #playNote,
-  body.expanded .credits,
-  body.expanded #connectivity,
-  body.expanded #updateBanner,
-  body.expanded .searchSlot,
-  body.expanded .mobileAvatar {
-    display: none !important;
-  }
-
-  body.expanded main,
-  body.expanded #view {
-    margin: 0 !important;
-    padding: 0 !important;
-    height: 100dvh !important;
-    width: 100vw !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-  }
-
-  body.expanded .listening,
-  body.expanded .instrumental {
-    display: grid !important;
-    place-items: center !important;
-    width: 100% !important;
-    height: 100% !important;
-    padding: 12px !important;
-    gap: 0 !important;
-  }
-
-  body.expanded .sleeve,
-  body.expanded .instrumental .sleeve {
-    display: grid !important;
-    place-items: center !important;
-    width: 100% !important;
-    height: 100% !important;
-  }
-
-  body.expanded .sleeve .art,
-  body.expanded .instrumental .sleeve .art {
-    position: static !important;
-    width: min(calc(100vw - 24px), calc(100dvh - 24px)) !important;
-    height: min(calc(100vw - 24px), calc(100dvh - 24px)) !important;
-    max-width: 100% !important;
-    max-height: 100% !important;
-    margin: 0 !important;
-    border-radius: clamp(10px, 4vmin, 22px) !important;
-    object-fit: cover !important;
-    box-shadow: 0 18px 56px #0008 !important;
-  }
+@media (max-width:820px), (hover:none) and (pointer:coarse){
+ #mobileTabs button{font-size:clamp(9px,2.7vw,11px);padding:0;min-width:0}
+ #queueDrawer{width:100%;top:var(--safe-top);bottom:calc(var(--tab-h) + var(--mini-h) + var(--safe-bottom) + 10px);border:0;border-radius:0 0 18px 18px;padding:12px}
+ #queueDrawer .qItemActions button{width:32px;height:40px}
+ #queueDrawer .qItemActions{opacity:1}
+ body:not(.expanded) footer{display:flex;align-items:center}
+ body:not(.expanded) #song>button:not(:first-child),body:not(.expanded) #song .sourceCredit{display:none}
+ body:not(.expanded) footer #buttons button{padding:0;width:32px}
+ body:not(.expanded) footer #buttons button.round{width:38px}
+ body.expanded .listening{padding-top:calc(54px + var(--safe-top));padding-bottom:var(--safe-bottom)}
+ body.expanded .sleeve .art{top:calc(54px + var(--safe-top))}
+ body.expanded .nowBar{opacity:1;pointer-events:auto}
+ body.expanded .lyricTools{overflow-x:auto;max-width:98vw}
+ body.expanded .lyricTools button{flex:none}
+ body.expanded #words{min-height:0}
+ .friendTabs{flex-wrap:nowrap;overflow-x:auto}
+ .friendTabs button{flex:none}
+ .friendBackBar,.profileButtons{flex-wrap:wrap}
+ .friendTopRow .track{min-width:0}
+ .profileCover .identity{min-width:0}
+ .profileCover .identity h1{overflow-wrap:anywhere}
 }

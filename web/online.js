@@ -22,7 +22,7 @@ async function callApi(route,params,signal=AbortSignal.timeout(32000)){
 }
 function remember(t){
  const old=tracks.findIndex(x=>x.key===t.key)
- if(old!==-1){const orig=tracks[old];if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
+ if(old!==-1){const orig=tracks[old];if(t.ref&&!orig.ref)orig.ref=t.ref;if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
 let exactSelection=-1,foundArtists=[]
@@ -46,15 +46,17 @@ function cancelSearch(){
 
 }
 function showFinder(){
+ if(typeof queueDrawerOpen!=='undefined'&&queueDrawerOpen)toggleQueueDrawer(false)
  side.classList.remove('open')
  if(!results.hidden)return
  document.body.classList.add('finding');results.hidden=veil.hidden=false;focusIndex=-1
+ if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
  if(query.value.trim()&&!found.length)typeSearch()
  else renderResults()
 }
 function hideFinder(){if(results.hidden)return;
  cancelSearch();focusIndex=-1
- results.hidden=veil.hidden=true;document.body.classList.remove('finding');query.blur()
+ results.hidden=veil.hidden=true;if(typeof syncTelegramBackButton==='function')syncTelegramBackButton();document.body.classList.remove('finding');query.blur()
 }
 function typeSearch(){
  showFinder();cancelSearch();found=[];foundArtists=[];searchStatus='';yaMissing=false;spotifySetup=false;focusIndex=-1
@@ -344,7 +346,7 @@ function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
  if(typeof partyChanged==='function'){if(value)partyStarted();else partyChanged()}
- if(value){rememberSuccess(id);starting=false;playNote.hidden=true;prepareNext();
+ if(value){rememberSuccess(id);if(typeof saveResume==='function')saveResume(true);starting=false;playNote.hidden=true;prepareNext();
  recordListen()
  }
  draw()
