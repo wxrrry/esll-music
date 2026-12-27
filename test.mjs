@@ -927,3 +927,9 @@ test('ESLL ID client выполняет PKCE S256 вход, облачную с�
  assert.match(js,/Создать аккаунт/)
  assert.match(js,/id\.esllstudio\.ru/)
 })
+
+test('openExternalUrl on Windows uses rundll32 instead of cmd start so & in OAuth URLs is not truncated',()=>{
+ const src=readFileSync('esll-id.mjs','utf8')
+ assert.doesNotMatch(src,/spawn\(\s*'cmd'\s*,\s*\[\s*'\/c'\s*,\s*'start'/)
+ assert.match(src,/spawn\(\s*'rundll32'\s*,\s*\[\s*'url\.dll,FileProtocolHandler'/)
+})

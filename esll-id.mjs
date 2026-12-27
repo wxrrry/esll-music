@@ -37,7 +37,7 @@ export function openExternalUrl(url){
   if(process.platform==='darwin'){
    spawn('open',[url],{detached:true,stdio:'ignore'}).unref()
   }else if(process.platform==='win32'){
-   spawn('cmd',['/c','start','',url],{detached:true,stdio:'ignore',windowsHide:true}).unref()
+   spawn('rundll32',['url.dll,FileProtocolHandler',url],{detached:true,stdio:'ignore',windowsHide:true}).unref()
   }else{
    spawn('xdg-open',[url],{detached:true,stdio:'ignore'}).unref()
   }
