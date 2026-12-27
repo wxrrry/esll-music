@@ -114,25 +114,34 @@ async function resolveBeforePlay(i,ids,w){
   choices.push(own)
  }
  let next=choices.find(x=>!isFragment(x))||choices[0]
- if(!next&&t.source==='yt'&&attempts.size<7&&!w){
+ if(!next&&t.source&&attempts.size<7&&!w){
   try{
-   const cleanName=String(t.name||'').replace(/\s*[\[(][^\]\)]*(?:official|video|clip|lyrics|audio|mv|hd|4k|prod\.?[^\]\)]*)[^\]\)]*[\])]/gi,'').trim()
-   const artistPart=t.artist&&!/topic|vevo/i.test(t.artist)?t.artist.replace(/\s*-\s*Topic$/i,'').trim():''
+   const cleanName=String(t.name||'')
+    .replace(/\s*[\[(][^\]\)]*(?:official|video|clip|lyrics|audio|mv|hd|4k|prod\.?|feat\.?|ft\.?|remaster(?:ed)?|explicit|clean|bonus|radio edit|version)[^\]\)]*[\])]/gi,'')
+    .replace(/\s+(?:feat\.?|ft\.?)\s+.*$/i,'')
+    .trim()
+   const artistPart=t.artist&&!/topic|vevo/i.test(t.artist)?String(t.artist).split(/,| & | feat\.? | ft\.? /i)[0].replace(/\s*-\s*Topic$/i,'').trim():''
    const queries=[((artistPart?artistPart+' ':'')+cleanName).trim().slice(0,160)]
    if(artistPart&&cleanName.length>=3)queries.push(cleanName.slice(0,160))
-   const {matchQuality}=await import('./matching.js')
+   const mq=typeof matchQuality==='function'?matchQuality:(await import('./matching.js').then(m=>m.matchQuality).catch(()=>(a,b)=>{
+    const norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+    const an=norm(a.name),bn=norm(b.name),aa=norm(a.artist),ba=norm(b.artist)
+    const nameHit=an&&bn&&(bn.includes(an)||an.includes(bn))?0.7:0
+    const artHit=aa&&ba&&(ba.includes(aa)||aa.includes(ba))?0.3:0
+    return nameHit+artHit
+   }))
+   const srcs=['sc','au']
+   if(!(state.audioOnly||ytDown))srcs.push('yt')
+   if(!state.noClips)srcs.push('dz')
    for(const fallbackQuery of queries){
     if(fallbackQuery.length<2)continue
-    const results=await Promise.allSettled([
-     callApi('search',{q:fallbackQuery,src:'sc'}),
-     callApi('search',{q:fallbackQuery,src:'au'})
-    ])
+    const results=await Promise.allSettled(srcs.map(src=>callApi('search',{q:fallbackQuery,src})))
     if(job!==resolveJob||i!==id||tracks[i]!==t)return
     const pool=results.flatMap(r=>r.status==='fulfilled'?(r.value?.items||[]):[])
-     .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&x.access!=='SNIP')
-     .map(x=>({...x,score:matchQuality({name:cleanName,artist:t.artist,d:t.d||0},x)}))
+     .filter(x=>x&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&x.access!=='BLOCK'&&(state.noClips?!isFragment(x):true))
+     .map(x=>({...x,score:mq({name:cleanName||t.name,artist:artistPart||t.artist,d:t.d||0},x)}))
      .filter(x=>x.score>=0.45)
-     .sort((a,b)=>b.score-a.score)
+     .sort((a,b)=>(isFragment(a)-isFragment(b))||(b.score-a.score))
     if(pool[0]){next=pool[0];break}
    }
   }catch{}

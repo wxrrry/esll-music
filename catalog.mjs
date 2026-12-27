@@ -1,6 +1,6 @@
 import {primary,matchQuality,mergeResults} from './web/matching.js'
 export {mergeResults}
-const names={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
+const names={au:'Audius',ya:'Яндекс Музыка','ya-list':'Яндекс Музыка','ya-uuid':'Яндекс Музыка','ya-album':'Яндекс Музыка','ya-track':'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music','ap-album':'Apple Music',dz:'Deezer'}
 const clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi,x=>x[1]==='#'?String.fromCodePoint(parseInt(x.slice(2).replace(/^x/,'0x'))):({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' '})[x]||' ').trim()
 const duration=s=>String(s||'').replace(/PT|S/g,'').replace(/[HM]/g,':').split(':').reduce((n,t)=>n*60+Number(t),0)||0
 function* nodes(x){
@@ -91,6 +91,12 @@ export function identify(value){
  if(host==='deezer.com'&&(m=path.match(/^(?:\/[a-z]{2})?\/playlist\/(\d+)$/)))return ['dz',m[1]]
  if(host==='music.apple.com'&&/^\/[a-z]{2}\/playlist\/(?:[^/]+\/)?pl\.[\w.-]+$/.test(path))return ['ap',path]
  if(host==='music.apple.com'&&(m=path.match(/^\/([a-z]{2})\/album\/(?:[^/]+\/)?(\d+)$/)))return ['ap-album',m[2],m[1]]
+ if(/^music\.yandex\.(?:ru|com|by|kz|uz)$/.test(host)){
+  if((m=path.match(/^\/users\/([^/]+)\/playlists\/(\d+)$/)))return ['ya-list',m[1]+'/'+m[2]]
+  if((m=path.match(/^\/playlists\/([a-zA-Z0-9._-]+)$/)))return ['ya-uuid',m[1]]
+  if((m=path.match(/^\/(?:album\/\d+\/)?track\/(\d+)$/)))return ['ya-track',m[1]]
+  if((m=path.match(/^\/album\/(\d+)$/)))return ['ya-album',m[1]]
+ }
  throw Error('Вставьте полную ссылку на открытый плейлист. Короткие ссылки нужно сначала открыть в браузере.')
 }
 function record(source,ref,name,artist,d){return {source,key:source+':'+ref,name,artist,d:Math.round(d||0)}}
@@ -123,7 +129,51 @@ export async function loadAppleAlbum(albumId,country='ru'){
   partial:false
  }
 }
+function mapYandexTrack(raw){
+ const t=raw?.track||raw
+ if(!t?.id||!t?.title)return null
+ const album=t.albums?.[0]
+ const coverUri=t.coverUri||album?.coverUri||''
+ const cover=coverUri?'https://'+coverUri.replace('%%','400x400'):''
+ return {
+  ...record('ya',String(t.id),t.title,(t.artists||[]).map(a=>a.name).filter(Boolean).join(', '),(t.durationMs||0)/1000),
+  album:album?.title||'',
+  cover,
+  link:album?.id?'https://music.yandex.ru/album/'+album.id+'/track/'+t.id:'https://music.yandex.ru/track/'+t.id
+ }
+}
+export async function loadYandexImport(kind,ref){
+ const headers={'User-Agent':'esll-music/0.8.2'}
+ if(kind==='ya-list'){
+  const [owner,plKind]=String(ref||'').split('/')
+  if(!owner||!/^\d+$/.test(plKind||''))throw Error('Неверная ссылка на плейлист Яндекс Музыки')
+  const r=await request('https://api.music.yandex.net/users/'+encodeURIComponent(owner)+'/playlists/'+plKind,{headers})
+  const data=(await r.json())?.result||{}
+  const items=(data.tracks||[]).map(mapYandexTrack).filter(Boolean)
+  return {title:data.title||'Яндекс Музыка',items:unique(items),partial:Number(data.trackCount||0)>items.length}
+ }
+ if(kind==='ya-uuid'){
+  const r=await request('https://api.music.yandex.net/playlists/'+encodeURIComponent(ref),{headers})
+  const data=(await r.json())?.result||{}
+  const items=(data.tracks||[]).map(mapYandexTrack).filter(Boolean)
+  return {title:data.title||'Яндекс Музыка',items:unique(items),partial:Number(data.trackCount||0)>items.length}
+ }
+ if(kind==='ya-album'){
+  const r=await request('https://api.music.yandex.net/albums/'+encodeURIComponent(ref)+'/with-tracks',{headers})
+  const data=(await r.json())?.result||{}
+  const items=(data.volumes||[]).flat().map(mapYandexTrack).filter(Boolean)
+  return {title:data.title||'Альбом Яндекс Музыки',items:unique(items),partial:false}
+ }
+ if(kind==='ya-track'){
+  const r=await request('https://api.music.yandex.net/tracks/'+encodeURIComponent(ref),{headers})
+  const arr=(await r.json())?.result||[]
+  const items=arr.map(mapYandexTrack).filter(Boolean)
+  return {title:items[0]?.name||'Яндекс Музыка',items:unique(items),partial:false}
+ }
+ throw Error('Неизвестный тип ссылки Яндекс Музыки')
+}
 async function loadList(source,ref,single){
+ if(source.startsWith('ya-'))return loadYandexImport(source,ref)
  if(source==='ap-album')return loadAppleAlbum(ref,typeof single==='string'?single:'ru')
  if(source==='yt')return youtube(ref,true)
  if(source==='sc')return soundcloud(ref,true)
@@ -663,8 +713,10 @@ export async function autoResolve(url,engine=async()=>null,env=localEnv){
  }))
  const yt=unique([music,video].flatMap(r=>ranked(r.value?.items||[]).filter(x=>x.rank>=.86).slice(0,3)))
  const checked=await Promise.all(yt.map(async x=>(await isEmbeddableYouTube(x.ref))?x:null))
- const items=ranked([...records,...(au.value?.items||[]),...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
- .filter(x=>x.rank>=.86&&x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
+ const rawPool=ranked([...records,...(au.value?.items||[]),...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
+  .filter(x=>x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
+ let items=rawPool.filter(x=>x.rank>=.86)
+ if(!items.length)items=rawPool.filter(x=>x.rank>=.65).slice(0,4)
  items.sort((a,b)=>recordPriority(b)-recordPriority(a))
  return (sc.value&&music.value&&video.value&&dz.value&&await engine({key,items}))||{items}
 }

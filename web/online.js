@@ -179,7 +179,7 @@ function finderKey(e){
 function openAlbum(i){preview('https://music.youtube.com/browse/'+tracks[i].albumRef)}
 function importBox(){hideFinder();
  pendingImport=null
- modal('Импорт музыки','<p>Публичные плейлисты Spotify, Apple Music, Deezer, SoundCloud и YouTube. Также можно вставить ссылку на трек Spotify, SoundCloud или YouTube.</p><form class="importform" onsubmit="event.preventDefault();preview(this.link.value.trim())"><input type="url" required autofocus name="link" placeholder="https://…" maxlength="1000"><button class="cta">Получить треки</button></form>')
+ modal('Импорт музыки','<p>Публичные плейлисты и альбомы <b>Яндекс Музыки</b>, Spotify, Apple Music, Deezer, SoundCloud и YouTube. Также можно вставить ссылку на отдельный трек или артиста Spotify.</p><form class="importform" onsubmit="event.preventDefault();preview(this.link.value.trim())"><input type="url" required autofocus name="link" placeholder="https://…" maxlength="1000"><button class="cta">Получить треки</button></form>')
 }
 async function preview(q){
  hideFinder();const token=++searchSeq;pendingImport=null

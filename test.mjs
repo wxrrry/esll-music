@@ -530,3 +530,39 @@ test('Альбом Apple Music открывается по URL и ID через 
  assert.equal(album.items[0].name,'Terminal C')
  assert.equal(album.items[0].d,185)
 })
+
+import {loadYandexImport} from './catalog.mjs'
+test('Импорт плейлистов, альбомов и треков из Яндекс Музыки',async t=>{
+ assert.deepEqual(identify('https://music.yandex.ru/users/yamusic-top/playlists/1000'),['ya-list','yamusic-top/1000'])
+ assert.deepEqual(identify('https://music.yandex.ru/playlists/lk.abc-123'),['ya-uuid','lk.abc-123'])
+ assert.deepEqual(identify('https://music.yandex.ru/album/34176402'),['ya-album','34176402'])
+ assert.deepEqual(identify('https://music.yandex.ru/album/34176402/track/100000'),['ya-track','100000'])
+ t.mock.method(globalThis,'fetch',async()=>Response.json({
+  result:{title:'Мой плейлист ЯМ',trackCount:1,tracks:[{track:{id:42,title:'Ночь',durationMs:190000,coverUri:'avatars.yandex.net/get/%%/orig',artists:[{name:'Автор'}],albums:[{id:7,title:'Релиз'}]}}]}
+ }))
+ const pl=await loadYandexImport('ya-list','yamusic-top/1000')
+ assert.equal(pl.title,'Мой плейлист ЯМ')
+ assert.equal(pl.items[0].name,'Ночь')
+ assert.equal(pl.items[0].artist,'Автор')
+ assert.equal(pl.items[0].d,190)
+})
+
+test('Импортированный трек Spotify/Apple ищет аналог через fallback-поиск',async()=>{
+ const spTrack={source:'sp',key:'sp:123',name:'Cool Track (feat. Guest) [Remastered]',artist:'Cool Artist, Guest',d:200}
+ const scAlt={source:'sc',key:'sc:/cool/track',ref:'/cool/track',name:'Cool Track',artist:'Cool Artist',access:'ALLOW'}
+ const calls=[]
+ const ctx={
+  callApi:async(route,params)=>{
+   calls.push([route,params])
+   if(route==='resolve')return {items:[]}
+   if(route==='search'&&params.src==='sc')return {items:[scAlt]}
+   return {items:[]}
+  },
+  tracks:[spTrack],id:0,queue:[0],mix:false,playNote:{},resolveJob:0,
+  state:{noClips:true},draw(){},save(){},start(i){ctx.started=ctx.tracks[i].match.key},notice(){},setTimeout:f=>f()
+ }
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ await ctx.resolveBeforePlay(0,[0],false)
+ assert.equal(ctx.started,'sc:/cool/track')
+ assert.ok(calls.some(([r,p])=>r==='search'&&p.src==='sc'))
+})
