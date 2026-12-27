@@ -105,7 +105,7 @@ async function syncPartyHost(){
   const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*dur/1000)
   const payload={
    code:partyState.code,
-   playing:!!t&&(!!partyStart||isPlaying()),startAt:partyStart,seekId:partySeekId,
+   playing:!!t&&(!!partyStart||isPlaying()),startAt:partyStart,startIn:partyStart?Math.max(0,partyStart-Date.now()):0,seekId:partySeekId,
    rate:usingAudio()?audio.playbackRate:remote?.setPlaybackRate?Number(state.speed)||1:1,
    position:!partyStart&&Number.isFinite(pos)?pos:0,
    duration:Number.isFinite(dur)?dur:0,

@@ -6,6 +6,20 @@ const MAX_MEMBERS=10
 const RELAY_BASE=String(process.env.ESLL_PARTY_RELAY||'https://ntfy.sh').replace(/\/+$/,'')
 const TOPIC_PREFIX='esll-music-jam-v1-'
 const rooms=new Map()
+let relayOffsetMs=0,relayClockSynced=false
+
+function relayNow(){return Date.now()+relayOffsetMs}
+
+function calibrateClock(res,t0,t1=Date.now()){
+ const raw=res?.headers?.get?.('date')
+ if(!raw)return
+ const serverMs=Date.parse(raw)
+ if(!Number.isFinite(serverMs))return
+ const sample=(serverMs+500)-(t0+t1)/2
+ const effective=Math.abs(sample)<1200?0:Math.round(sample)
+ relayOffsetMs=relayClockSynced?Math.round(relayOffsetMs*0.6+effective*0.4):effective
+ relayClockSynced=true
+}
 
 function generateCode(){
  const bytes=randomBytes(6)
@@ -20,7 +34,7 @@ function normalizeCode(code){
 }
 
 function pruneRooms(){
- const now=Date.now()
+ const now=relayNow()
  for(const [code,room] of rooms){
   if(now-room.updatedAt>ROOM_TTL){rooms.delete(code);hosted.delete(code)}
  }
@@ -28,9 +42,10 @@ function pruneRooms(){
 
 function serializeRoom(room){
  if(!room)return null
- const now=Date.now()
- const elapsed=room.playing?Math.max(0,now-(room.startAt||room.updatedAt))/1000*(room.rate||1):0
+ const rNow=relayNow(),lNow=Date.now()
+ const elapsed=room.playing?Math.max(0,rNow-(room.startAt||room.updatedAt))/1000*(room.rate||1):0
  const pos=Math.max(0,room.duration>0?Math.min(room.duration,room.position+elapsed):room.position+elapsed)
+ const localStartAt=room.startAt?Math.round(room.startAt-relayOffsetMs):0
  return {
   code:room.code,
   host:room.host,
@@ -40,7 +55,7 @@ function serializeRoom(room){
   track:room.track,
   playing:room.playing,
   position:Math.round(pos*1000)/1000,
-  sampledAt:now,startAt:room.startAt||0,rate:room.rate||1,seekId:room.seekId||0,
+  sampledAt:lNow,startAt:localStartAt,rate:room.rate||1,seekId:room.seekId||0,
   duration:room.duration,
   updatedAt:room.updatedAt
  }
@@ -52,12 +67,14 @@ function offline(){return Object.assign(Error('Сервер Jam недоступ
 
 async function publishEvent(code,event){
  try{
+  const t0=Date.now()
   const r=await fetch(topicUrl(code),{
    method:'POST',
    headers:{'Content-Type':'application/json','Cache':'yes'},
    body:JSON.stringify(event),
    signal:AbortSignal.timeout(4000)
   })
+  calibrateClock(r,t0)
   return r.ok
  }catch{return false}
 }
@@ -112,7 +129,9 @@ async function fetchRemoteRoom(code){
  const key=normalizeCode(code)
  if(!key)return null
  try{
+  const t0=Date.now()
   const r=await fetch(topicUrl(key)+'/json?poll=1&since=2h',{signal:AbortSignal.timeout(4500)})
+  calibrateClock(r,t0)
   if(!r.ok)throw offline()
   const text=await r.text()
   const remote=parseRelayLines(text,key)
@@ -141,7 +160,7 @@ export function createRoom(hostName='Слушатель'){
   playing:false,
   position:0,
   duration:0,
-  updatedAt:Date.now()
+  updatedAt:relayNow()
  }
  rooms.set(code,room)
  return serializeRoom(room)
@@ -179,8 +198,14 @@ export function syncRoom(code,patch={}){
  if(typeof patch.playing==='boolean')room.playing=patch.playing
  if(Number.isFinite(Number(patch.position)))room.position=Math.max(0,Math.min(86400,Number(patch.position)))
  if(Number.isFinite(Number(patch.duration)))room.duration=Math.max(0,Math.min(86400,Number(patch.duration)))
- room.updatedAt=Math.max(Date.now(),room.updatedAt+1)
- room.startAt=Math.min(room.updatedAt+5000,Math.max(room.updatedAt,Number(patch.startAt)||0))
+ room.updatedAt=Math.max(relayNow(),room.updatedAt+1)
+ if(Number(patch.startIn)>0){
+  room.startAt=room.updatedAt+Math.min(5000,Math.max(0,Number(patch.startIn)))
+ }else if(Number(patch.startAt)>0){
+  room.startAt=Math.min(room.updatedAt+5000,Math.max(room.updatedAt,Number(patch.startAt)+relayOffsetMs))
+ }else{
+  room.startAt=room.updatedAt
+ }
  room.rate=Math.max(.8,Math.min(2,Number(patch.rate)||1))
  room.seekId=Number(patch.seekId)||0
  return serializeRoom(room)
@@ -219,7 +244,7 @@ export async function joinRoomRelay(code,userName='Гость'){
  if(!room)throw Error('Комната не найдена')
  const before=[...room.members]
  const joined=joinRoom(key,userName)
- if(!await publishEvent(key,{type:'join',code:key,name:String(userName||'Гость').trim().slice(0,32),updatedAt:Date.now()})){room.members=before;throw offline()}
+ if(!await publishEvent(key,{type:'join',code:key,name:String(userName||'Гость').trim().slice(0,32),updatedAt:relayNow()})){room.members=before;throw offline()}
  watchRoom(key)
  return joined
 }
@@ -248,7 +273,9 @@ function watchRoom(key){
  async function connect(){
   if(signal.aborted)return
   try{
+   const t0=Date.now()
    const r=await fetch(topicUrl(key)+'/json?since=2m',{signal})
+   calibrateClock(r,t0)
    if(!r.ok||!r.body)throw offline()
    sub.lost=false
    const decoder=new TextDecoder()
@@ -286,6 +313,6 @@ export async function leaveRoomRelay(code,userName){
  streams.get(key)?.controller.abort()
  const ok=leaveRoom(key,userName)
  rooms.delete(key)
- if(key)await publishEvent(key,{type:hosting?'close':'leave',code:key,name:String(userName||'').trim().slice(0,32),updatedAt:Date.now()})
+ if(key)await publishEvent(key,{type:hosting?'close':'leave',code:key,name:String(userName||'').trim().slice(0,32),updatedAt:relayNow()})
  return ok
 }

@@ -1108,3 +1108,39 @@ test('dislike hides tracks from recommendations, search resultRow includes like 
  assert.equal(decoded.d,orig.d)
  assert.equal(decoded.cover,orig.cover)
 })
+
+test('Jam calibrates clock skew against relay Date header so guest does not jump ahead 7s',async t=>{
+ const realNow=Date.now
+ const baseMs=Math.floor(realNow()/1000)*1000
+ const serverDate=new Date(baseMs).toUTCString()
+ const messages=[]
+ const prevRelay=process.env.ESLL_PARTY_RELAY
+ process.env.ESLL_PARTY_RELAY='https://relay.invalid'
+ t.after(()=>{
+  Date.now=realNow
+  if(prevRelay===undefined)delete process.env.ESLL_PARTY_RELAY
+  else process.env.ESLL_PARTY_RELAY=prevRelay
+ })
+ t.mock.method(globalThis,'fetch',async(url,opts={})=>{
+  const headers={'Date':serverDate,'Content-Type':'application/x-ndjson'}
+  if(opts.method==='POST'){
+   const line=JSON.stringify({event:'message',time:Math.floor(baseMs/1000),message:opts.body})+'\n'
+   messages.push(line)
+   return new Response('ok',{status:200,headers})
+  }
+  const body=messages.join('')
+  if(String(url).includes('poll=1'))return new Response(body,{status:200,headers})
+  return new Response(body,{status:200,headers})
+ })
+ // Host PC clock is 7 seconds behind the relay server.
+ Date.now=()=>baseMs-7000
+ const host=await import('./party.mjs?skewhost')
+ const {code}=await host.createRoomRelay('Host')
+ await host.syncRoomRelay(code,{track:{key:'yt:aaaaaaaaaaa',source:'yt',name:'Track'},playing:true,position:0,duration:180})
+ // Guest PC clock matches the relay server.
+ Date.now=()=>baseMs
+ const guest=await import('./party.mjs?skewguest')
+ await guest.joinRoomRelay(code,'Guest')
+ const room=await guest.getRoomRelay(code)
+ assert.ok(room.position<1.0,`Expected guest position < 1.0s, got ${room.position}`)
+})
