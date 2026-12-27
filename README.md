@@ -2,7 +2,7 @@
 
 Музыкальный плеер для Windows и браузера с единой выдачей, персональной волной, импортом плейлистов и синхронными текстами.
 
-[Скачать для Windows x64](https://github.com/wxrrry/esll-music/releases/latest) · [Сообщить о проблеме](https://github.com/wxrrry/esll-music/issues)
+[Скачать для Windows x64](https://esllstudio.ru/cases/esll-music) · [Релизы на GitHub](https://github.com/wxrrry/esll-music/releases/latest) · [Сообщить о проблеме](https://github.com/wxrrry/esll-music/issues)
 
 ## Установка на Windows 10 и 11
 

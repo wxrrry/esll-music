@@ -2,7 +2,8 @@ import net from 'node:net'
 import {randomUUID} from 'node:crypto'
 
 export const APP_ICON_URL='https://raw.githubusercontent.com/wxrrry/esll-music/main/web/icon.png'
-export const APP_REPO_URL='https://github.com/wxrrry/esll-music'
+export const APP_DOWNLOAD_URL='https://esllstudio.ru/cases/esll-music'
+export const APP_REPO_URL=APP_DOWNLOAD_URL
 export const APP_RELEASE_URL='https://github.com/wxrrry/esll-music/releases/latest'
 
 export function packet(op,data){

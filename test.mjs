@@ -205,10 +205,10 @@ test('Discord получает трек, прогресс-бар, иконку �
  assert.equal(a.assets.small_image,APP_ICON_URL)
  assert.equal(a.assets.small_text,'esll // music · SoundCloud')
  assert.equal(a.timestamps.end-a.timestamps.start,180)
- assert.deepEqual(a.buttons,[{label:'Слушать вместе',url:meta.url},{label:'Скачать',url:APP_REPO_URL}])
+ assert.deepEqual(a.buttons,[{label:'Слушать вместе',url:meta.url},{label:'Скачать',url:'https://esllstudio.ru/cases/esll-music'}])
  const noCover=activity({title:'Локальный трек',artist:'Автор',playing:true})
  assert.equal(noCover.assets.large_image,APP_ICON_URL)
- assert.deepEqual(noCover.buttons,[{label:'Скачать',url:APP_REPO_URL}])
+ assert.deepEqual(noCover.buttons,[{label:'Скачать',url:'https://esllstudio.ru/cases/esll-music'}])
  assert.equal(activity({...meta,playing:false}),null)
 })
 
