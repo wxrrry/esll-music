@@ -88,10 +88,10 @@ $emblemPath.Dispose()
 Draw-Slashes $g ($ex+$es*0.5) ($ey+$es*0.5) 26 5.2 ([Drawing.Color]::FromArgb(255,59,78))
 
 # Crisp wordmark + subtitle + version pill
-$titleFont=[Drawing.Font]::new("Segoe UI",22,[Drawing.FontStyle]::Bold)
+$titleFont=[Drawing.Font]::new("Segoe UI",20,[Drawing.FontStyle]::Bold)
 $subFont=[Drawing.Font]::new("Segoe UI",10,[Drawing.FontStyle]::Regular)
 $verFont=[Drawing.Font]::new("Segoe UI",9,[Drawing.FontStyle]::Bold)
-$g.DrawString("music",$titleFont,[Drawing.Brushes]::White,96,49)
+$g.DrawString("esll // music",$titleFont,[Drawing.Brushes]::White,96,51)
 $g.DrawString("Музыка, миксы и тексты песен",[Drawing.Font]::new("Segoe UI",10,[Drawing.FontStyle]::Regular),[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(190,190,202)),30,114)
 $g.DrawString("WINDOWS X64",$subFont,[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(150,150,164)),30,548)
 $g.DrawString("v$version",$verFont,[Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(255,75,92)),30,568)

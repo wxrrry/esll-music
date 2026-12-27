@@ -49,9 +49,10 @@ function draw(){
  document.body.classList.toggle('expanded',page==='words')
 renderAvatar()
 
-side.innerHTML='<button class="brand" title="Главная" aria-label="Главная" onclick="go(&quot;home&quot;)">'+BRAND_MARK+'</button>'
+side.innerHTML='<button class="brand" title="esll // music" aria-label="esll // music" onclick="go(&quot;home&quot;)">'+BRAND_MARK+'</button>'
  +'<div class="railGroup">'
  +nav('home')
+ +btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))
  +btn('search','Поиск','findTracks()','nav')
  +btn('library','Плейлисты','library()','nav')
  +btn('settings','Настройки','settings()','nav '+(page==='settings'?'active':''))
@@ -144,7 +145,7 @@ document.onkeydown=shortcuts
 audio.onplaying=()=>{if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return;starting=false;clearTimeout(clockTimer);rememberSuccess(id);recordListen();prepareNext();draw()}
 audio.onpause=draw;audio.onended=()=>repeat?playAudio():advanceQueue()
 audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%')}
-seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())return remoteSeek();if(audio.duration)audio.currentTime=audio.duration*seek.value/1000}
+seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();initFeatures();draw();loadWave()
@@ -155,35 +156,48 @@ function animate(now){
  const c=document.getElementById('ribbon')
  if(!c||!c.clientWidth)return
  let w=c.clientWidth,h=c.clientHeight,scale=Math.min(devicePixelRatio,2)
- if(c===lastCanvas && c.width===Math.round(w*scale)&&(!isPlaying()||state.still||now-frame<60||matchMedia('(prefers-reduced-motion: reduce)').matches))return
+ const still=!!state.still||matchMedia('(prefers-reduced-motion: reduce)').matches
+ if(c===lastCanvas&&c.width===Math.round(w*scale)&&(still||now-frame<42))return
  frame=now;lastCanvas=c;c.width=Math.round(w*scale);c.height=Math.round(h*scale)
  const g=c.getContext('2d');g.scale(scale,scale)
  const accent=state.accent||'#ff3b4e'
- const t=!isPlaying()?0.4:now/1800
- const cols=58,rows=26,cw=w/cols,ch=h/rows
- const {sin,cos,sqrt,max,min}=Math
+ const t=still?0.4:now/(isPlaying()?1400:3000)
+ const {sin,cos,sqrt,max,min,PI}=Math
+ // Glowing halftone dot-matrix wave background
+ const cols=52,rows=24,cw=w/cols,ch=h/rows
  for(let r=0;r<rows;r++){
   const v=(r+0.5)/rows
   for(let col=0;col<cols;col++){
    const u=(col+0.5)/cols
-   const dx=(u-0.56)/0.40
-   const dy=(v-0.50)/0.40
+   const dx=(u-0.58)/0.42
+   const dy=(v-0.50)/0.42
    const dist=sqrt(dx*dx+dy*dy)
    if(dist>1.12)continue
    const env=max(0,1-dist*dist)
-   const w1=0.5+0.5*sin(u*9.5-t*1.2+cos(v*5.2+t*0.7)*1.4)
-   const w2=0.5+0.5*cos(u*14.0+v*7.0+t*0.85)
-   const ring=0.5+0.5*sin(dist*10.5-t*1.4)
-   const energy=env*(0.28+0.42*w1+0.18*w2+0.26*ring)
-   if(energy<0.07)continue
-   const rad=min(cw,ch)*0.42*min(1,energy*1.12)
-   const alpha=min(0.95,0.16+energy*0.85)
+   const w1=0.5+0.5*sin(u*9.5-t*1.25+cos(v*5.2+t*0.75)*1.4)
+   const w2=0.5+0.5*cos(u*13.5+v*6.5+t*0.9)
+   const ring=0.5+0.5*sin(dist*10.5-t*1.5)
+   const energy=env*(0.24+0.42*w1+0.18*w2+0.26*ring)
+   if(energy<0.08)continue
+   const rad=min(cw,ch)*0.40*min(1,energy*1.08)
    g.fillStyle=accent
-   g.globalAlpha=alpha
+   g.globalAlpha=min(0.88,0.14+energy*0.76)
    g.beginPath()
-   g.arc(col*cw+cw*0.5,r*ch+ch*0.5,rad,0,Math.PI*2)
+   g.arc(col*cw+cw*0.5,r*ch+ch*0.5,rad,0,PI*2)
    g.fill()
   }
+ }
+ // Flowing dotted wave ribbons overlay
+ for(let j=0;j<=26;j++){
+  const v=j/26
+  g.beginPath()
+  for(let i=0;i<110;i++){
+   const x=i/109,a=x*PI*2,env=sin(PI*x)**1.3
+   const y=.5+env*(.24*sin(1.48*a+v*3.4+t)+.13*cos(a*2.25-v*1.5+t*.48)+.11*(v-.5))
+   const r=(.55+1.05*env)*(.78+.28*cos(v*4.8+a+t))*min(1,w/560)
+   g.moveTo(x*w+r,y*h);g.arc(x*w,y*h,r,0,PI*2)
+  }
+  g.fillStyle=accent;g.globalAlpha=.28+.48*v;g.fill()
  }
 }
 requestAnimationFrame(animate)

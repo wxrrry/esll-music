@@ -1,6 +1,6 @@
 [package]
 name="esll-music"
-version="0.5.0"
+version="0.5.1"
 edition="2021"
 [dependencies]
 tauri={version="2",optional=true}

@@ -89,6 +89,7 @@ function renderWords(){
 function jump(t){
  if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
  else if(remote&&tracks[id].d)remote.seekTo(remote.toggle?t*1000:t,true)
+ if(typeof refreshIntegration==='function')refreshIntegration(true)
 }
 function syncWords(seconds){
  if(page!=='words'||!lines.length||!Number.isFinite(seconds))return

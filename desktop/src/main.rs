@@ -105,7 +105,7 @@ fn main(){
     #[cfg(feature="desktop")]
     tauri::Builder::default().setup(move|app|{
         let window=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
-            .title("esll//music").decorations(false).inner_size(1240.,800.).min_inner_size(860.,560.).build()?;
+            .title("esll // music").decorations(false).inner_size(1240.,800.).min_inner_size(860.,560.).build()?;
         if let Ok(mut slot)=win_slot.lock(){*slot=Some(window.clone());}
         #[cfg(windows)]
         if let Err(e)=media::install(window){eprintln!("Windows media controls: {e}");}

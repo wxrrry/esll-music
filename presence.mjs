@@ -1,6 +1,9 @@
 import net from 'node:net'
 import {randomUUID} from 'node:crypto'
 
+export const APP_ICON_URL='https://raw.githubusercontent.com/wxrrry/esll-music/main/web/icon.png'
+export const APP_RELEASE_URL='https://github.com/wxrrry/esll-music/releases/latest'
+
 export function packet(op,data){
  const body=Buffer.from(JSON.stringify(data))
  const header=Buffer.alloc(8)
@@ -9,11 +12,26 @@ export function packet(op,data){
 }
 export function activity(meta){
  if(!meta.playing||!meta.title)return null
- const data={type:2,details:meta.title.slice(0,128),state:meta.artist.slice(0,128),timestamps:{start:Math.floor(Date.now()/1000)-Math.floor(meta.position||0)}}
- if(meta.cover)data.assets={large_image:meta.cover,large_text:data.details}
- return data
+ const now=Math.floor(Date.now()/1000)
+ const pos=Math.max(0,Math.floor(Number(meta.position)||0))
+ const dur=Math.max(0,Math.floor(Number(meta.duration)||0))
+ const start=now-pos
+ const timestamps=dur>0?{start,end:start+dur}:{start}
+ const details=String(meta.title).slice(0,128)
+ const state=String(meta.artist||'esll // music').slice(0,128)
+ const assets={
+  large_image:meta.cover||APP_ICON_URL,
+  large_text:String(meta.album||meta.title||'esll // music').slice(0,128),
+  small_image:APP_ICON_URL,
+  small_text:String(meta.source?'esll // music · '+meta.source:'esll // music').slice(0,128)
+ }
+ const url=typeof meta.url==='string'&&/^https:\/\/[\w.-]+\//.test(meta.url)?meta.url.slice(0,512):''
+ const buttons=url
+  ?[{label:'Слушать вместе',url},{label:'esll // music',url:APP_RELEASE_URL}]
+  :[{label:'Слушать в esll // music',url:APP_RELEASE_URL}]
+ return {type:2,details,state,timestamps,assets,buttons}
 }
-let pipe,client,ready=false,current,signature='',status='Выключено'
+let pipe,client,ready=false,current,signature='',lastPos=-1,lastSentAt=0,status='Выключено'
 function send(){
  if(!ready||!pipe)return
  pipe.write(packet(1,{cmd:'SET_ACTIVITY',args:{pid:process.ppid,activity:current},nonce:randomUUID()}))
@@ -54,11 +72,18 @@ export function presence(meta){
  const id=process.platform==='win32'&&/^\d{17,20}$/.test(meta.discordId)?meta.discordId:''
  if(id!==client){
   if(pipe){current=null;send();pipe.end();pipe=null}
-  ready=false;client=id;signature='';status='Выключено'
+  ready=false;client=id;signature='';lastPos=-1;lastSentAt=0;status='Выключено'
  }
  if(!id)return status
- const key=JSON.stringify([meta.title,meta.artist,meta.cover,meta.playing])
- if(key!==signature){signature=key;current=activity(meta);send()}
+ const now=Date.now()/1000
+ const pos=Number(meta.position)||0
+ const expected=lastPos>=0?lastPos+(now-lastSentAt):pos
+ const seeked=meta.playing&&lastPos>=0&&Math.abs(pos-expected)>3
+ const key=JSON.stringify([meta.title,meta.artist,meta.album,meta.source,meta.cover,meta.url,Math.floor(Number(meta.duration)||0),meta.playing])
+ if(key!==signature||seeked){
+  signature=key;lastPos=pos;lastSentAt=now
+  current=activity(meta);send()
+ }
  if(!pipe){status='Подключение…';connect()}
  return status
 }

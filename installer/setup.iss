@@ -1,6 +1,6 @@
 [Setup]
 AppId=music.esll.player
-AppName=// music
+AppName=esll // music
 AppVersion={#AppVer}
 AppPublisher=esll music
 AppSupportURL=https://github.com/wxrrry/esll-music/issues
@@ -31,9 +31,9 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-ru.WelcomeLabel1=Добро пожаловать в // music
+ru.WelcomeLabel1=Добро пожаловать в esll // music
 ru.WelcomeLabel2=Музыкальный плеер с персональной волной, Daily Mix, эквалайзером и синхронными текстами в одном окне.%n%nВ комплект входит среда Node.js. Для интерфейса нужен Microsoft Edge WebView2.%n%nПри обновлении ваша локальная медиатека и настройки полностью сохранятся.
-ru.FinishedHeadingLabel=// music успешно установлен
+ru.FinishedHeadingLabel=esll // music успешно установлен
 ru.FinishedLabelNoIcons=Установка завершена. Вы можете запустить плеер прямо сейчас.
 ru.FinishedLabel=Установка завершена. Нажмите «Завершить», чтобы открыть плеер.
 
@@ -44,11 +44,11 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "..\.package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\// music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\// music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\esll // music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\esll // music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,// music}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,esll // music}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure StyleDarkControl(Ctrl: TWinControl; BgColor: TColor; FgColor: TColor);

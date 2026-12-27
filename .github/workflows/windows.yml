@@ -45,5 +45,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber
           } else {
-            gh release create $tag $files --title "// music $tag" --generate-notes
+            gh release create $tag $files --title "esll // music $tag" --generate-notes
           }

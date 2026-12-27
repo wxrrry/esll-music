@@ -194,13 +194,21 @@ test('Совпадение общего названия не компенсир
  assert.ok(matchQuality(song,{...song,artist:'B'})<.86)
 })
 
-import {packet,activity} from './presence.mjs'
-test('Discord получает трек и обложку только при воспроизведении',()=>{
- const meta={title:'Музыка',artist:'Исполнитель',cover:'https://example.org/a.jpg',playing:true}
+import {packet,activity,APP_ICON_URL,APP_RELEASE_URL} from './presence.mjs'
+test('Discord получает трек, прогресс-бар, иконку и кнопку «Слушать вместе» только при воспроизведении',()=>{
+ const meta={title:'Музыка',artist:'Исполнитель',album:'Альбом',source:'SoundCloud',cover:'https://example.org/a.jpg',url:'https://soundcloud.com/a/b',position:30,duration:180,playing:true}
  const a=activity(meta),frame=packet(1,a)
  assert.equal(frame.readUInt32LE(4),frame.length-8)
  assert.equal(JSON.parse(frame.subarray(8)).details,meta.title)
  assert.equal(a.assets.large_image,meta.cover)
+ assert.equal(a.assets.large_text,meta.album)
+ assert.equal(a.assets.small_image,APP_ICON_URL)
+ assert.equal(a.assets.small_text,'esll // music · SoundCloud')
+ assert.equal(a.timestamps.end-a.timestamps.start,180)
+ assert.deepEqual(a.buttons,[{label:'Слушать вместе',url:meta.url},{label:'esll // music',url:APP_RELEASE_URL}])
+ const noCover=activity({title:'Локальный трек',artist:'Автор',playing:true})
+ assert.equal(noCover.assets.large_image,APP_ICON_URL)
+ assert.equal(noCover.buttons[0].url,APP_RELEASE_URL)
  assert.equal(activity({...meta,playing:false}),null)
 })
 

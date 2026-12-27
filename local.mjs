@@ -18,7 +18,18 @@ createServer(async(req,res)=>{
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
    let body=''
    for await(const part of req){body+=part;if(body.length>6000){res.writeHead(413);return res.end()}}
-   const m=JSON.parse(body),meta={title:String(m.title||'').slice(0,128),artist:String(m.artist||'').slice(0,128),playing:!!m.playing,position:Number(m.position)||0,discordId:String(m.discordId||''),cover:/^https:\/\/[\w.-]+\//.test(m.cover)?m.cover.slice(0,512):''}
+   const m=JSON.parse(body),meta={
+    title:String(m.title||'').slice(0,128),
+    artist:String(m.artist||'').slice(0,128),
+    album:String(m.album||'').slice(0,128),
+    source:String(m.source||'').slice(0,48),
+    playing:!!m.playing,
+    position:Math.max(0,Math.min(86400,Number(m.position)||0)),
+    duration:Math.max(0,Math.min(86400,Number(m.duration)||0)),
+    discordId:String(m.discordId||''),
+    cover:/^https:\/\/[\w.-]+\//.test(m.cover)?m.cover.slice(0,512):'',
+    url:/^https:\/\/[\w.-]+\//.test(m.url)?m.url.slice(0,512):''
+   }
    const status=presence(meta)
    if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
    result=Response.json({status})
