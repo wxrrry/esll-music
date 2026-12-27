@@ -1,6 +1,6 @@
 [Setup]
 AppId=music.esll.player
-AppName=esll // music
+AppName=esll music
 AppVersion={#AppVer}
 AppPublisher=esll music
 AppSupportURL=https://github.com/wxrrry/esll-music/issues
@@ -44,11 +44,15 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "..\.package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\esll // music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\esll // music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Comment: "esll // music — музыкальный плеер"; AppUserModelID: "music.esll.player"
+Name: "{autodesktop}\esll music"; Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Comment: "esll // music"; Tasks: desktopicon
+
+[Registry]
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\esll-music.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\esll-music.exe"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\esll-music.exe"; ValueType: string; ValueName: "Path"; ValueData: "{app}"
 
 [Run]
-Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,esll // music}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\esll-music.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,esll music}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure StyleDarkControl(Ctrl: TWinControl; BgColor: TColor; FgColor: TColor);

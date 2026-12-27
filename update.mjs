@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process'
 const REPO='wxrrry/esll-music'
 const RELEASE_API=`https://api.github.com/repos/${REPO}/releases/latest`
 const DOWNLOAD_PREFIX=`https://github.com/${REPO}/releases/download/`
-const CACHE_TTL=15*60*1000
+const CACHE_TTL=5*60*1000
 
 let cache={at:0,data:null}
 
@@ -94,6 +94,15 @@ export async function downloadAndInstall(downloadUrl,releaseUrl){
  writeFileSync(dest,buf)
  const child=spawn(dest,['/CLOSEAPPLICATIONS'],{detached:true,stdio:'ignore',windowsHide:false})
  child.unref()
- setTimeout(()=>process.exit(0),700)
+ setTimeout(()=>{
+  if(process.env.ESLL_ENGINE&&process.env.ESLL_TOKEN){
+   fetch('http://'+process.env.ESLL_ENGINE+'/window',{
+    method:'POST',
+    headers:{'X-Engine':process.env.ESLL_TOKEN},
+    body:JSON.stringify({action:'close'}),
+    signal:AbortSignal.timeout(1000)
+   }).catch(()=>{}).finally(()=>process.exit(0))
+  }else process.exit(0)
+ },700)
  return {started:true,file:dest}
 }

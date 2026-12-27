@@ -1,6 +1,6 @@
 const desktopMode=location.hostname==='127.0.0.1'&&document.documentElement.hasAttribute('data-desktop')
 const DEFAULT_DISCORD_ID='1586578585140068414'
-let lastActivity='',discordStatus='',lastCommand=0,updateInfo=null,updateDismissed=false,updateBusy=false
+let lastActivity='',discordStatus='',lastCommand=0,updateInfo=null,updateDismissedVersion='',updateBusy=false,lastUpdateCheck=0
 function activeDiscordId(){
  return state.discordEnabled===false?'':(state.discordId||DEFAULT_DISCORD_ID)
 }
@@ -95,29 +95,31 @@ setInterval(()=>{if(desktopMode&&activeDiscordId())refreshIntegration(true)},150
 
 function renderUpdateBanner(){
  let bar=document.getElementById('updateBanner')
- if(!updateInfo?.available||updateDismissed){if(bar)bar.hidden=true;return}
+ if(!updateInfo?.available||updateDismissedVersion===updateInfo.latest){if(bar)bar.hidden=true;return}
  if(!bar){
   bar=document.createElement('section')
   bar.id='updateBanner'
   bar.setAttribute('role','status')
   document.body.appendChild(bar)
  }
- bar.innerHTML='<div class="updateMeta"><b>Доступна версия '+esc(updateInfo.latest)+'</b><small>Установлена '+esc(updateInfo.current)+' · есть новая сборка на GitHub</small></div><button class="cta updateBtn" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+ic(updateBusy?'loader':'download')+(updateBusy?'Загрузка…':'Обновить')+'</button>'+btn('x','Закрыть уведомление','dismissUpdate()')
+ bar.innerHTML='<div class="updateMeta"><b>Доступна новая версия v'+esc(updateInfo.latest)+'</b><small>Установлена v'+esc(updateInfo.current)+' · нажмите, чтобы обновиться</small></div><button class="cta updateBtn" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+ic(updateBusy?'loader':'download')+(updateBusy?'Загрузка…':'Обновиться')+'</button>'+btn('x','Закрыть уведомление','dismissUpdate()')
  bar.hidden=false;icons()
 }
 function dismissUpdate(){
- updateDismissed=true
+ updateDismissedVersion=updateInfo?.latest||''
  const bar=document.getElementById('updateBanner')
  if(bar)bar.hidden=true
 }
 async function checkUpdates(force=false){
+ if(!force&&Date.now()-lastUpdateCheck<4*60*1000)return updateInfo
+ lastUpdateCheck=Date.now()
  try{
   const r=await fetch('/api/update'+(force?'?force=1':''),{cache:'no-store'})
   if(!r.headers.get('content-type')?.includes('json'))return null
   const data=await r.json()
   updateInfo=data
   if(force&&!data.available)notice(data.error||'Установлена актуальная версия ('+data.current+')')
-  if(force&&data.available)updateDismissed=false
+  if(force&&data.available)updateDismissedVersion=''
   renderUpdateBanner()
   if(page==='settings')draw()
   return data
@@ -149,12 +151,12 @@ async function installUpdate(){
  }
 }
 function updateSettings(){
- const ver=updateInfo?.current||'0.6.0'
+ const ver=updateInfo?.current||'0.6.1'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
  const action=updateInfo?.available
-  ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновить до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
+  ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновиться до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
   :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
  return settingRow('Обновления · v'+esc(ver),desc,action)
 }
@@ -171,4 +173,5 @@ async function diagnose(){
 }
 window.addEventListener('online',diagnose)
 window.addEventListener('offline',diagnose)
-window.addEventListener('load',()=>{diagnose();setTimeout(()=>checkUpdates(false),2000)})
+window.addEventListener('focus',()=>checkUpdates(false))
+window.addEventListener('load',()=>{diagnose();setTimeout(()=>checkUpdates(false),2000);setInterval(()=>checkUpdates(false),10*60*1000)})

@@ -2,6 +2,7 @@ import net from 'node:net'
 import {randomUUID} from 'node:crypto'
 
 export const APP_ICON_URL='https://raw.githubusercontent.com/wxrrry/esll-music/main/web/icon.png'
+export const APP_REPO_URL='https://github.com/wxrrry/esll-music'
 export const APP_RELEASE_URL='https://github.com/wxrrry/esll-music/releases/latest'
 
 export function packet(op,data){
@@ -17,8 +18,8 @@ export function activity(meta){
  const artist=String(meta.artist||'esll // music').slice(0,128)
  const url=typeof meta.url==='string'&&/^https:\/\/[\w.-]+\//.test(meta.url)?meta.url.slice(0,512):''
  const buttons=url
-  ?[{label:'Слушать вместе',url},{label:'esll // music',url:APP_RELEASE_URL}]
-  :[{label:'Слушать в esll // music',url:APP_RELEASE_URL}]
+  ?[{label:'Слушать вместе',url},{label:'Скачать',url:APP_REPO_URL}]
+  :[{label:'Скачать',url:APP_REPO_URL}]
  if(!meta.playing){
   return {
    type:2,

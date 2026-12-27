@@ -194,7 +194,7 @@ test('Совпадение общего названия не компенсир
  assert.ok(matchQuality(song,{...song,artist:'B'})<.86)
 })
 
-import {packet,activity,APP_ICON_URL,APP_RELEASE_URL} from './presence.mjs'
+import {packet,activity,APP_ICON_URL,APP_REPO_URL} from './presence.mjs'
 test('Discord получает трек, прогресс-бар, иконку и кнопку «Слушать вместе» только при воспроизведении',()=>{
  const meta={title:'Музыка',artist:'Исполнитель',album:'Альбом',source:'SoundCloud',cover:'https://example.org/a.jpg',url:'https://soundcloud.com/a/b',position:30,duration:180,playing:true}
  const a=activity(meta),frame=packet(1,a)
@@ -205,10 +205,10 @@ test('Discord получает трек, прогресс-бар, иконку �
  assert.equal(a.assets.small_image,APP_ICON_URL)
  assert.equal(a.assets.small_text,'esll // music · SoundCloud')
  assert.equal(a.timestamps.end-a.timestamps.start,180)
- assert.deepEqual(a.buttons,[{label:'Слушать вместе',url:meta.url},{label:'esll // music',url:APP_RELEASE_URL}])
+ assert.deepEqual(a.buttons,[{label:'Слушать вместе',url:meta.url},{label:'Скачать',url:APP_REPO_URL}])
  const noCover=activity({title:'Локальный трек',artist:'Автор',playing:true})
  assert.equal(noCover.assets.large_image,APP_ICON_URL)
- assert.equal(noCover.buttons[0].url,APP_RELEASE_URL)
+ assert.deepEqual(noCover.buttons,[{label:'Скачать',url:APP_REPO_URL}])
  assert.equal(activity({...meta,playing:false}),null)
 })
 
@@ -350,4 +350,14 @@ test('Discord показывает статус на паузе только п�
  assert.equal(pausedShown.details,'Трек')
  assert.match(pausedShown.state,/На паузе/)
  assert.equal(pausedShown.timestamps,undefined)
+})
+
+test('Ярлыки Windows в установщике не содержат запрещённых символов /',()=>{
+ const iss=readFileSync('installer/setup.iss','utf8')
+ const icons=iss.match(/\[Icons\][\s\S]*?(?=\n\[|$)/)?.[0]||''
+ for(const line of icons.split(/\r?\n/).filter(l=>l.trim().startsWith('Name:'))){
+  const name=line.match(/Name:\s*"([^"]+)"/)?.[1]||''
+  assert.doesNotMatch(name,/\//)
+ }
+ assert.match(iss,/App Paths\\esll-music\.exe/)
 })
