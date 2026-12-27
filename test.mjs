@@ -1050,3 +1050,61 @@ test('resilientFetch retries friendAction on transient fetch failed with Connect
   })
  }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('dislike hides tracks from recommendations, search resultRow includes like button, and shared track link round-trips',()=>{
+ const appSrc=readFileSync('web/app.js','utf8')
+ const start=appSrc.indexOf('function trackSig(t){')
+ const end=appSrc.indexOf('let dragTrackIdx=',start)
+ assert.ok(start>0&&end>start,'dislike helpers missing in web/app.js')
+ const notices=[]
+ const ctx={
+  id:1,
+  tracks:[{key:'sc:1',source:'sc',name:'Ночь',artist:'Кишлак',d:180},{key:'sc:2',source:'sc',name:'День',artist:'Тест',d:150}],
+  state:{fav:[0],disliked:[]},
+  waveIds:[0,1],
+  queue:[0,1],
+  results:{hidden:true},
+  btn:(icon,label,click,cls='')=>`<button data-ic="${icon}" class="${cls}" onclick="${click}">${label}</button>`,
+  save(){},draw(){},scheduleWave(){},step(){},notice:m=>notices.push(m)
+ }
+ runInNewContext(appSrc.slice(start,end),ctx)
+ assert.equal(ctx.isDisliked(0),false)
+ ctx.dislike(0)
+ assert.equal(ctx.isDisliked(0),true)
+ assert.deepEqual(Array.from(ctx.state.fav),[])
+ assert.deepEqual(Array.from(ctx.waveIds),[1])
+ assert.match(ctx.dislikeBtn(0),/heart-off/)
+ ctx.like(0)
+ assert.equal(ctx.isDisliked(0),false)
+ assert.deepEqual(Array.from(ctx.state.fav),[0])
+
+ const onlineSrc=readFileSync('web/online.js','utf8')
+ const rStart=onlineSrc.indexOf('function resultRow(i,k){')
+ const rEnd=onlineSrc.indexOf('function searchLinks(',rStart)
+ assert.ok(rStart>0&&rEnd>rStart)
+ const sCtx={
+  id:0,
+  tracks:[{key:'sc:1',source:'sc',name:'Трек',artist:'Артист',d:180}],
+  art:()=>'<img>',
+  info:()=>'<b>Трек</b>',
+  esc:s=>s,
+  sourceLabel:()=>'SoundCloud',
+  time:()=>'3:00',
+  heart:i=>`<button data-like="${i}">heart</button>`,
+  btn:(icon,label)=>`<button data-ic="${icon}">${label}</button>`
+ }
+ runInNewContext(onlineSrc.slice(rStart,rEnd),sCtx)
+ const rowHtml=sCtx.resultRow(0)
+ assert.match(rowHtml,/data-like="0"/)
+
+ const fCtx={tracks:[],esc:s=>s,artUrl:t=>t.cover||'',TextEncoder,TextDecoder,btoa,atob}
+ runInNewContext(readFileSync('web/features.js','utf8'),fCtx)
+ const orig={key:'yt:abcdefghijk',source:'yt',name:'Моя песня',artist:'Кишлак',d:205,cover:'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',link:'https://youtube.com/watch?v=abcdefghijk'}
+ const tok=fCtx.encodeSharedTrack(orig)
+ const decoded=fCtx.decodeSharedTrack(tok)
+ assert.equal(decoded.key,orig.key)
+ assert.equal(decoded.name,orig.name)
+ assert.equal(decoded.artist,orig.artist)
+ assert.equal(decoded.d,orig.d)
+ assert.equal(decoded.cover,orig.cover)
+})

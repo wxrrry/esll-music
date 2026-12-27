@@ -149,8 +149,59 @@ function go(p){
  }
  if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();document.querySelector('main').scrollTo(0,0);draw()
 }
+function trackSig(t){
+ if(!t)return ''
+ return String(t.artist||'').trim().toLowerCase()+'|'+String(t.name||'').trim().toLowerCase()
+}
+function isDisliked(i){
+ const t=tracks[i],list=state.disliked
+ if(!t||!Array.isArray(list)||!list.length)return false
+ const sig=trackSig(t)
+ return Boolean((t.key&&list.includes(t.key))||(sig&&list.includes(sig)))
+}
+function dislikeBtn(i){
+ const off=isDisliked(i)
+ return btn('heart-off',off?'Вернуть в рекомендации':'Не предлагать трек','dislike('+i+')','dislikeBtn'+(off?' on':''))
+}
+function dislike(i){
+ if(i<0||!tracks[i])return
+ const t=tracks[i],sig=trackSig(t)
+ state.disliked=Array.isArray(state.disliked)?state.disliked:[]
+ const keys=[t.key,sig].filter(Boolean)
+ const was=isDisliked(i)
+ if(was){
+  state.disliked=state.disliked.filter(k=>!keys.includes(k))
+  save();draw()
+  if(!results.hidden&&typeof renderResults==='function')renderResults()
+  notice('Трек снова доступен в рекомендациях')
+  return
+ }
+ for(const k of keys)if(!state.disliked.includes(k))state.disliked.push(k)
+ state.fav=state.fav.filter(x=>x!==i)
+ if(typeof waveIds!=='undefined'&&Array.isArray(waveIds))waveIds=waveIds.filter(x=>x!==i)
+ if(i!==id)queue=queue.filter(x=>x!==i)
+ save()
+ if(typeof scheduleWave==='function')scheduleWave()
+ notice('Трек скрыт из рекомендаций')
+ if(!results.hidden&&typeof renderResults==='function')renderResults()
+ if(i===id){
+  if(queue.length>1)step(1)
+  else{try{if(typeof usingAudio==='function'&&usingAudio())audio.pause();else if(typeof remote!=='undefined'&&remote)remote.pauseVideo?.()}catch{};draw()}
+ }else draw()
+}
 function heart(i){return btn('heart',state.fav.includes(i)?'Убрать из избранного':'В избранное','like('+i+')',state.fav.includes(i)?'on':'')}
-function like(i){if(i<0)return;state.fav=state.fav.includes(i)?state.fav.filter(x=>x!==i):[i,...state.fav];save();draw();scheduleWave()}
+function like(i){
+ if(i<0)return
+ const adding=!state.fav.includes(i)
+ state.fav=adding?[i,...state.fav]:state.fav.filter(x=>x!==i)
+ if(adding&&tracks[i]&&Array.isArray(state.disliked)){
+  const t=tracks[i],sig=trackSig(t)
+  state.disliked=state.disliked.filter(k=>k!==t.key&&k!==sig)
+ }
+ save();draw()
+ if(!results.hidden&&typeof renderResults==='function')renderResults()
+ scheduleWave()
+}
 let dragTrackIdx=-1
 function onRowDragStart(e,i){dragTrackIdx=i;e.dataTransfer.effectAllowed='move';e.currentTarget.classList.add('dragging')}
 function onRowDragOver(e){if(dragTrackIdx<0)return;e.preventDefault();e.currentTarget.classList.add('dragOver')}
@@ -174,7 +225,7 @@ function onRowDragEnd(e){dragTrackIdx=-1;document.querySelectorAll('.dragging,.d
 function rows(ids){
  shown=ids
  const canDrag=page==='queue'||typeof page==='number'
- return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
+ return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
 }
 const playerFooter=document.querySelector('footer')
 const playerHome=document.createComment('player')
@@ -232,7 +283,7 @@ let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:sta
 const plMeta=list?listMetaOf(list[0]):null
 const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · '+(ids.length)+' треков</small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
 view.innerHTML=plHead+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
-song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)
+song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)+dislikeBtn(id)+btn('share-2','Поделиться треком','shareTrack('+id+')')
 const rm=repeatMode()
 buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'

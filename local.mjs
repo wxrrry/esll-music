@@ -8,8 +8,9 @@ import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay}
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
 import {createEsllIdClient} from './esll-id.mjs'
 const esllId=createEsllIdClient()
-let externalJoinCode=''
+let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
+function consumeExternalTrack(){const t=externalTrackToken;externalTrackToken='';return t}
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
 import {existsSync} from 'node:fs'
@@ -75,7 +76,13 @@ createServer(async(req,res)=>{
    }
    const status=presence(meta)
    if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
-   result=Response.json({status,joinCode:consumePendingJoin()||consumeExternalJoin()||''})
+   result=Response.json({status,joinCode:consumePendingJoin()||consumeExternalJoin()||'',trackToken:consumeExternalTrack()||''})
+  }else if(url.pathname==='/api/track/open'){
+   if(req.method!=='POST'){res.writeHead(405);return res.end()}
+   const {token}=await readJson(req,2000)
+   const clean=String(token||'').replace(/[^A-Za-z0-9_-]/g,'')
+   if(clean&&clean.length<=1600)externalTrackToken=clean
+   result=Response.json({ok:Boolean(clean)})
   }else if(url.pathname==='/api/window'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
    const {action}=await readJson(req,500)

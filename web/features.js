@@ -22,9 +22,12 @@ function shortcuts(e){
 let pendingQueue=[]
 function extraTools(i){
  const t=tracks[i],target=t.source==='ya'||t.ref?t:resolved(i)
+ const disliked=typeof isDisliked==='function'&&isDisliked(i)
  let html='<button class="nav" onclick="like('+i+');pop.close()">'+ic('heart')+(state.fav.includes(i)?'Убрать из избранного':'В избранное')+'</button>'
+ html+='<button class="nav" onclick="dislike('+i+');pop.close()">'+ic('heart-off')+(disliked?'Вернуть в рекомендации':'Не предлагать трек')+'</button>'
  if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button><button class="nav" onclick="artistPage('+i+',true)">'+ic('radio')+'Радио по треку</button>'
- if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a><button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться</button>'
+ if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a>'
+ html+='<button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться карточкой</button>'
  if(t.key&&typeof offlineEntry==='function'){
   const off=offlineEntry(t)
   if(off)html+='<button class="nav" onclick="removeOfflineTrack(&quot;'+esc(off.id)+'&quot;,&quot;'+esc(off.key)+'&quot;)">'+ic('trash-2')+'Удалить из офлайна</button>'
@@ -32,11 +35,98 @@ function extraTools(i){
  }
  return html
 }
+function encodeSharedTrack(t){
+ if(!t)return ''
+ const ver=(typeof resolved==='function'&&tracks.indexOf(t)>=0)?resolved(tracks.indexOf(t)):null
+ const payload={
+  k:t.key||'',
+  s:t.source||ver?.source||'sc',
+  n:String(t.name||'').slice(0,140),
+  a:String(t.artist||'').slice(0,140),
+  d:Math.round(Number(t.d)||0),
+  c:(typeof artUrl==='function'?artUrl(t):t.cover)||'',
+  l:t.link||ver?.link||''
+ }
+ const bytes=new TextEncoder().encode(JSON.stringify(payload))
+ let bin=''
+ for(const b of bytes)bin+=String.fromCharCode(b)
+ return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
+}
+function decodeSharedTrack(token){
+ const clean=String(token||'').replace(/[^A-Za-z0-9_-]/g,'')
+ if(!clean)return null
+ const pad=clean.length%4?'='.repeat(4-clean.length%4):''
+ const bin=atob(clean.replace(/-/g,'+').replace(/_/g,'/')+pad)
+ const bytes=new Uint8Array(bin.length)
+ for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i)
+ const data=JSON.parse(new TextDecoder().decode(bytes))
+ if(!data?.n)return null
+ return {
+  key:String(data.k||(data.s+':'+data.a+':'+data.n)),
+  source:String(data.s||'sc'),
+  name:String(data.n),
+  artist:String(data.a||'Неизвестный исполнитель'),
+  d:Math.max(0,Math.round(Number(data.d)||0)),
+  cover:typeof data.c==='string'&&/^https:\/\//.test(data.c)?data.c:'',
+  link:typeof data.l==='string'&&/^https:\/\//.test(data.l)?data.l:''
+ }
+}
+function buildTrackShareLink(i){
+ const t=tracks[i]
+ if(!t)return ''
+ const token=encodeSharedTrack(t)
+ const isWeb=(typeof isWebMode==='function'&&isWebMode())||location.hostname!=='127.0.0.1'
+ return isWeb?(location.origin+'/?track='+token):('esllmusic://track/'+token)
+}
 async function shareTrack(i){
- const t=tracks[i].source==='ya'||tracks[i].ref?tracks[i]:resolved(i)
- const url=original(t)
- try{await navigator.clipboard.writeText(url);pop.close();notice('Ссылка скопирована')}
- catch{modal('Поделиться','<input readonly value="'+esc(url)+'" onclick="this.select()">')}
+ const t=tracks[i]
+ if(!t)return
+ const url=buildTrackShareLink(i)
+ if(!url)return
+ try{await navigator.clipboard.writeText(url);pop.close();notice('Ссылка на карточку трека скопирована')}
+ catch{modal('Поделиться треком','<p>Отправьте эту ссылку — трек откроется карточкой прямо в esll // music:</p><input class="shareLinkBox" readonly value="'+esc(url)+'" onclick="this.select()">')}
+}
+function renderSharedTrackModal(idx,token){
+ const t=tracks[idx]
+ if(!t)return
+ const liked=state.fav.includes(idx)
+ const url=buildTrackShareLink(idx)
+ const cover=typeof artUrl==='function'?artUrl(t):t.cover||''
+ const html='<div class="shareCard">'
+  +'<div class="shareCardHead">'
+  +'<div class="shareCardArt">'+(cover?'<img class="art" referrerpolicy="no-referrer" alt="" src="'+esc(cover)+'">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+'</div>'
+  +'<div class="shareCardInfo"><h3>'+esc(t.name)+'</h3><button class="shareCardArtist" data-artist="'+esc(t.artist)+'" onclick="pop.close();openArtistCard({name:this.dataset.artist,source:&quot;dz&quot;})">'+esc(t.artist)+'</button>'+(t.d?'<small>'+time(t.d)+'</small>':'')+'</div>'
+  +'</div>'
+  +'<div class="shareCardActions">'
+  +'<button class="cta" onclick="pop.close();start('+idx+',['+idx+'])">'+ic('play')+'Слушать</button>'
+  +'<button class="'+(liked?'on':'')+'" onclick="like('+idx+');renderSharedTrackModal('+idx+',&quot;'+esc(token)+'&quot;)">'+ic('heart')+(liked?'В избранном':'В избранное')+'</button>'
+  +'<button onclick="options('+idx+')">'+ic('list-plus')+'В плейлист</button>'
+  +'<button onclick="shareTrack('+idx+')">'+ic('share-2')+'Копировать ссылку</button>'
+  +'</div>'
+  +'<input class="shareLinkBox" readonly value="'+esc(url)+'" onclick="this.select()">'
+  +'</div>'
+ modal('Карточка трека',html,'shareTrack')
+}
+function openSharedTrack(token){
+ try{
+  const parsed=decodeSharedTrack(token)
+  if(!parsed)return notice('Не удалось открыть карточку трека')
+  const idx=remember(parsed)
+  renderSharedTrackModal(idx,token)
+ }catch{notice('Неверная ссылка на трек')}
+}
+if(typeof window!=='undefined'&&window.addEventListener){
+ window.addEventListener('load',()=>{
+  try{
+   const u=new URL(location.href)
+   const tok=u.searchParams.get('track')
+   if(tok){
+    setTimeout(()=>openSharedTrack(tok),500)
+    u.searchParams.delete('track')
+    if(typeof history!=='undefined'&&history.replaceState)history.replaceState(null,'',u.pathname+u.search+u.hash)
+   }
+  }catch{}
+ })
 }
 function orderTools(i){
  if(page!=='queue'&&typeof page!=='number')return ''
@@ -317,7 +407,7 @@ function renderWords(){
  }
  view.querySelector('#audioOrigin').innerHTML=ic('music-2')+esc(audioSource)
  const liked=state.fav.includes(id)
- stage.querySelector('.trackCaption').innerHTML=info(id)+btn(liked?'check':'plus',liked?'Убрать из избранного':'В избранное','like('+id+')',liked?'saved':'')+btn('ellipsis','Управление треком','options('+id+')')
+ stage.querySelector('.trackCaption').innerHTML=info(id)+btn(liked?'check':'plus',liked?'Убрать из избранного':'В избранное','like('+id+')',liked?'saved':'')+dislikeBtn(id)+btn('share-2','Поделиться треком','shareTrack('+id+')')+btn('ellipsis','Управление треком','options('+id+')')
  if(lines.length){
   syncWords(lyricClock())
   if(!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)

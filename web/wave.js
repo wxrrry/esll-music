@@ -39,7 +39,7 @@ function renderReleasesSection(){
 }
 const artistOf=t=>(t?.artist||'').trim().toLowerCase().replace(/\s+/g,' ')
 function seeds(){
- const favorites=state.fav.filter(i=>tracks[i]?.source),recent=state.recent.filter(i=>tracks[i]?.source)
+ const favorites=state.fav.filter(i=>tracks[i]?.source&&!(typeof isDisliked==='function'&&isDisliked(i))),recent=state.recent.filter(i=>tracks[i]?.source&&!(typeof isDisliked==='function'&&isDisliked(i)))
  const score=new Map()
  favorites.forEach((i,k)=>score.set(i,6+3/(1+k)))
  recent.forEach((i,k)=>score.set(i,(score.get(i)||0)+4/(1+k*.26)))
@@ -81,7 +81,7 @@ function rateWave(ids){
   if(t.genre)genres.set(t.genre,(genres.get(t.genre)||0)+s)
   heard.add(resolved(i)?.key||t.key)
  }
- let choices=Array.from(new Set(ids)).filter(i=>tracks[i]?.source==='sc'&&!badTracks.has(i)&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
+ let choices=Array.from(new Set(ids)).filter(i=>tracks[i]?.source==='sc'&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
  if(state.waveMode==='new'&&choices.some(i=>!heard.has(tracks[i].key)))choices=choices.filter(i=>!heard.has(tracks[i].key))
  const ranked=choices.map((i,k)=>{
   const t=tracks[i],affinity=Math.log2(1+(artists.get(artistOf(t))||0))

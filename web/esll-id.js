@@ -11,7 +11,7 @@ const SYNC_FIELDS=[
  'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
  'eqEnabled','pan','mode8d','normalize','autoResume','audioOnly','noClips',
  'noAutoplay','wordsSize','boldWords','centerWords','manualScroll',
- 'disableFileCovers','noHistory','noPlays','showPaused','trackSounds','fxShelf'
+ 'disableFileCovers','noHistory','noPlays','showPaused','trackSounds','fxShelf','disliked'
 ]
 
 function isEsllIdReady(){

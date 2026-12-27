@@ -63,6 +63,7 @@ function refreshIntegration(force=false){
  fetch('/api/activity',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  .then(r=>r.json()).then(r=>{
   if(r.joinCode&&typeof joinParty==='function')joinParty(r.joinCode)
+  if(r.trackToken&&typeof openSharedTrack==='function')openSharedTrack(r.trackToken)
   if(lastActivity!==key)return
   discordStatus=r.status
   const label=document.getElementById('discordStatus')
@@ -156,7 +157,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'1.7.1'
+ const ver=updateInfo?.current||'1.8.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

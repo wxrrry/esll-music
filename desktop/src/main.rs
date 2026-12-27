@@ -89,6 +89,15 @@ fn parse_party_arg()->Option<String>{
     }
     None
 }
+fn parse_track_arg()->Option<String>{
+    for arg in std::env::args().skip(1){
+        if let Some(rest)=arg.strip_prefix("esllmusic://track/"){
+            let token:String=rest.chars().take_while(|c|c.is_ascii_alphanumeric()||*c=='-'||*c=='_').collect();
+            if !token.is_empty()&&token.len()<=1600{return Some(token);}
+        }
+    }
+    None
+}
 fn forward_party_to_running(port:&str,code:&str)->bool{
     use std::io::Write;
     let Ok(mut stream)=std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else{return false};
@@ -96,10 +105,18 @@ fn forward_party_to_running(port:&str,code:&str)->bool{
     let req=format!("POST /api/party/open HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
     stream.write_all(req.as_bytes()).is_ok()
 }
+fn forward_track_to_running(port:&str,token:&str)->bool{
+    use std::io::Write;
+    let Ok(mut stream)=std::net::TcpStream::connect(format!("127.0.0.1:{port}")) else{return false};
+    let body=json!({"token":token}).to_string();
+    let req=format!("POST /api/track/open HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+    stream.write_all(req.as_bytes()).is_ok()
+}
 fn main(){
     #[cfg(all(windows,feature="desktop"))]
     if let Err(e)=media::identify(){eprintln!("Windows app identity: {e}");}
     let launch_party=parse_party_arg();
+    let launch_track=parse_track_arg();
     let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
     if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
     else if !std::path::Path::new("local.mjs").exists(){std::env::set_current_dir(dir.join("../../..")).unwrap()}
@@ -107,6 +124,9 @@ fn main(){
         .unwrap_or(if cfg!(feature="desktop"){5197}else{5195}).to_string();
     if let Some(ref code)=launch_party{
         if forward_party_to_running(&port,code){return;}
+    }
+    if let Some(ref token)=launch_track{
+        if forward_track_to_running(&port,token){return;}
     }
     std::fs::create_dir_all("private-data").unwrap();
     let db=database("private-data/matches.sqlite").unwrap();
@@ -167,9 +187,10 @@ fn main(){
     tauri::Builder::default().setup(move|app|{
         let saved=load_window_state();
         let (init_w,init_h)=saved.as_ref().map(|s|(s.0,s.1)).unwrap_or((1240.,800.));
-        let target_url=match &launch_party{
-            Some(code)=>format!("{}/?party={code}",url.trim().trim_end_matches('/')),
-            None=>url.trim().to_string()
+        let target_url=match (&launch_party,&launch_track){
+            (Some(code),_)=>format!("{}/?party={code}",url.trim().trim_end_matches('/')),
+            (_,Some(token))=>format!("{}/?track={token}",url.trim().trim_end_matches('/')),
+            _=>url.trim().to_string()
         };
         let mut builder=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(target_url.parse()?))
             .title("esll // music").decorations(false).inner_size(init_w,init_h).min_inner_size(240.,240.);
