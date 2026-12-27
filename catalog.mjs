@@ -1,4 +1,5 @@
-import {primary,matchQuality} from './web/matching.js'
+import {primary,matchQuality,mergeResults} from './web/matching.js'
+export {mergeResults}
 const names={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi,x=>x[1]==='#'?String.fromCodePoint(parseInt(x.slice(2).replace(/^x/,'0x'))):({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' '})[x]||' ').trim()
 const duration=s=>String(s||'').replace(/PT|S/g,'').replace(/[HM]/g,':').split(':').reduce((n,t)=>n*60+Number(t),0)||0
@@ -17,9 +18,9 @@ async function cached(key,load){
  const hit=memo.get(key)
  if(hit&&Date.now()-hit.at<300000)return hit.result
  if(memo.size>=100)memo.delete(memo.keys().next().value)
- let result=load()
+ const result=await load()
  memo.set(key,{at:Date.now(),result})
- try{return await result}catch(e){memo.delete(key);throw e}
+ return result
 }
 const unique=items=>Array.from(new Map(items.filter(t=>t.name&&t.key).map(t=>[t.key,t])).values())
 async function youtube(query,playlist=false,video=false){
@@ -135,42 +136,98 @@ async function yandex(q){
  if(!r.ok)throw Error('unavailable')
  return parseYandex(await r.json())
 }
-export function mergeResults(groups,q){
- const normalize=s=>s.toLowerCase().normalize('NFKC').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
- const term=normalize(q),parts=term.split(' ')
- const ranked=groups.flatMap((rows,k)=>rows.map((t,i)=>{
-  const title=normalize(t.name||''),artist=normalize(t.artist||'')
-  const words=new Set((title+' '+artist).split(' '))
-  const hit=parts.filter(w=>words.has(w)||w.length>=4&&[...words].some(x=>x.startsWith(w))).length/parts.length
-  const rank=hit*8+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
-  return {t,rank,k,i,hit}
- }))
- ranked.sort((a,b)=>b.hit-a.hit||b.rank-a.rank||a.k-b.k)
- const cutoff=ranked[0]?.hit===1?1:.75
- const items=[],seen=new Set()
- for(const {t,hit} of ranked)if(hit>=cutoff&&!seen.has(t.key)&&!['BLOCK','SNIP'].includes(t.access)){seen.add(t.key);items.push(t)}
- return items
+const serviceTokens=new Map()
+function configured(env,src){
+ const prefix=src==='sp'?'SPOTIFY':'SOUNDCLOUD'
+ const id=env[prefix+'_CLIENT_ID'],secret=env[prefix+'_CLIENT_SECRET']
+ return id&&secret?{id,secret}:null
 }
-export async function search(q,provider='all'){
+async function catalogueSearch(src,q,credentials){
+ const spotify=src==='sp'
+ const {id,secret}=credentials
+ let token=serviceTokens.get(src)
+ if(!token||token.id!==id||token.until<Date.now()){
+  const endpoint=spotify?'https://accounts.spotify.com/api/token':'https://secure.soundcloud.com/oauth/token'
+  const r=await request(endpoint,{method:'POST',headers:{Authorization:'Basic '+btoa(id+':'+secret),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials'})
+  const data=await r.json()
+  if(!data.access_token)throw Error('Сервис не выдал токен')
+  token={id,value:data.access_token,until:Date.now()+1000*(Number(data.expires_in||3600)-90)}
+  serviceTokens.set(src,token)
+ }
+ const url=spotify?'https://api.spotify.com/v1/search?'+new URLSearchParams({q,type:'track',limit:10}):'https://api.soundcloud.com/tracks?'+new URLSearchParams({q,limit:30,access:'playable'})
+ const response=await request(url,{headers:{Authorization:(spotify?'Bearer ':'OAuth ')+token.value}})
+ const data=await response.json()
+ if(spotify){
+  const items=(data.tracks?.items||[]).filter(t=>t?.name&&t.artists?.length&&/^[a-zA-Z0-9]{22}$/.test(t.id)).map(t=>({
+   ...record('sp',t.id,t.name,t.artists.map(a=>a.name).join(', '),t.duration_ms/1000),
+   album:t.album?.name,cover:t.album?.images?.[0]?.url,link:'https://open.spotify.com/track/'+t.id
+  }))
+  return {items}
+ }
+ const items=[]
+ for(const t of data.collection||data){
+  const ref=t.permalink_url?.match(/^https:\/\/soundcloud\.com(\/[\w-]+\/[\w-]+)$/)?.[1]
+  if(!ref||!t.title||t.streamable===false||t.access&&t.access!=='playable')continue
+  items.push({...scTrack(ref,t.title,t.user?.username,Math.round(t.duration/1000)),cover:t.artwork_url,access:'ALLOW'})
+ }
+ return {items}
+}
+async function publicVideos(q){
+ const html=await (await request('https://www.youtube.com/results?search_query='+encodeURIComponent(q))).text()
+ const raw=html.match(/var ytInitialData = (.+?);<\/script>/)?.[1]
+ if(!raw)throw Error('Поиск видео недоступен')
+ const items=[]
+ for(const {videoRenderer:v} of nodes(JSON.parse(raw).contents)){
+  if(!v||!/^[\w-]{11}$/.test(v.videoId))continue
+  const name=v.title?.runs?.map(r=>r.text).join(''),artist=v.ownerText?.runs?.[0]?.text
+  const d=duration(v.lengthText?.simpleText),ref=v.videoId
+  if(name&&artist&&d>0&&d<=1200)items.push({source:'yt',ref,key:'yt:'+ref,name,artist,d,video:true,cover:'https://i.ytimg.com/vi/'+ref+'/mqdefault.jpg'})
+ }
+ return {items:unique(items)}
+}
+async function sourceSearch(src,q,env){
+ if(src==='sp'||src==='sc'){
+  const credentials=configured(env,src)
+  if(credentials){
+   try{return await cached(src+':api:'+credentials.id+':'+q,()=>catalogueSearch(src,q,credentials))}
+   catch(e){if(src==='sp')throw e}
+  }
+  if(src==='sp')return {items:[],setup:true}
+ }
+ return cached(src+':q:'+q,()=>{
+  switch(src){
+   case 'sc':return soundcloud(q)
+   case 'ya':return yandex(q)
+   case 'dz':return deezerSearch(q)
+   case 'au':return audius(q)
+   case 'video':return youtube(q,false,true).catch(()=>publicVideos(q))
+   default:return youtube(q)
+  }
+ })
+}
+
+
+const localEnv=typeof process==='undefined'?{}:process.env
+export async function search(q,provider='all',env=localEnv){
  if(q.length<2||q.length>180)throw Error('Введите от 2 до 180 символов')
- const keys=['yt','sc','video','ya'].includes(provider)?[provider]:provider==='match'?['yt','sc']:provider==='versions'?['sc','yt','video']:['sc','ya','yt','video','au']
- const results=await Promise.allSettled(keys.map(k=>cached(k+':q:'+q,()=>k==='au'?audius(q):k==='ya'?yandex(q):k==='sc'?soundcloud(q):youtube(q,false,k==='video'))))
+ const keys=['yt','sc','video','ya','au','dz','sp'].includes(provider)?[provider]:provider==='match'?['yt','sc']:provider==='versions'?['sc','yt','video']:['sc','ya','yt','video','au','sp']
+ const results=await Promise.allSettled(keys.map(k=>sourceSearch(k,q,env)))
  const failed=keys.filter((k,i)=>results[i].status==='rejected').map(k=>names[k])
  const items=mergeResults(results.map(r=>r.value?.items||[]),q)
  const region=results[keys.indexOf('ya')]?.reason?.message==='region'
- if(failed.length===keys.length&&!region)throw Error('Недоступны '+failed.join(', ')+'. Повторите позже.')
- return {items,failed,region}
+ if(failed.length===keys.length&&!region&&keys.length>1)throw Error('Недоступны '+failed.join(', ')+'. Повторите позже.')
+ return {items,failed,region,setup:results.some(r=>r.value?.setup)}
 }
-export async function api(request){
+export async function api(request,env=localEnv){
  const u=new URL(request.url),q=(u.searchParams.get('q')||'').trim(),src=u.searchParams.get('src')
  try{
   if(request.method!=='GET'||q.length>1000)return new Response(null,{status:400})
   if(u.pathname==='/api/cover')return Response.json(await findCover(u))
-  if(u.pathname==='/api/resolve')return Response.json(await autoResolve(u))
+  if(u.pathname==='/api/resolve')return Response.json(await autoResolve(u,undefined,env))
   if(u.pathname==='/api/versions'&&q.length<=180)return Response.json(await versionSearch(q,u.searchParams.get('extra'),u.searchParams.get('alt')))
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
-  if(u.pathname==='/api/search')return Response.json(await search(q,src))
+  if(u.pathname==='/api/search')return Response.json(await search(q,src,env))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
   if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices))
   if(u.pathname==='/api/lyrics'||u.pathname==='/api/genius'){
@@ -318,7 +375,7 @@ export async function findCover(u){
  return {}
 }
 
-export async function autoResolve(url,engine=async()=>null){
+export async function autoResolve(url,engine=async()=>null,env=localEnv){
  const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
  const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
  if(!t.name||!t.artist)return {items:[]}
@@ -329,8 +386,8 @@ export async function autoResolve(url,engine=async()=>null){
  }
  const q=(t.artist+' '+t.name).slice(0,180)
  const [sc,music,video,dz,au]=await Promise.allSettled([
-  cached('sc:q:'+q,()=>soundcloud(q)),cached('yt:q:'+q,()=>youtube(q)),
-  cached('video:q:'+q,()=>youtube(q,false,true)),
+  sourceSearch('sc',q,env),sourceSearch('yt',q,env),
+  sourceSearch('video',q,env),
   get('clips')==='1'?cached('dz:q:'+q,()=>deezerSearch(q)):Promise.resolve({items:[]}),cached('au:q:'+q,()=>audius(q))
  ])
  if(!sc.value&&!music.value&&!video.value&&!au.value&&!dz.value?.items?.length)return {items:[],offline:true}

@@ -126,7 +126,8 @@ async function resolveBeforePlay(i,ids,w){
   link.href=t.link;link.target='_blank';link.rel='noopener noreferrer'
   box.append('Нет полной версии · '+t.name+' ',link);document.body.append(box)
   setTimeout(()=>box.remove(),8500)
- }else if(t.source==='yt')playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
+ }else if(t.source==='sp'&&t.link)playbackNote(i,'Точная аудиоверсия не найдена. Трек доступен в Spotify.')
+ else if(t.source==='yt')playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
  else notice(offline?'Площадки не ответили. Попробуйте позже.':'Запись недоступна · '+t.name)
  if(!offline&&(typeof exactSelection==='undefined'||exactSelection!==i))skipUnavailable(i,ids,w)
 }

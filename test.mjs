@@ -203,3 +203,51 @@ test('Discord получает трек и обложку только при в
  assert.equal(a.assets.large_image,meta.cover)
  assert.equal(activity({...meta,playing:false}),null)
 })
+
+test('Поиск показывает быстрый источник, игнорирует старый запрос и не ждёт зависшую площадку',async()=>{
+ const {progressiveSearch}=await import('./web/matching.js')
+ const slow=Promise.withResolvers(),signal=new AbortController()
+ const row={key:'au:1',source:'au',name:'Джин',artist:'CUPSIZE'}
+ const updates=[]
+ const done=progressiveSearch('джин',['sc','au','yt'],async src=>{
+  if(src==='sc')return slow.promise
+  if(src==='yt')throw Error('offline')
+  return {items:[row]}
+ },signal.signal,x=>updates.push(x))
+ await new Promise(resolve=>setImmediate(resolve))
+ assert.deepEqual(updates.at(-1).items,[row])
+ assert.equal(updates.at(-1).pending,1)
+ const count=updates.length
+ signal.abort()
+ slow.resolve({items:[row]})
+ await done
+ assert.equal(updates.length,count)
+})
+test('Поиск по началу слова и латинице в названиях не смешивает разные записи',()=>{
+ const t={key:'yt:1',name:'Джин (demo)',artist:'CUPSIZE'}
+ assert.deepEqual(mergeResults([[t]],'джи'),[t])
+ assert.deepEqual(mergeResults([[t]],'cupsize джин'),[t])
+ assert.deepEqual(mergeResults([[t]],'cupsize лето'),[])
+})
+
+test('Spotify без ключей явно сообщает о необходимости подключения',async()=>{
+ const r=await api(new Request('https://example.com/api/search?src=sp&q=test'),{})
+ assert.deepEqual((await r.json()).setup,true)
+})
+test('Spotify и SoundCloud возвращают метаданные из API, без токенов в выдаче',async t=>{
+ const id='1234567890123456789012'
+ const env={SPOTIFY_CLIENT_ID:'test',SPOTIFY_CLIENT_SECRET:'hidden',SOUNDCLOUD_CLIENT_ID:'test',SOUNDCLOUD_CLIENT_SECRET:'hidden'}
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  if(url.endsWith('/token'))return Response.json({access_token:'private-token',expires_in:3600})
+  assert.match(options.headers.Authorization,/private-token/)
+  if(url.startsWith('https://api.spotify.com/'))return Response.json({tracks:{items:[{id,name:'Джин',artists:[{name:'CUPSIZE'}],duration_ms:35000}]}})
+  return Response.json([{title:'Джин',user:{username:'CUPSIZE'},permalink_url:'https://soundcloud.com/cupsize/song',duration:35000}])
+ })
+ for(const src of ['sp','sc']){
+  const r=await api(new Request('https://example.com/api/search?src='+src+'&q=джин'),env)
+  const data=await r.json()
+  assert.equal(data.items[0].source,src)
+  assert.equal(data.items[0].d,35)
+  assert.doesNotMatch(JSON.stringify(data),/private-token|hidden/)
+ }
+})

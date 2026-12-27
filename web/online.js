@@ -1,4 +1,4 @@
-let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
+let searchSeq=0,spotifySetup=false,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
 const services={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const youtubeTrack=t=>t?.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')
 function resolved(i){
@@ -14,8 +14,8 @@ const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
 function sourceLabel(i){const t=tracks[i];return t.source?(t.video?'YouTube':services[t.source]):'Мои файлы'}
 function notice(msg){let b=document.createElement('div');b.className='toast';b.textContent=msg;document.body.appendChild(b);setTimeout(()=>b.remove(),3800)}
-async function callApi(route,params){
- const r=await fetch('/api/'+route+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(32000)})
+async function callApi(route,params,signal=AbortSignal.timeout(32000)){
+ const r=await fetch('/api/'+route+'?'+new URLSearchParams(params),{signal})
  if(!r.headers.get('content-type')?.includes('json'))throw Error('Для поиска запустите сервер esll//music.')
  const data=await r.json();if(!r.ok||data.error)throw Error(data.error||'Ошибка сервиса')
  return data
@@ -37,20 +37,29 @@ function addHistory(q,i){
  storeHistory()
 }
 function removeHistory(k){if(k===undefined)historyItems=[];else historyItems.splice(k,1);storeHistory();renderResults()}
+let activeSearch
+function cancelSearch(){
+ clearTimeout(debounce)
+ activeSearch?.abort()
+ activeSearch=null
+ searchSeq++
+
+}
 function showFinder(){
  side.classList.remove('open')
  if(!results.hidden)return
  document.body.classList.add('finding');results.hidden=veil.hidden=false;focusIndex=-1
- renderResults()
+ if(query.value.trim()&&!found.length)typeSearch()
+ else renderResults()
 }
 function hideFinder(){if(results.hidden)return;
- clearTimeout(debounce);searchSeq++;focusIndex=-1
+ cancelSearch();focusIndex=-1
  results.hidden=veil.hidden=true;document.body.classList.remove('finding');query.blur()
 }
 function typeSearch(){
- showFinder();clearTimeout(debounce);searchSeq++;found=[];searchStatus='';yaMissing=false;focusIndex=-1
+ showFinder();cancelSearch();found=[];searchStatus='';yaMissing=false;spotifySetup=false;focusIndex=-1
  const q=query.value.trim()
- if(q.length>1&&!/^https?:/.test(q)){searchStatus='Ищем музыку…';debounce=setTimeout(()=>runSearch(false),420)}
+ if(q.length>1&&!/^https?:/.test(q)){searchStatus='Ищем музыку…';debounce=setTimeout(()=>runSearch(false),300)}
  renderResults()
 }
 async function runSearch(explicit=true){
@@ -59,19 +68,47 @@ async function runSearch(explicit=true){
  if(/^https?:/.test(q)){hideFinder();return preview(q)}
  showFinder()
  if(explicit&&q.length>=2)addHistory(q)
- const seq=++searchSeq
- if(q.length<2){searchStatus=q?'Введите хотя бы два символа':'';renderResults();return}
+ cancelSearch()
+ if(q.length<2||q.length>180){searchStatus=q?'Введите от 2 до 180 символов':'';renderResults();return}
+ const controller=activeSearch=new AbortController()
+ const signal=controller.signal
+ const sources=state.audioOnly?['sc','sp','au','ya']:['sc','sp','video','au','ya','yt']
+ const fetchSource=src=>{
+  const task=new AbortController(),abort=()=>task.abort()
+  const timer=setTimeout(abort,src==='dz'?2800:6500)
+  signal.addEventListener('abort',abort,{once:true})
+  return callApi('search',{q,src},task.signal).finally(()=>{clearTimeout(timer);signal.removeEventListener('abort',abort)})
+ }
  searchStatus='Ищем музыку…';renderResults()
  try{
-  const result=await callApi('search',{q})
-  if(seq!==searchSeq)return
-  found=result.items.filter(t=>!state.audioOnly||!youtubeTrack(t)).map(remember)
-  prepare(found.slice(0,3),true)
-  yaMissing=result.failed.includes('Яндекс Музыка');regionBlock=result.region
-  const rest=result.failed.filter(x=>x!=='Яндекс Музыка')
-  searchStatus=rest.length?'Недоступно: '+rest.join(', '):found.length?'':'В интернете ничего не найдено'
- }catch(e){if(seq===searchSeq)searchStatus=e.message}
- if(seq===searchSeq)renderResults()
+  const {progressiveSearch}=await import('./matching.js')
+  if(signal.aborted)return
+  let failed=[]
+  await progressiveSearch(q,sources,fetchSource,signal,part=>{
+   failed=part.failed
+   spotifySetup=part.setup.includes("sp")
+   regionBlock=part.region
+   yaMissing=failed.includes('ya')
+   if(!part.items.length){if(spotifySetup)renderResults();return}
+   const focused=found[focusIndex]
+   found=part.items.map(remember)
+   focusIndex=found.indexOf(focused)
+   searchStatus=''
+   renderResults()
+  })
+  if(signal.aborted)return
+  if(!found.length){
+   searchStatus="Проверяем Deezer…";renderResults()
+   const fallback=await fetchSource('dz').catch(()=>null)
+   if(signal.aborted)return
+   found=(fallback?.items||[]).map(remember)
+  }
+  if(found.length){
+   searchStatus=''
+   prepare(found.slice(0,3),true)
+  }else searchStatus=(failed.includes('sc')?'SoundCloud не ответил.':'В SoundCloud точных совпадений нет.')+(failed.includes('sp')?' Spotify не ответил.':'')+' Попробуйте другое название.'
+ }catch(e){if(!signal.aborted)searchStatus='Не удалось выполнить поиск. Нажмите Enter для повтора.'}
+ if(!signal.aborted)renderResults()
 }
 function historyId(h){return h.file??(!h.t.source?tracks.findIndex(t=>t.url===h.t.url):remember(h.t))}
 function restoreHistory(k){
@@ -88,6 +125,11 @@ function resultRow(i,k){
  const recent=k!==undefined,t=tracks[i]
  return '<div class="hit '+(i===id?'now':'')+'"><button class="hitMain" onclick="'+(recent?'restoreHistory('+k+')':'playFound('+i+')')+'">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span><small>'+(t.d?time(t.d):'—')+'</small>'+btn('ellipsis-vertical','Меню трека','options('+i+')')+(recent?btn('x','Убрать из истории','removeHistory('+k+')'):'')+'</div>'
 }
+function searchLinks(term){
+ if(term.length<2)return ''
+ const q=encodeURIComponent(term)
+ return '<div class="catalogLinks"><a target="_blank" rel="noopener noreferrer" href="https://soundcloud.com/search/sounds?q='+q+'">SoundCloud ↗</a><a target="_blank" rel="noopener noreferrer" href="https://open.spotify.com/search/'+q+'">Spotify ↗</a>'+(spotifySetup&&!found.length?'<small>Поиск Spotify доступен по ссылке</small>':'')+'</div>'
+}
 function renderResults(){
  if(results.hidden)return
  const q=query.value.trim().toLowerCase()
@@ -99,7 +141,7 @@ function renderResults(){
  }else{
   const local=tracks.map((_,i)=>i).filter(i=>!tracks[i].source&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(q))
   resultIds=[...local,...found]
-  results.innerHTML=(searchStatus?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+(yaMissing?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
+  results.innerHTML=(searchStatus?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
  }
  icons()
 }

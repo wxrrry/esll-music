@@ -37,3 +37,37 @@ function scoreAudio(t,x){
  return score(base,other)
 }
 
+
+export function mergeResults(groups,q){
+ const normalize=s=>s.toLowerCase().normalize('NFKC').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+ const term=normalize(q),parts=term.split(' ')
+ if(!term)return []
+ const ranked=groups.flatMap((rows,k)=>rows.map((t,i)=>{
+  const title=normalize(t.name||''),artist=normalize(t.artist||'')
+  const words=new Set((title+' '+artist).split(' '))
+  const hit=parts.filter(w=>words.has(w)||w.length>=3&&[...words].some(x=>x.startsWith(w))).length/parts.length
+  const rank=hit*8+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
+  return {t,rank,k,i,hit}
+ }))
+ ranked.sort((a,b)=>b.hit-a.hit||b.rank-a.rank||a.k-b.k)
+ const cutoff=ranked[0]?.hit===1?1:.75
+ const items=[],seen=new Set()
+ for(const {t,hit} of ranked)if(hit>=cutoff&&!seen.has(t.key)&&!['BLOCK','SNIP'].includes(t.access)){seen.add(t.key);items.push(t)}
+ return items
+}
+
+export async function progressiveSearch(q,sources,load,signal,update){
+ const groups=sources.map(()=>[]),failed=[],setup=[]
+ let pending=sources.length,region=false
+ await Promise.all(sources.map(async(src,index)=>{
+  try{
+   const result=await load(src)
+   if(result.setup)setup.push(src)
+   region ||= !!result.region
+   if(!Array.isArray(result.items)||result.failed?.length)throw Error('offline')
+   groups[index]=result.items
+  }catch{failed.push(src)}
+  pending--
+  if(!signal.aborted)update({items:mergeResults(groups,q),failed:[...failed],setup:[...setup],pending,region})
+ }))
+}

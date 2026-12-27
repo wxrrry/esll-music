@@ -5,7 +5,7 @@ const serve=`
 export default {async fetch(request,env){
  const path=new URL(request.url).pathname
  if(path==='/api/account')return account(request,env.DB,request.headers.get('oai-authenticated-user-id'))
- if(path.startsWith('/api/'))return api(request)
+ if(path.startsWith('/api/'))return api(request,env)
  const name=path==='/'?'/index.html':path
  if(!Object.hasOwn(assets,name))return new Response('Not found',{status:404})
  const types={html:'text/html;charset=utf-8',js:'application/javascript',css:'text/css',mp3:'audio/mpeg',png:'image/png',woff2:'font/woff2',txt:'text/plain'}
@@ -20,6 +20,6 @@ export default {async fetch(request,env){
 }}
 `
 fs.mkdirSync('dist/server',{recursive:true})
-fs.writeFileSync('dist/server/index.js',fs.readFileSync('social.mjs','utf8').replace('export async function','async function')+'\n'+fs.readFileSync('web/matching.js','utf8').replaceAll('export function','function')+'\n'+fs.readFileSync('catalog.mjs','utf8').replace(/^import .*matching.js'.*$/m,'').replaceAll('export async function','async function').replaceAll('export function','function')+'\nconst assets='+JSON.stringify(assets)+'\n'+serve)
+fs.writeFileSync('dist/server/index.js',fs.readFileSync('social.mjs','utf8').replace('export async function','async function')+'\n'+fs.readFileSync('web/matching.js','utf8').replaceAll('export async function','async function').replaceAll('export function','function')+'\n'+fs.readFileSync('catalog.mjs','utf8').replace('export {mergeResults}','').replace(/^import .*matching.js'.*$/m,'').replaceAll('export async function','async function').replaceAll('export function','function')+'\nconst assets='+JSON.stringify(assets)+'\n'+serve)
 
 fs.mkdirSync('dist/.openai',{recursive:true});fs.cpSync('drizzle','dist/.openai/drizzle',{recursive:true});fs.copyFileSync('.openai/hosting.json','dist/.openai/hosting.json')
