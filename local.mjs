@@ -1,3 +1,4 @@
+import {presence} from './presence.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
 const database=openDB()
@@ -12,7 +13,15 @@ createServer(async(req,res)=>{
  const url=new URL(req.url,'http://'+host)
  if(url.pathname.startsWith('/api/')){
   let result
-  if(url.pathname==='/api/resolve'&&process.env.ESLL_ENGINE){
+  if(url.pathname==='/api/activity'){
+   if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'||!process.env.ESLL_ENGINE){res.writeHead(403);return res.end()}
+   let body=''
+   for await(const part of req){body+=part;if(body.length>6000){res.writeHead(413);return res.end()}}
+   const m=JSON.parse(body),meta={title:String(m.title||'').slice(0,128),artist:String(m.artist||'').slice(0,128),playing:!!m.playing,position:Number(m.position)||0,discordId:String(m.discordId||''),cover:/^https:\/\/[\w.-]+\//.test(m.cover)?m.cover.slice(0,512):''}
+   const status=presence(meta)
+   if(meta.title)await fetch('http://'+process.env.ESLL_ENGINE+'/media',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(meta),signal:AbortSignal.timeout(2000)}).catch(()=>{})
+   result=Response.json({status})
+  }else if(url.pathname==='/api/resolve'&&process.env.ESLL_ENGINE){
    const engine=async data=>{
     try{
      const r=await fetch('http://'+process.env.ESLL_ENGINE+'/resolve',{method:'POST',headers:{'X-Engine':process.env.ESLL_TOKEN},body:JSON.stringify(data),signal:AbortSignal.timeout(1500)})
@@ -32,7 +41,8 @@ createServer(async(req,res)=>{
  }
  const name=url.pathname==='/'?'index.html':url.pathname.slice(1)
  if(!/^[a-z0-9_-]+\.[a-z0-9]+$/i.test(name))throw Error()
- const buf=await readFile(new URL('./web/'+name,import.meta.url))
+ let buf=await readFile(new URL('./web/'+name,import.meta.url))
+ if(name==='index.html'&&process.env.ESLL_ENGINE)buf=Buffer.from(buf.toString().replace('<html lang="ru">','<html lang="ru" data-desktop>'))
  res.setHeader('Content-Type',types[name.split('.').pop()]||'application/octet-stream')
  const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
  if(range){

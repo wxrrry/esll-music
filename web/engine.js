@@ -6,7 +6,7 @@ const isFragment=x=>!!x.clip||x.access==='SNIP'
 const failures=new Map()
 const failedRecently=key=>failures.get(key)>Date.now()
 const successful=new Map()
-try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions||'[]'))successful.set(k,v)}catch{}
+try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions4||'[]'))successful.set(k,v)}catch{}
 function localVersion(t){
  const normal=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
  const title=normal(t.name),artist=normal(t.artist)
@@ -23,7 +23,7 @@ function rememberSuccess(i){
  successful.delete(t.key)
  successful.set(t.key,{record,at:Date.now()})
  if(successful.size>400)successful.delete(successful.keys().next().value)
- try{localStorage.esllPlayedVersions=JSON.stringify([...successful])}catch{}
+ try{localStorage.esllPlayedVersions4=JSON.stringify([...successful])}catch{}
  if(t.match===version)save()
 }
 function restoreSuccess(t){
@@ -101,8 +101,8 @@ async function resolveBeforePlay(i,ids,w){
  let list=[],offline=false
  try{list=await recordings(i)}catch{offline=true}
  if(job!==resolveJob||i!==id||tracks[i]!==t)return
- const choices=list.filter(x=>x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
- if(t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
+ const choices=list.filter(x=>(!state.audioOnly||x.source!=='yt')&&!(typeof exactSelection!=='undefined'&&exactSelection===i&&t.source==='yt'&&t.video)&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
+ if(!state.audioOnly&&t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
   const {match,...own}=t
   const k=choices.findIndex(x=>isFragment(x)||x.source==='yt'&&(!t.video||x.video))
   choices.splice(k<0?choices.length:k,0,own)
@@ -128,7 +128,7 @@ async function resolveBeforePlay(i,ids,w){
   setTimeout(()=>box.remove(),8500)
  }else if(t.source==='yt')playbackNote(i,'YouTube не разрешил воспроизведение или недоступен')
  else notice(offline?'Площадки не ответили. Попробуйте позже.':'Запись недоступна · '+t.name)
- if(!offline)skipUnavailable(i,ids,w)
+ if(!offline&&(typeof exactSelection==='undefined'||exactSelection!==i))skipUnavailable(i,ids,w)
 }
 function skipUnavailable(i,ids,w){
  autoSkipped.add(i)

@@ -1,5 +1,5 @@
 let searchSeq=0,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
-const services={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
+const services={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const youtubeTrack=t=>t?.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')
 function resolved(i){
  const t=tracks[i]
@@ -7,7 +7,8 @@ function resolved(i){
  return playable(t)?t:null
 }
 let youtubeBackup=null,activeFile=null
-const usingAudio=()=>!!activeFile||isClip()
+const audiusTrack=t=>t?.source==='au'&&/^[a-zA-Z0-9_-]+$/.test(t.ref)
+const usingAudio=()=>!!activeFile||isClip()||audiusTrack(resolved(id))
 const isPlaying=()=>id>=0&&(tracks[id]?.source&&!usingAudio()?remotePlaying:!audio.paused)
 const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https://soundcloud.com')+t.ref
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
@@ -24,6 +25,7 @@ function remember(t){
  if(old!==-1){const orig=tracks[old];if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
+let exactSelection=-1
 let historyItems=JSON.parse(localStorage.esllHistory||'[]'),resultIds=[],focusIndex=-1,yaMissing=false,regionBlock=false
 function storeHistory(){
  localStorage.esllHistory=JSON.stringify(historyItems.filter(h=>h.file==null).slice(0,20))
@@ -63,7 +65,7 @@ async function runSearch(explicit=true){
  try{
   const result=await callApi('search',{q})
   if(seq!==searchSeq)return
-  found=result.items.map(remember)
+  found=result.items.filter(t=>!state.audioOnly||!youtubeTrack(t)).map(remember)
   prepare(found.slice(0,3),true)
   yaMissing=result.failed.includes('Яндекс Музыка');regionBlock=result.region
   const rest=result.failed.filter(x=>x!=='Яндекс Музыка')
@@ -75,12 +77,12 @@ function historyId(h){return h.file??(!h.t.source?tracks.findIndex(t=>t.url===h.
 function restoreHistory(k){
  const h=historyItems[k]
  if(!h.t){query.value=h.q;typeSearch();runSearch();return}
- const i=historyId(h);addHistory(h.q,i);hideFinder();start(i,[i])
+ const i=historyId(h);addHistory(h.q,i);hideFinder();start(i,[i],false,false,false,true)
 }
 function playFound(i){
  const q=query.value.trim();addHistory(q);addHistory(q,i);hideFinder();query.value='';found=[];searchStatus='';yaMissing=false
  const playable=resultIds.filter(n=>n===i||!tracks[n].source||resolved(n))
- start(i,playable)
+ start(i,playable,false,false,false,true)
 }
 function resultRow(i,k){
  const recent=k!==undefined,t=tracks[i]
@@ -142,12 +144,12 @@ function listTools(ids){
 }
 let versionQuery='',versionJob=0
 function accessLabel(t){
- if(youtubeTrack(t))return 'В плеере'
+ if(audiusTrack(t)||youtubeTrack(t))return 'В плеере'
  if(t.source==='sc')return t.access==='SNIP'?'Фрагмент':t.access==='BLOCK'?'На сайте':t.access==='ALLOW'?'В плеере':'Проверить'
  if(t.clip)return 'Фрагмент'
  return 'На сайте'
 }
-function playable(t){return !!t&&(youtubeTrack(t)||(t.source==='sc'&&t.access!=='BLOCK')||!!t.clip)}
+function playable(t){return !!t&&(audiusTrack(t)||(!state.audioOnly&&youtubeTrack(t))||(t.source==='sc'&&t.access!=='BLOCK')||!!t.clip)}
 function provider(t){return t.video?'YouTube':services[t.source]}
 async function candidates(i,custom=''){
  const {primary,matchQuality}=await import("./matching.js")
@@ -283,12 +285,20 @@ function syncVolume(){remote?.setVolume?.(audio.muted?0:audio.volume*100)}
 function sourceCredit(i){
  if(i===id&&activeFile)return '<small class="sourceCredit">Мои файлы</small>'
  const t=resolved(i)
+ if(audiusTrack(t))return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(t.link)+'">Audius</a>'
  if(t?.clip)return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">Deezer · Фрагмент</a>'
  if(!t||t.source!=='sc')return ''
  return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">SoundCloud · '+(t.access==='SNIP'?'Фрагмент':esc(t.artist))+'</a>'
 }
 async function playOnline(i){
  closeOnline();const token=playerSeq,t=resolved(i),valid=()=>token===playerSeq
+ if(audiusTrack(t)){
+  draw();loadedAudio=i
+  const fail=()=>{if(valid()){closeOnline();audio.pause();retryRecording(i,t)}}
+  audio.onerror=fail;clockTimer=setTimeout(fail,9000)
+  audio.src='https://api.audius.co/v1/tracks/'+t.ref+'/stream?app_name=esll-music'
+  return audio.play().catch(fail)
+ }
  if(youtubeTrack(t))return playYouTube(i,t,token)
  if(t?.clip){draw();return startClip(i,t,token)}
  if(!t||t.source!=='sc')return resolveBeforePlay(i,queue,mix)

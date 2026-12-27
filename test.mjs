@@ -84,7 +84,7 @@ test('Параллельные запросы очереди использую�
 test('SoundCloud без движения таймера переключается на резервную запись',async()=>{
  const handlers={},t={source:'sc',key:'sc:/ashe/song',ref:'/ashe/song'},timeouts=new Set()
  const widget={bind(k,fn){handlers[k]=fn},getDuration(){},getCurrentSound(){},play(){},pause(){},setVolume(){}}
- const ctx={localStorage:{},tracks:[t],id:0,document:{getElementById(){},body:{append(){}},createElement(){return {}}},
+ const ctx={state:{},localStorage:{},tracks:[t],id:0,document:{getElementById(){},body:{append(){}},createElement(){return {}}},
  audio:{volume:0.5},window:{SC:{Widget:true}},SC:{Widget:Object.assign(()=>widget,{Events:{READY:1,PLAY:2,PAUSE:3,PLAY_PROGRESS:4}})},
  pos:{},seek:{style:{setProperty(){}}},draw(){},retryRecording(){ctx.retried=true},
  setTimeout(fn){timeouts.add(fn);return fn},clearTimeout(fn){timeouts.delete(fn)},clearInterval(fn){timeouts.delete(fn)}}
@@ -113,11 +113,14 @@ test('Плеер различает отмену загрузки, запуск 
 
 test('Оригинал YouTube имеет приоритет над автоматической заменой из старой библиотеки',()=>{
  const yt={source:'yt',key:'yt:DY7XljLkjJ4',ref:'DY7XljLkjJ4'}
- const ctx={localStorage:{},tracks:[{...yt,match:{source:'dz',clip:1}},{...yt,match:{source:'sc',manual:true}},{source:'yt',ref:'bad'}]}
+ const ctx={state:{},localStorage:{},tracks:[{...yt,match:{source:'dz',clip:1}},{...yt,match:{source:'sc',manual:true}},{source:'yt',ref:'bad'}]}
  runInNewContext(readFileSync('web/online.js','utf8'),ctx)
  assert.equal(ctx.resolved(0).ref,yt.ref)
  assert.equal(ctx.resolved(1).source,'sc')
  assert.equal(ctx.resolved(2),null)
+ ctx.state.audioOnly=true
+ assert.equal(ctx.resolved(0),null)
+ assert.equal(ctx.resolved(1).source,'sc')
 })
 test('Управление YouTube, окончание записи и отмена устаревших событий',async()=>{
  let events,failures=0,ended=0,seconds=0,playing=false
@@ -178,4 +181,25 @@ test('Рабочая версия сохраняется, неудачная в�
  assert.equal(copy.match.key,'yt:DY7XljLkjJ4')
  runInNewContext("failures.set('yt:DY7XljLkjJ4',Date.now()+10000)",ctx)
  const second={key:'ya:1'};ctx.restoreSuccess(second);assert.equal(second.match,undefined)
+})
+
+test('Поиск сохраняет конкретную загрузку и не смешивает unreleased с оригиналом',()=>{
+ const exact={source:'yt',video:true,ref:'njHVNH3HAyw',key:'yt:njHVNH3HAyw',name:'CUPSIZE - день рождения (unreleased)',artist:'лина лифонова',d:101}
+ const other={...exact,key:'yt:w9-RL7vU0-A',ref:'w9-RL7vU0-A',name:'CUPSIZE - день рождения',artist:'wowmeow'}
+ assert.deepEqual(mergeResults([[other,exact]],'лина лифонова день рождения'),[exact])
+ assert.ok(matchQuality(exact,other)<.86)
+})
+test('Совпадение общего названия не компенсирует другого артиста',()=>{
+ const song={artist:'A',name:'A very very long song name with many more words',d:130}
+ assert.ok(matchQuality(song,{...song,artist:'B'})<.86)
+})
+
+import {packet,activity} from './presence.mjs'
+test('Discord получает трек и обложку только при воспроизведении',()=>{
+ const meta={title:'Музыка',artist:'Исполнитель',cover:'https://example.org/a.jpg',playing:true}
+ const a=activity(meta),frame=packet(1,a)
+ assert.equal(frame.readUInt32LE(4),frame.length-8)
+ assert.equal(JSON.parse(frame.subarray(8)).details,meta.title)
+ assert.equal(a.assets.large_image,meta.cover)
+ assert.equal(activity({...meta,playing:false}),null)
 })

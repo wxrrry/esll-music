@@ -1,5 +1,5 @@
 import {primary,matchQuality} from './web/matching.js'
-const names={ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
+const names={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const clean=s=>String(s||'').replace(/<[^>]*>/g,'').replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi,x=>x[1]==='#'?String.fromCodePoint(parseInt(x.slice(2).replace(/^x/,'0x'))):({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' '})[x]||' ').trim()
 const duration=s=>String(s||'').replace(/PT|S/g,'').replace(/[HM]/g,':').split(':').reduce((n,t)=>n*60+Number(t),0)||0
 function* nodes(x){
@@ -140,19 +140,21 @@ export function mergeResults(groups,q){
  const term=normalize(q),parts=term.split(' ')
  const ranked=groups.flatMap((rows,k)=>rows.map((t,i)=>{
   const title=normalize(t.name||''),artist=normalize(t.artist||'')
-  const hit=parts.filter(w=>(title+' '+artist).includes(w)).length/parts.length
+  const words=new Set((title+' '+artist).split(' '))
+  const hit=parts.filter(w=>words.has(w)||w.length>=4&&[...words].some(x=>x.startsWith(w))).length/parts.length
   const rank=hit*8+(title===term?3:title.startsWith(term)?1.2:0)+(artist===term?1.5:0)+2/(i+1)-i*.06-(t.video?.55:0)
-  return {t,rank,k,i}
+  return {t,rank,k,i,hit}
  }))
- ranked.sort((a,b)=>b.rank-a.rank||a.k-b.k)
+ ranked.sort((a,b)=>b.hit-a.hit||b.rank-a.rank||a.k-b.k)
+ const cutoff=ranked[0]?.hit===1?1:.75
  const items=[],seen=new Set()
- for(const {t} of ranked)if(!seen.has(t.key)){seen.add(t.key);items.push(t)}
+ for(const {t,hit} of ranked)if(hit>=cutoff&&!seen.has(t.key)&&!['BLOCK','SNIP'].includes(t.access)){seen.add(t.key);items.push(t)}
  return items
 }
 export async function search(q,provider='all'){
  if(q.length<2||q.length>180)throw Error('Введите от 2 до 180 символов')
- const keys=['yt','sc','video','ya'].includes(provider)?[provider]:provider==='match'?['yt','sc']:provider==='versions'?['sc','yt','video']:['sc','ya','yt','video']
- const results=await Promise.allSettled(keys.map(k=>cached(k+':q:'+q,()=>k==='ya'?yandex(q):k==='sc'?soundcloud(q):youtube(q,false,k==='video'))))
+ const keys=['yt','sc','video','ya'].includes(provider)?[provider]:provider==='match'?['yt','sc']:provider==='versions'?['sc','yt','video']:['sc','ya','yt','video','au']
+ const results=await Promise.allSettled(keys.map(k=>cached(k+':q:'+q,()=>k==='au'?audius(q):k==='ya'?yandex(q):k==='sc'?soundcloud(q):youtube(q,false,k==='video'))))
  const failed=keys.filter((k,i)=>results[i].status==='rejected').map(k=>names[k])
  const items=mergeResults(results.map(r=>r.value?.items||[]),q)
  const region=results[keys.indexOf('ya')]?.reason?.message==='region'
@@ -170,10 +172,12 @@ export async function api(request){
   if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q))
   if(u.pathname==='/api/search')return Response.json(await search(q,src))
   if(u.pathname==='/api/import')return Response.json(await playlist(q))
-  if(u.pathname==='/api/lyrics'){
+  if(u.pathname==='/api/health')return Response.json(await cached('health',checkServices))
+  if(u.pathname==='/api/lyrics'||u.pathname==='/api/genius'){
    const artist=(u.searchParams.get('artist')||'').slice(0,160)
-   const r=await (await requestLyrics(artist,q)).json()
-   return Response.json({text:r.plainLyrics||'',synced:r.syncedLyrics||'',instrumental:r.instrumental})
+   const t=primary({artist,name:q.slice(0,180),video:u.searchParams.get('video')==='1',d:Number(u.searchParams.get('d'))||0})
+   if(!t.name||!t.artist)throw Error('Не хватает метаданных')
+   return Response.json(await cached(u.pathname+JSON.stringify(t),()=>u.pathname==='/api/lyrics'?songWords(t):genius(t)))
   }
   return new Response(null,{status:404})
  }catch(e){return Response.json({error:e.message==='Invalid URL'?'Проверьте ссылку':e.message},{status:422})}
@@ -252,6 +256,7 @@ export async function versionSearch(q,alternative,extra){
  const queries=Array.from(new Set([q,alternative,extra].map(v=>v?.trim()).filter(v=>v&&v.length>=2&&v.length<=180)))
  if(!queries.length)throw Error('Введите название песни')
  const lookups=queries.map(key=>cached('sc:q:'+key,()=>soundcloud(key)))
+ lookups.push(cached('au:q:'+q,()=>audius(q)))
  lookups.push(cached('dz:q:'+q,()=>deezerSearch(q)),cached('yt:q:'+q,()=>youtube(q)),cached('video:q:'+q,()=>youtube(q,false,true)),cached('ya:q:'+q,()=>yandex(q)))
  const lists=await Promise.allSettled(lookups)
  const items=roundRobin(lists.map(r=>r.value?.items||[]))
@@ -317,18 +322,18 @@ export async function autoResolve(url,engine=async()=>null){
  const get=k=>(url.searchParams.get(k)||'').trim().slice(0,160)
  const t=primary({name:get('q'),artist:get('artist'),d:Number(get('d'))||0,video:get('video')==='1'})
  if(!t.name||!t.artist)return {items:[]}
- const key=JSON.stringify(['full-v3',t.artist,t.name,t.d,get('clips')])
+ const key=JSON.stringify(['full-v4',t.artist,t.name,t.d,get('clips')])
  if(!get('refresh')){
   const hit=await engine({key})
   if(hit)return hit
  }
  const q=(t.artist+' '+t.name).slice(0,180)
- const [sc,music,video,dz]=await Promise.allSettled([
+ const [sc,music,video,dz,au]=await Promise.allSettled([
   cached('sc:q:'+q,()=>soundcloud(q)),cached('yt:q:'+q,()=>youtube(q)),
   cached('video:q:'+q,()=>youtube(q,false,true)),
-  get('clips')==='1'?cached('dz:q:'+q,()=>deezerSearch(q)):Promise.resolve({items:[]})
+  get('clips')==='1'?cached('dz:q:'+q,()=>deezerSearch(q)):Promise.resolve({items:[]}),cached('au:q:'+q,()=>audius(q))
  ])
- if(!sc.value&&!music.value&&!video.value&&!dz.value?.items?.length)return {items:[],offline:true}
+ if(!sc.value&&!music.value&&!video.value&&!au.value&&!dz.value?.items?.length)return {items:[],offline:true}
  const ranked=pool=>pool.map(x=>({...x,rank:matchQuality(t,x)})).sort((a,b)=>b.rank-a.rank)
  const records=await Promise.all(ranked(sc.value?.items||[]).slice(0,3).map(async x=>{
   const meta=await trackDetail(x.ref).catch(()=>null)
@@ -342,12 +347,65 @@ export async function autoResolve(url,engine=async()=>null){
   }).catch(()=>true)
   return ok?x:null
  }))
- const items=ranked([...records,...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
+ const items=ranked([...records,...(au.value?.items||[]),...checked.filter(Boolean),...(dz.value?.items||[]).filter(x=>x.clip)])
  .filter(x=>x.rank>=.86&&x.access!=='BLOCK'&&(get('clips')==='1'||x.access!=='SNIP'))
  items.sort((a,b)=>recordPriority(b)-recordPriority(a))
  return (sc.value&&music.value&&video.value&&dz.value&&await engine({key,items}))||{items}
 }
 export function recordPriority(x){
- const bonus=x.source==='dz'?0:x.access==='SNIP'?1:x.source==='yt'?(x.video?2:3):['ALLOW','MONETIZE'].includes(x.access)?5:4
+ const bonus=x.source==='au'?4.5:x.source==='dz'?0:x.access==='SNIP'?1:x.source==='yt'?(x.video?2:3):['ALLOW','MONETIZE'].includes(x.access)?5:4
  return x.rank+bonus
+}
+
+async function audius(q){
+ const r=await fetch('https://api.audius.co/v1/tracks/search?'+new URLSearchParams({query:q,limit:'12',app_name:'esll-music'}),{signal:AbortSignal.timeout(4200)})
+ if(!r.ok)throw Error('Audius недоступен')
+ const list=(await r.json()).data||[]
+ return {items:list.filter(t=>t.is_streamable&&!t.is_stream_gated&&!t.is_delete&&!t.is_unlisted&&/^[a-zA-Z0-9_-]+$/.test(t.id)&&t.user?.name&&t.title).map(t=>({
+ source:'au',key:'au:'+t.id,ref:t.id,artist:t.user.name,name:t.title,d:t.duration,cover:t.artwork?.['480x480'],link:'https://audius.co'+t.permalink
+ }))}
+}
+
+async function jsonTimed(url,ms=4000,headers={}){
+ const r=await fetch(url,{headers,signal:AbortSignal.timeout(ms)})
+ if(!r.ok)throw Error(String(r.status))
+ return r.json()
+}
+async function songWords(t){
+ const artist=t.artist,name=t.name,term=artist+' '+name
+ const params=new URLSearchParams({artist_name:artist,track_name:name})
+ const lrc=async()=>{
+  let found=await jsonTimed('https://lrclib.net/api/get?'+params,2700).catch(()=>null)
+  if(found&&matchQuality(t,{name:found.trackName,artist:found.artistName,d:found.duration})<.86)found=null
+  if(!found||(!found.syncedLyrics&&!found.instrumental)){
+   const all=await jsonTimed('https://lrclib.net/api/search?'+params,2900).catch(()=>[])
+   const valid=all.filter(x=>matchQuality(t,{name:x.trackName,artist:x.artistName,d:x.duration})>=.86)
+   found=valid.find(x=>x.syncedLyrics)||found||valid[0]
+  }
+  if(!found||(!found.instrumental&&!found.syncedLyrics&&!found.plainLyrics))throw Error()
+  return {source:'LRCLIB',text:found.plainLyrics||'',synced:found.syncedLyrics||'',instrumental:found.instrumental}
+ }
+ try{return await lrc()}catch{}
+ const alt=await jsonTimed('https://api.lyrics.ovh/v1/'+encodeURIComponent(artist)+'/'+encodeURIComponent(name)).catch(()=>null)
+ return alt?.lyrics?{source:'Lyrics.ovh',text:alt.lyrics}:{source:'Текст не найден'}
+}
+async function genius(t){
+ const q=new URLSearchParams({q:t.artist+' '+t.name})
+ const key=typeof process!=='undefined'&&process.env?.GENIUS_ACCESS_TOKEN
+ const r=await jsonTimed((key?'https://api.genius.com/search?':'https://genius.com/api/search/song?')+q,3500,key?{Authorization:'Bearer '+key}:{}).catch(()=>null)
+ const hits=r?.response?.hits||r?.response?.sections?.flatMap(s=>s.hits)||[]
+ const song=hits.map(h=>h.result).find(x=>x?.title&&x.primary_artist?.name&&/^https:\/\/genius\.com\/[\w-]+-lyrics$/i.test(x.url)&&matchQuality(t,{artist:x.primary_artist.name,name:x.title})>=.86)
+ return {url:song?.url||'https://genius.com/search?'+q,direct:!!song}
+}
+async function checkServices(){
+ const hosts={'YouTube Music':'music.youtube.com','YouTube':'www.youtube-nocookie.com','SoundCloud':'soundcloud.com','SoundCloud Player':'w.soundcloud.com/player/api.js','Яндекс Музыка':'api.music.yandex.net/search?text=music&type=track&page=0','Audius':'api.audius.co/v1/tracks/search?query=music&limit=1','Deezer':'api.deezer.com/track/3135556','Spotify':'open.spotify.com','Apple Music':'music.apple.com','iTunes':'itunes.apple.com/search?term=music&limit=1','LRCLIB':'lrclib.net','Lyrics.ovh':'api.lyrics.ovh','Genius':'genius.com'}
+ const failed=[]
+ await Promise.all(Object.entries(hosts).map(async([name,path])=>{
+  try{
+   const r=await fetch('https://'+path,{signal:AbortSignal.timeout(4500)})
+   await r.body?.cancel()
+   if(!r.ok&&![404,405].includes(r.status))failed.push(name)
+  }catch{failed.push(name)}
+ }))
+ return {failed}
 }

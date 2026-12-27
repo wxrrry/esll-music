@@ -30,9 +30,10 @@ function heart(i){return btn('heart',state.fav.includes(i)?'Убрать из и
 function like(i){if(i<0)return;state.fav=state.fav.includes(i)?state.fav.filter(x=>x!==i):[i,...state.fav];save();draw();scheduleWave()}
 function rows(ids){shown=ids;return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'}
 function draw(){
+ document.body.classList.toggle('expanded',page==='words')
 renderAvatar()
 
-side.innerHTML='<button class="brand" title="esll//music" onclick="go(&quot;home&quot;)">//</button>'+nav('home')+btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))+btn('search','Поиск','findTracks()','nav')+btn('library','Плейлисты','library()','nav')+btn('settings','Настройки','settings()','nav')+btn('list-music','Очередь','go(&quot;queue&quot;)','nav')+'<div class="line"></div>'+nav('fav')+nav('recent')+nav('local')+state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+art(i)+'</button>').join('')+btn('plus','Создать плейлист','createList()','nav')
+side.innerHTML='<button class="brand" title="esll//music" onclick="go(&quot;home&quot;)">esll<em>//</em></button>'+nav('home')+btn('user-round','Профиль','profile()','nav '+(page==='profile'?'active':''))+btn('search','Поиск','findTracks()','nav')+btn('library','Плейлисты','library()','nav')+btn('settings','Настройки','settings()','nav')+btn('list-music','Очередь','go(&quot;queue&quot;)','nav')+'<div class="line"></div>'+nav('fav')+nav('recent')+nav('local')+state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+art(i)+'</button>').join('')+btn('plus','Создать плейлист','createList()','nav')
 let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist()
 else if(page==='home')renderHome()
@@ -46,11 +47,12 @@ view.innerHTML='<div class="title"><h2>'+esc(list?list[0]:pages[page][1])+'</h2>
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)
 buttons.innerHTML=btn('shuffle','Перемешать','shuffle=!shuffle;draw()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn('repeat-1','Повтор трека','repeat=!repeat;draw()',repeat?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
-refreshMedia();if(pop.open&&mode==='big')expand()
+refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 icons()}
 function shiftCards(d){offset=(offset+d+waveIds.length)%waveIds.length;draw()}
 function selectTrack(i){start(i,shown)}
-function start(i,ids,w=false,retry=false,automatic=false){
+function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
+ if(!retry)exactSelection=fromSearch?i:-1
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
  if(!retry){attempts=new Set();youtubeBackup=null}
@@ -60,7 +62,8 @@ function start(i,ids,w=false,retry=false,automatic=false){
  queue=[...new Set(ids.includes(i)?ids:[i,...ids])]
  mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
- if(!retry&&track.source&&!track.match?.manual){
+ if(!retry&&fromSearch&&playable(track))delete track.match
+ if(!retry&&track.source&&!track.match?.manual&&!(fromSearch&&playable(track))){
   activeFile=localVersion(track)
   if(activeFile){
    starting=false;loadedAudio=i
@@ -70,8 +73,8 @@ function start(i,ids,w=false,retry=false,automatic=false){
   restoreSuccess(track)
  }
  const t=resolved(i)
- if(track.source&&(!t||(!retry&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
-    (isFragment(t)&&(state.noClips||mix))||failedRecently(t.key)))return resolveBeforePlay(i,queue,w)
+ if(track.source&&(!t||(!retry&&!fromSearch&&!t.manual&&!t.confirmed&&(isFragment(t)||youtubeTrack(t)))||
+    (isFragment(t)&&(state.noClips||mix))||(!fromSearch&&failedRecently(t.key))))return resolveBeforePlay(i,queue,w)
  if(tracks[i].source){
   attempts.add(t.key)
   if(isFragment(t))notice('Доступен фрагмент · '+provider(t))

@@ -4,6 +4,7 @@ let runningArt=0,artTimer
 function artKey(t){return t.key||'file:'+t.artist+':'+t.name}
 function eligible(url){
  if(!url||badImages.has(url))return false
+ if(/^https:\/\/[\w.-]+\/content\/[\w-]+\/480x480\.jpg$/.test(url))return true
  if(url.startsWith('blob:'))return true
  return /^https:\/\/(?:i\.ytimg\.com|i\d+\.sndcdn\.com|avatars(?:\.mds)?\.yandex\.net|[\w-]+\.dzcdn\.net|[\w-]+\.mzstatic\.com|[\w-]+\.spotifycdn\.com|i\.scdn\.co|image\.spotifycdn\.com|[\w-]+\.yandex\.net)\//.test(url)
 }
@@ -18,6 +19,8 @@ function trackArt(t,i){
  return '<span class="art badge neutral"'+data+'>'+ic('disc-3')+'</span>'
 }
 function updateArt(i){
+ const bg=document.querySelector('.atmosphere')
+ if(bg&&i===id&&artUrl(tracks[i]))bg.style.backgroundImage='url('+JSON.stringify(artUrl(tracks[i]))+')'
  const t=tracks[i];if(!t)return
  document.querySelectorAll('[data-cover="'+i+'"]').forEach(el=>{
  if(el.getAttribute('src')===artUrl(t))return

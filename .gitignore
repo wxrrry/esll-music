@@ -7,3 +7,6 @@ desktop/gen/
 .env
 .env.*
 *.sqlite*
+
+.package/
+artifacts/

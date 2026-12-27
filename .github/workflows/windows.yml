@@ -1,0 +1,35 @@
+name: Windows installer
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: node --test test.mjs
+      - run: cargo test --locked --manifest-path desktop/Cargo.toml
+      - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Create portable ZIP and setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          ./scripts/package.ps1 -Compiler $iscc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esll-music-windows
+          path: |
+            artifacts/*.exe
+            artifacts/*.zip
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error

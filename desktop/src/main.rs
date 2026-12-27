@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows,feature="desktop"),windows_subsystem="windows")]
+#[cfg(all(windows,feature="desktop"))]
+mod media;
 use std::{io::{BufRead,BufReader,Read},process::{Child,Command,Stdio},time::{SystemTime,UNIX_EPOCH}};
 use rusqlite::{Connection,params,OptionalExtension};
 use serde_json::{Value,json};
@@ -12,6 +14,7 @@ fn priority(x:&Value)->Option<f64>{
         ("yt",_) if x["video"]==true=>2.,
         ("yt",_)=>3.,
         ("sc",Some("SNIP"))=>1.,
+        ("au",_)=>4.5,
         ("sc",_)=>4.,
         ("dz",_) if x["clip"].is_number()=>0.,
         _=>return None,
@@ -43,7 +46,7 @@ impl Drop for Catalog{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait()
 fn main(){
     let dir=std::env::current_exe().unwrap().parent().unwrap().to_owned();
     if dir.join("local.mjs").exists(){std::env::set_current_dir(dir).unwrap()}
-    else if !std::path::Path::new("local.mjs").exists(){std::env::set_current_dir(env!("CARGO_MANIFEST_DIR").to_owned()+"/..").unwrap()}
+    else if !std::path::Path::new("local.mjs").exists(){std::env::set_current_dir(dir.join("../../..")).unwrap()}
     std::fs::create_dir_all("private-data").unwrap();
     let db=database("private-data/matches.sqlite").unwrap();
     let server=Server::http("127.0.0.1:0").unwrap();
@@ -53,15 +56,21 @@ fn main(){
     let token=format!("{:x}{:x}",secret.hash_one(0),secret.hash_one(1));
     let mut cmd=Command::new(if std::path::Path::new("node.exe").exists(){"./node.exe"}else{"node"});
     #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
-    let port=if cfg!(feature="desktop"){"5197"}else{"5195"};
-    let mut child=Catalog(cmd.arg("local.mjs").env("PORT",port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
+    let port=std::env::var("ESLL_PORT").ok().and_then(|v|v.parse::<u16>().ok()).filter(|p|*p>1024)
+        .unwrap_or(if cfg!(feature="desktop"){5197}else{5195}).to_string();
+    let mut child=Catalog(cmd.arg("local.mjs").env("PORT",&port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
     std::thread::spawn(move||{
         for mut req in server.incoming_requests(){
-            if req.url()!="/resolve" || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
+            if !matches!(req.url(),"/resolve"|"/media") || !req.headers().iter().any(|h|h.field.equiv("X-Engine")&&h.value.as_str()==token){
                 let _=req.respond(Response::empty(403));continue
             }
             let mut data=String::new();
             let _=req.as_reader().take(262144).read_to_string(&mut data);
+            if req.url()=="/media" {
+                #[cfg(all(windows,feature="desktop"))]
+                if let Ok(v)=serde_json::from_str(&data){let _=media::update(&v);}
+                let _=req.respond(Response::empty(204));continue
+            }
             let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
             let response=serde_json::from_str(&data).ok().and_then(|v|lookup(&db,v,now).ok()).unwrap_or(Value::Null);
             let _=req.respond(Response::from_string(response.to_string()));
@@ -73,8 +82,10 @@ fn main(){
     println!("{url}");
     #[cfg(feature="desktop")]
     tauri::Builder::default().setup(move|app|{
-        tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
+        let window=tauri::WebviewWindowBuilder::new(app,"main",tauri::WebviewUrl::External(url.trim().parse()?))
             .title("esll//music").inner_size(1180.,790.).min_inner_size(720.,540.).build()?;
+        #[cfg(windows)]
+        if let Err(e)=media::install(window){eprintln!("Windows media controls: {e}");}
         Ok(())
     }).run(tauri::generate_context!()).expect("WebView2");
     #[cfg(not(feature="desktop"))]

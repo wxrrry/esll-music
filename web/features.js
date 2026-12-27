@@ -2,17 +2,10 @@ let previousPage='home',wordId=-1,lines=[],wordJob=0,activeLine=-1,menuQueue=[],
 function initFeatures(){
  applyAppearance()
  document.body.classList.toggle('compact',!!state.compact)
- if('mediaSession' in navigator){
-  const handlers={nexttrack:()=>step(1),previoustrack:()=>step(-1),play:()=>{if(!isPlaying())toggle()},pause:()=>{if(isPlaying())toggle()},seekto:e=>jump(e.seekTime)}
-  for(const [name,fn] of Object.entries(handlers))try{navigator.mediaSession.setActionHandler(name,fn)}catch{}
- }
+ registerTransport()
 }
 function refreshMedia(){
- if(id<0)return; if(lastTrack!==id&&'mediaSession' in navigator){
-  lastTrack=id
-  try{navigator.mediaSession.metadata=new MediaMetadata({title:tracks[id].name,artist:tracks[id].artist,album:tracks[id].album||sourceLabel(id)})}catch{}
- }
- if(page==='words'&&wordId!==id)lyrics(id)
+ if(id>=0&&page==='words'&&wordId!==id)lyrics(id)
 }
 function shortcuts(e){
  if(pop.open)return
@@ -80,10 +73,18 @@ function renderArtist(){
  const albums=[...new Map(artistTracks.filter(i=>tracks[i].albumRef).map(i=>[tracks[i].albumRef,i])).values()]
  view.innerHTML='<div class="title"><h2>'+esc(artistName)+'</h2>'+btn('play','Слушать','selectTrack(shown[0])','round')+'</div><div class="chips">'+albums.map(i=>'<button onclick="openAlbum('+i+')">'+ic('disc')+esc(tracks[i].album||tracks[i].name)+'</button>').join('')+'</div><p>'+esc(artistStatus)+'</p>'+rows(artistTracks)
 }
-let wordsHtml=''
+let wordsHtml='',wordSource='',geniusUrl='',directGenius=false
 function renderWords(){
- view.innerHTML='<div class="title"><h2>Сейчас играет</h2>'+btn('file-text','Открыть текст','loadWordsFile()','dot')+btn('settings','Вид текста','textSettings()','dot')+btn('x','Вернуться','go(previousPage)','dot')+'</div><div class="listening"><div>'+art(id)+info(id)+'<div class="actions">'+heart(id)+btn('ellipsis','Управление треком','options(id)')+'</div></div><div id="words">'+wordsHtml+'</div></div>'
+ const t=tracks[id]
+ if(!t)return
+ const ver=resolved(id)
+ const audioSource=activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
+ const empty=!lines.length&&(!wordsHtml.includes('class="lyrics"')||/Текст не найден|Инструментальная композиция/.test(wordsHtml))
+ view.innerHTML='<div class="atmosphere"></div><div class="nowBar">'+btn('chevron-down','Вернуться','go(previousPage)','dot')+'<div class="credits"><span>'+ic('music-2')+esc(audioSource)+'</span><span>'+ic('file-text')+esc(wordSource)+'</span><a id="geniusLink" target="_blank" rel="noopener noreferrer" href="'+esc(geniusUrl)+'">'+(directGenius?'Genius ↗':'Поиск Genius ↗')+'</a></div>'+btn('file-text','Открыть текст','loadWordsFile()','dot')+btn('settings','Вид текста','textSettings()','dot')+'</div><div class="listening '+(empty?'instrumental':'')+'"><div class="sleeve">'+art(id)+'<div class="trackCaption">'+info(id)+heart(id)+btn('ellipsis','Управление треком','options(id)')+'</div></div><div id="words">'+wordsHtml+'</div></div>'
+ const url=artUrl(t)
+ if(url)view.querySelector('.atmosphere').style.backgroundImage='url('+JSON.stringify(url)+')'
  activeLine=-1
+ if(lines.length)syncWords((Number(seek.value)||0)*(t.d||0)/1000)
 }
 function jump(t){
  if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
@@ -102,17 +103,25 @@ function syncWords(seconds){
 }
 async function lyrics(i){
  if(i!==id){pop.close();await start(i,menuQueue.length?menuQueue:[i]);if(id!==i)return}
- const token=++wordJob,t=tracks[id];wordId=id;lines=[];wordsHtml='<p>Ищем текст песни…</p>'
+ const token=++wordJob,t=tracks[id];wordId=id;lines=[];wordSource='Ищем текст';directGenius=false
+ const params={artist:t.artist,q:t.name,video:+!!t.video,d:t.d||0}
+ geniusUrl='https://genius.com/search?'+new URLSearchParams({q:t.artist+' '+t.name})
+ wordsHtml='<p>Ищем текст песни…</p>'
  if(page!=='words')previousPage=page
  go('words')
- if(!t.source){wordsHtml='<p>Выберите файл .lrc или .txt с текстом песни.</p>';draw();return}
+ if(!t.source&&state.disableFileCovers){wordSource='Локальный текст';wordsHtml='<p>Выберите файл .lrc или .txt с текстом песни.</p>';draw();return}
  try{
- const r=await callApi('lyrics',{artist:t.artist,q:t.name})
+ callApi('genius',params).then(g=>{
+  if(token!==wordJob||id!==i||!g.direct)return
+  geniusUrl=g.url;directGenius=true
+  const a=document.getElementById('geniusLink');if(a){a.href=g.url;a.textContent='Genius ↗'}
+ }).catch(()=>{})
+ const r=await callApi('lyrics',params)
  if(token!==wordJob||page!=='words'||id!==wordId)return
  lines=Array.from((r.synced||'').matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]\s*([^\r\n[]+)/g),m=>({at:Number(m[1])*60+Number(m[2]),text:m[3].trim()})).filter(l=>l.text)
  wordsHtml=lines.length?lines.map(l=>'<button onclick="jump('+l.at+')">'+esc(l.text)+'</button>').join(''):'<p class="lyrics">'+esc(r.text||(r.instrumental?'Инструментальная композиция':'Текст не найден'))+'</p>'
- wordsHtml+='<small>LRCLIB</small>'
- }catch{if(token!==wordJob)return;wordsHtml='<p>Текст недоступен</p>'}
+ wordSource=r.source||'Текст не найден'
+ }catch{if(token!==wordJob)return;wordSource='Текст недоступен';wordsHtml='<p>Текст недоступен</p>'}
  if(page==='words')draw()
 }
 function setAccent(value){state.accent=value;save();applyAppearance();draw()}

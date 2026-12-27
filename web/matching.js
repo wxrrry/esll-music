@@ -14,9 +14,10 @@ export function matchQuality(t,x){
  const title=similarity(base.name,other.name)
  const common=similarity(base.artist+' '+base.name,other.name+' '+other.artist)
  let value=Math.max(a,.87*common)
- const alt=['remix','demo','live','slowed','cover','sped','instrumental','acoustic','karaoke','nightcore','edit','караоке','ремикс','кавер']
+ if(similarity(base.artist,other.artist)<.65||title<.7)value=Math.min(value,.66)
+ const alt=['unreleased','leak','reverb','ускоренная','минус','замедленная','remix','demo','live','slowed','cover','sped','instrumental','acoustic','karaoke','nightcore','edit','караоке','ремикс','кавер']
  if(alt.some(k=>tokens(base.name).has(k)!==tokens(other.name).has(k)))value=Math.min(value,.63)
- if(base.d&&other.d&&Math.abs(base.d-other.d)>Math.max(14,.1*base.d))value=Math.min(value,.69)
+ if(base.d&&other.d&&Math.abs(base.d-other.d)>Math.max(7,.05*base.d))value=Math.min(value,.69)
  if(title===0&&common<.45)value=0
  return Math.max(0,Math.min(1,value))
 }
