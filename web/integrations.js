@@ -134,6 +134,7 @@ async function checkUpdates(force=false){
 }
 async function installUpdate(){
  if(!updateInfo||updateBusy)return
+ if(!updateInfo.digest||!updateInfo.downloadUrl)return window.open(updateInfo.releaseUrl,'_blank','noopener,noreferrer')
  updateBusy=true;renderUpdateBanner()
  try{
   const r=await fetch('/api/update/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:updateInfo.latest})})
@@ -157,7 +158,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'2.1.0'
+ const ver=updateInfo?.current||'2.2.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
@@ -165,7 +166,7 @@ function updateSettings(){
   ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновиться до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
   :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
  const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
- return sources+settingRow('Обновления · v'+esc(ver),desc,action)
+ return sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)
 }
 
 async function diagnose(){
@@ -204,3 +205,16 @@ document.addEventListener('click',e=>{
   .then(r=>r.json()).then(d=>{if(!d.ok)window.open(a.href,'_blank','noopener,noreferrer')})
   .catch(()=>window.open(a.href,'_blank','noopener,noreferrer'))
 })
+
+function healthEvent(kind){
+ const labels={wave:'Подбор недоступен',stream:'Прерывание потока',resolve:'Не найдена аудиоверсия',network:'Соединение прервано',pair:'Переподключение устройств',storage:'Ошибка сохранения'}
+ if(!labels[kind]||typeof studioRead!=='function')return
+ const list=studioRead('health',[])
+ const entry={at:Date.now(),label:labels[kind]}
+ studioStore('health',[entry,...(Array.isArray(list)?list:[])].slice(0,40))
+}
+function openHealth(){
+ const list=studioRead('health',[])
+ const history=Array.isArray(list)?list.map(e=>'<p>'+esc(new Date(e.at).toLocaleString('ru'))+' · '+esc(e.label)+'</p>').join(''):''
+ modal('Диагностика','<div class="chips"><button onclick="diagnose();pop.close()">Проверить сервисы</button><button onclick="studioStore(&quot;health&quot;,[]);openHealth()">Очистить журнал</button></div>'+(history||'<p>Сбоев пока нет.</p>'))
+}

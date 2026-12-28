@@ -22,11 +22,15 @@ async function callApi(route,params,signal=AbortSignal.timeout(32000)){
 }
 function remember(t){
  const old=tracks.findIndex(x=>x.key===t.key)
- if(old!==-1){const orig=tracks[old];if(t.ref&&!orig.ref)orig.ref=t.ref;if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.bpm)orig.bpm=t.bpm;if(t.source==='dz'&&'clip' in t)orig.clip=t.clip;if(t.plays)orig.plays=t.plays;return old}
+ if(old!==-1){const orig=tracks[old];if(t.ref&&!orig.ref)orig.ref=t.ref;if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.bpm)orig.bpm=t.bpm;if(t.reason){orig.reason=t.reason;orig.basedOn=t.basedOn;orig.basedArtist=t.basedArtist}if(t.source==='dz'&&'clip' in t)orig.clip=t.clip;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
 let exactSelection=-1,foundArtists=[]
-let historyItems=JSON.parse(localStorage.esllHistory||'[]'),resultIds=[],focusIndex=-1,yaMissing=false,regionBlock=false
+function readSearchHistory(){
+ try{const items=JSON.parse(localStorage.esllHistory||'[]');if(Array.isArray(items))return items.filter(item=>item&&typeof item.q==='string').slice(0,20)}catch{}
+ return []
+}
+let historyItems=readSearchHistory(),resultIds=[],focusIndex=-1,yaMissing=false,regionBlock=false
 function storeHistory(){
  localStorage.esllHistory=JSON.stringify(historyItems.filter(h=>h.file==null).slice(0,20))
 }
@@ -218,7 +222,8 @@ function commitList(){
 }
 function listTools(ids){
  const missing=ids.filter(i=>tracks[i].source&&!resolved(i))
- return missing.length?'<div class="chips"><button class="selected" onclick="batchMatch()">Повторить поиск · '+missing.length+'</button><span>Другую запись можно выбрать в меню трека</span></div>':''
+ const radio=ids.length?'<div class="chips"><button onclick="station(state.lists[page].slice(1))">Волна по плейлисту</button></div>':''
+ return radio+(missing.length?'<div class="chips"><button class="selected" onclick="batchMatch()">Повторить поиск · '+missing.length+'</button><span>Другую запись можно выбрать в меню трека</span></div>':'')
 }
 let versionQuery='',versionJob=0
 function accessLabel(t){
@@ -346,6 +351,10 @@ function onlineState(value){
  if(remotePlaying===value)return
  remotePlaying=value
  if(typeof partyChanged==='function'){if(value)partyStarted();else partyChanged()}
+ if(value&&typeof pendingResumeTime!=='undefined'&&pendingResumeTime>0&&remote){
+  const at=pendingResumeTime;pendingResumeTime=0
+  if(at<(tracks[id]?.d||86400)-2)jump(at)
+ }
  if(value){rememberSuccess(id);if(typeof saveResume==='function')saveResume(true);starting=false;playNote.hidden=true;prepareNext();
  recordListen()
  }

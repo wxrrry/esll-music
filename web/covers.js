@@ -1,4 +1,7 @@
-const artworkCache=new Map(JSON.parse(localStorage.esllArtwork||'[]'))
+function readArtwork(){
+ try{return new Map(JSON.parse(localStorage.esllArtwork||'[]').slice(-400))}catch{return new Map()}
+}
+const artworkCache=readArtwork()
 const requestedArt=new Set(),waitingArt=new Map(),badImages=new Set()
 let runningArt=0,artTimer
 function artKey(t){return t.key||'file:'+t.artist+':'+t.name}
@@ -12,9 +15,48 @@ function artUrl(t){
  if(!t)return ''
  return [t.cover,artworkCache.get(artKey(t)),t.match?.cover].find(eligible)||''
 }
-function trackArt(t,i){
+function largeArtwork(url){
+ if(!eligible(url)||!url.startsWith('https://'))return []
+ const host=new URL(url).hostname
+ const options=[]
+ if(/\.yandex\.net$/.test(host)){
+  for(const size of ['orig','1000x1000','600x600'])options.push(url.replace(/\/\d+x\d+(?=[/?#]|$)/,'/'+size))
+ }else if(/\.dzcdn\.net$/.test(host)){
+  options.push(url.replace(/\/\d+x\d+(?:-[^/?]+)?\.jpg/,'/1000x1000-000000-80-0-0.jpg'))
+ }else if(/\.mzstatic\.com$/.test(host)){
+  options.push(url.replace(/\/\d+x\d+bb\./,'/1200x1200bb.'))
+ }else if(/\.sndcdn\.com$/.test(host)){
+  for(const size of ['t1080x1080','t500x500'])options.push(url.replace(/-(?:large|t\d+x\d+|crop|small)\./,'-'+size+'.'))
+ }else if(host==='i.ytimg.com'){
+  options.push(url.replace(/\/(?:hq|mq|sd)?default\.jpg/,'/maxresdefault.jpg'))
+ }else if(host==='i.scdn.co'){
+  options.push(url.replace(/ab67616d0000(?:1e02|0488)/,'ab67616d0000b273'))
+ }
+ return [...new Set(options.filter(candidate=>candidate!==url&&eligible(candidate)))]
+}
+const largeResults=new Map()
+async function sharpenCover(el){
+ const src=el.getAttribute('src')
+ if(!src||el.dataset.upgrading)return
+ el.dataset.upgrading='true'
+ const known=largeResults.get(src)
+ for(const url of known?[known]:largeArtwork(src)){
+  const img=new Image()
+  img.referrerPolicy='no-referrer'
+  img.src=url
+  try{await img.decode()}catch{continue}
+  if(!el.isConnected||el.getAttribute('src')!==src)return
+  if(img.naturalWidth<Math.max(420,el.naturalWidth)||img.naturalHeight<Math.max(360,el.naturalHeight))continue
+  if(largeResults.size>=60)largeResults.delete(largeResults.keys().next().value)
+  largeResults.set(src,url)
+  el.dataset.preview=src
+  el.src=url
+  return
+ }
+}
+function trackArt(t,i,large=false){
  const url=artUrl(t)
- const data=Number.isInteger(i)?' data-cover="'+i+'"':''
+ const data=(Number.isInteger(i)?' data-cover="'+i+'"':'')+(large?' data-large="true"':'')
  if(url)return '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="art" '+data+' src="'+esc(url)+'">'
  return '<span class="art badge neutral"'+data+'>'+ic('disc-3')+'</span>'
 }
@@ -29,11 +71,12 @@ function updateArt(i){
  }
  const t=tracks[i];if(!t)return
  document.querySelectorAll('[data-cover="'+i+'"]').forEach(el=>{
- if(el.getAttribute('src')===artUrl(t))return
- el.outerHTML=trackArt(t,i)
+ if((el.dataset.preview||el.getAttribute('src'))===artUrl(t))return
+ el.outerHTML=trackArt(t,i,!!el.dataset.large)
  })
 }
 function observeCover(el){
+ if(el.matches('img[data-large]'))sharpenCover(el)
  if(el.matches('span[data-cover]'))artObserver.observe(el)
 }
 const artObserver=new IntersectionObserver(entries=>{
@@ -48,7 +91,7 @@ const artObserver=new IntersectionObserver(entries=>{
 new MutationObserver(changes=>{
  for(const change of changes){
   for(const node of change.addedNodes)if(node.nodeType===1){
-   observeCover(node);node.querySelectorAll('span[data-cover]').forEach(observeCover)
+   observeCover(node);node.querySelectorAll('span[data-cover],img[data-large]').forEach(observeCover)
   }
   for(const node of change.removedNodes)if(node.nodeType===1){
    artObserver.unobserve(node);node.querySelectorAll('span[data-cover]').forEach(el=>artObserver.unobserve(el))
@@ -59,6 +102,11 @@ document.addEventListener('error',e=>{
  const el=e.target
  if(el.tagName!=='IMG'||!el.hasAttribute('data-cover'))return
  const i=+el.dataset.cover,t=tracks[i]
+ if(el.dataset.preview){
+  largeResults.delete(el.dataset.preview)
+  el.src=el.dataset.preview;delete el.dataset.preview;return
+ }
+ if(badImages.size>=400)badImages.delete(badImages.values().next().value)
  badImages.add(el.src);if(t){t.skipArt=new URL(el.src).hostname;updateArt(i)}
 },true)
 async function processArt(){
@@ -69,6 +117,7 @@ async function processArt(){
   if(!t||artUrl(t)||!document.querySelector('[data-cover="'+i+'"]'))continue
   const hash=artKey(t)+'|'+(t.skipArt||'')
   if(requestedArt.has(hash))continue
+  if(requestedArt.size>=800)requestedArt.delete(requestedArt.values().next().value)
   requestedArt.add(hash);runningArt++
   const params={q:t.name,artist:t.artist==='Локальный файл'?'':t.artist,key:t.key||'',skip:t.skipArt||''}
   callApi('cover',params).then(meta=>{
@@ -77,6 +126,7 @@ async function processArt(){
    if(meta.d&&!t.d)t.d=meta.d
    if(meta.access)t.access=meta.access
    if(t.key)artworkCache.set(artKey(t),meta.cover)
+   while(artworkCache.size>400)artworkCache.delete(artworkCache.keys().next().value)
    updateArt(i)
    clearTimeout(artTimer);artTimer=setTimeout(()=>{
     try{localStorage.esllArtwork=JSON.stringify([...artworkCache].slice(-400))}catch{}
@@ -132,7 +182,7 @@ function importFiles(files){
  for(const f of files){
   const url=URL.createObjectURL(f),a=new Audio(url),title=f.name.replace(/\.[^.]+$/,'')
   const parts=title.split(/\s+[-–—]\s+/)
-  const tr={fxKey:JSON.stringify([f.name,f.size,f.lastModified]),name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
+  const tr={size:f.size,mime:f.type,fxKey:JSON.stringify([f.name,f.size,f.lastModified]),name:parts.length>1?parts.slice(1).join(' - '):title,artist:parts.length>1?parts[0]:'Локальный файл',url,d:0,reading:true}
   const i=tracks.push(tr)-1
   a.onloadedmetadata=()=>{if(Number.isFinite(a.duration)&&a.duration>0)tr.d=a.duration;draw()}
   const finish=tags=>{

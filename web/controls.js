@@ -1,4 +1,4 @@
-let meterTrack=-1,peaks=[],beatTimes=[],lastPulse=0,baseLevel=0,mini=false,themeTrack='',lyricsJob=0
+let meterTrack=-1,beatTimes=[],lastPulse=0,baseLevel=0,mini=false,themeTrack='',lyricsJob=0
 function studioPanel(){
  const bpm=tempoMap[tracks[id]?.key]
  const row=(icon,title,action)=>'<button type="button" class="studioAction" onclick="'+action+'"><span>'+ic(icon)+'</span><b>'+title+'</b>'+ic('chevron-right','studioArrow')+'</button>'
@@ -27,11 +27,11 @@ function selectBanner(button){
  save();draw();publishMyProfileCard(true)
 }
 function customStudio(){
- const opts=[['onlineStatus','Показывать статус в профиле',false],['adaptive','Цвета обложки',true],['motionArt','Движение обложки',true],['showPeaks','Аудиоволна на перемотке',true],['homeMix','Ваши миксы',true],['homeRelease','Новинки',true],['homeMood','Жанры',true],['homeAlbums','Альбомы',true],['homeRecent','История',true]]
+ const opts=[['onlineStatus','Показывать статус в профиле',false],['adaptive','Цвета обложки',true],['motionArt','Движение обложки',true],['homeMix','Ваши миксы',true],['homeRelease','Новинки',true],['homeMood','Жанры',true],['homeAlbums','Альбомы',true],['homeRecent','История',true]]
  const toggles=rows=>'<div class="studioGroup">'+rows.map(([k,label,def])=>'<label class="studioOption"><span>'+label+'</span><input type="checkbox" role="switch" data-key="'+k+'" '+((state[k]??def)?'checked':'')+' onchange="state[this.dataset.key]=this.checked;themeTrack=String(Math.random());save();if(this.dataset.key===&quot;onlineStatus&quot;)publishMyProfileCard(true);draw()"></label>').join('')+'</div>'
  const colors=[['#cb244b','Малиновый'],['#7850ed','Фиолетовый'],['#0b9187','Бирюзовый'],['#c85311','Оранжевый'],['#2456bf','Синий']]
  const palette=colors.map(([c,title])=>'<button type="button" title="'+title+'" aria-label="'+title+'" aria-pressed="'+((state.banner||colors[0][0])===c)+'" style="--swatch:'+c+'" data-color="'+c+'" onclick="selectBanner(this)">'+ic('check')+'</button>').join('')
- modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,4))+'<h3>Главная</h3>'+toggles(opts.slice(4))+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
+ modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,3))+'<h3>Главная</h3>'+toggles(opts.slice(3))+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
 }
 function toggleMini(){
  if(!desktopMode)return
@@ -54,17 +54,17 @@ function sampleStudio(){
   if(sessionListen.event.seconds%30===0)studioStore('journal',journal)
  }
 }
-function drawMeter(){
+function sampleTempo(){
  if(id<0||document.hidden||!isPlaying()||!usingAudio()||audio.paused)return
  const energy=getAudioEnergy()
  if(!energy)return
- if(id!==meterTrack){meterTrack=id;beatTimes=[];peaks=[];lastPulse=baseLevel=0}
+ if(id!==meterTrack){meterTrack=id;beatTimes=[];lastPulse=baseLevel=0}
  const t=audio.currentTime
  if(t<lastPulse||t-lastPulse>2){beatTimes=[];lastPulse=t}
  if(energy.kick>baseLevel*1.35+.016&&t-lastPulse>.28){
   lastPulse=t;beatTimes.push(t);if(beatTimes.length>20)beatTimes.shift()
   const tempo=estimateTempo(beatTimes),key=tracks[id].key
-  if(tempo&&key&&(tempoMap[key]!==tempo||beatTimes.length===12)){
+  if(tempo&&key&&(!tempoMap[key]||Math.abs(tempoMap[key]-tempo)>=3||beatTimes.length===12)){
    tempoMap[key]=tempo
    if(state.tempoWave&&mix&&!partyState&&beatTimes.length===12&&typeof queueUndo!=='undefined'&&!queueUndo){
     const from=queue.indexOf(id)+1
@@ -78,20 +78,7 @@ function drawMeter(){
   }
  }
  baseLevel=baseLevel*.77+energy.kick*.23
- if(state.showPeaks===false||!Number.isFinite(audio.duration)||!audio.duration)return
- const at=Math.floor(t/audio.duration*160)
- peaks[at]=Math.max(peaks[at]||0,energy.level)
- const c=document.getElementById('peakMeter')
- if(c)c.hidden=false
- if(!c||!c.offsetWidth||c.dataset.at===id+':'+at)return
- c.dataset.at=id+':'+at
- const g=c.getContext('2d')
- g.clearRect(0,0,640,40)
- for(let k=0;k<160;k++){
-  const h=peaks[k]?Math.min(40,5+peaks[k]*44):3
-  g.fillStyle=k<=at?'#ffffffb0':'#ffffff35'
-  g.fillRect(k*4,20-h/2,2,h)
- }
+
 }
 function refreshStudio(){
  const body=document.body
@@ -107,26 +94,19 @@ function refreshStudio(){
   }).catch(()=>{})
  }
  if(page==='profile')document.querySelector('.profileCover')?.style.setProperty('--banner',state.banner||'#cb244b')
- const c=document.getElementById('peakMeter')
- if(c){
-  c.hidden=state.showPeaks===false||id!==meterTrack||!usingAudio()
-  if(id!==meterTrack)c.getContext('2d').clearRect(0,0,640,40)
- }
 }
 function installStudio(){
  const wrap=document.createElement('span')
  wrap.className='waveSeek'
  seek.before(wrap);wrap.append(seek)
- const c=document.createElement('canvas');c.width=640;c.height=40;c.id='peakMeter';c.hidden=true
- wrap.prepend(c)
  document.body.insertAdjacentHTML('beforeend','<div class="miniTools" onmousedown="winDrag(event)">'+btn('maximize-2','Вернуть окно','toggleMini()')+'</div>')
  setInterval(sampleStudio,1000)
  let clock
- function startMeter(){clearInterval(clock);clock=setInterval(drawMeter,65)}
- audio.addEventListener('playing',startMeter)
+ function startTempo(){clearInterval(clock);clock=setInterval(sampleTempo,65)}
+ audio.addEventListener('playing',startTempo)
  audio.addEventListener('pause',()=>clearInterval(clock))
  audio.addEventListener('ended',()=>clearInterval(clock))
- if(!audio.paused)startMeter()
+ if(!audio.paused)startTempo()
  window.addEventListener('pagehide',()=>studioStore('journal',journal))
  refreshStudio()
 }

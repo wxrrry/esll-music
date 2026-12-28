@@ -320,7 +320,7 @@ export async function api(request,env=localEnv){
   if(u.pathname==='/api/resolve')return Response.json(await autoResolve(u,undefined,env))
   if(u.pathname==='/api/versions'&&q.length<=180)return Response.json(await versionSearch(q,u.searchParams.get('extra'),u.searchParams.get('alt')))
   if(u.pathname==='/api/clip')return Response.json(await clipLink(q))
-  if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q,u.searchParams.has('radio')?{name:(u.searchParams.get('track')||'').slice(0,140)}:null))
+  if(u.pathname==='/api/wave')return Response.json(await buildWave(u.searchParams.getAll('ref'),u.searchParams.getAll('artist').map(v=>v.slice(0,90)),q,u.searchParams.has('radio')?{name:(u.searchParams.get('track')||'').slice(0,140)}:null,u.searchParams.getAll('seed').slice(0,3)))
   if(u.pathname==='/api/releases')return Response.json(await cached('releases',fetchFridayReleases))
   if(u.pathname==='/api/album'){
    const aid=(u.searchParams.get('id')||'').replace(/\D/g,'')
@@ -685,7 +685,49 @@ function roundRobin(groups){
  for(let i=0;i<Math.max(0,...groups.map(g=>g.length));i++)for(const g of groups)if(g[i])items.push(g[i])
  return unique(items)
 }
-export async function buildWave(refs,artists,seed=0,radio=null){
+async function songNeighbors(seed){
+ let id=seed.key?.match(/^ya:(\d+)$/)?.[1]
+ if(!id&&seed.name){
+  const q=(seed.artist+' '+seed.name).slice(0,180)
+  const list=await cached('ya:q:'+q,()=>yandex(q))
+  id=list.items.find(t=>matchQuality(seed,t)>=.86)?.key?.slice(3)
+ }
+ if(!id)return []
+ const result=await cached('similar:'+id,()=>jsonTimed('https://api.music.yandex.net/tracks/'+id+'/similar',3500))
+ const rows=result.result?.similarTracks||[]
+ return parseYandex({result:{tracks:{results:rows.filter(t=>t.available!==false)}}}).items.map(t=>({...t,related:true,reason:'song',basedOn:seed.key}))
+}
+async function artistNeighbors(artist){
+ const key=artistKey(artist)
+ if(!key)return []
+ const data=await cached('artist-id:'+key,()=>jsonTimed('https://api.deezer.com/search/artist?'+new URLSearchParams({q:artist,limit:8}),3000))
+ const id=data.data?.find(a=>artistKey(a.name)===key)?.id
+ if(!id)return []
+ const path='https://api.deezer.com/artist/'+id
+ const radio=await cached('radio:'+id,()=>jsonTimed(path+'/radio?limit=50',3500))
+ const tracks=(radio.data||[]).filter(t=>t.id&&t.title&&t.artist?.name&&t.readable!==false)
+ return tracks.map(t=>({...record('dz',t.id,t.title,t.artist.name,t.duration),album:t.album?.title,link:t.link||'https://www.deezer.com/track/'+t.id,cover:t.album?.cover_medium,related:true,reason:'artist',basedArtist:artist}))
+}
+export async function waveNeighbors(raw,artists,round){
+ const seeds=[]
+ for(const value of raw.slice(0,3)){
+  try{
+   const [key,artist,name]=JSON.parse(value)
+   if([key,artist,name].every(v=>typeof v==='string'&&v.length<=180)&&artist&&name)seeds.push({key,artist,name})
+  }catch{}
+ }
+ const batches=await Promise.allSettled([...seeds.map(songNeighbors),...artists.slice(0,2).map(a=>artistNeighbors(a))])
+ return roundRobin(batches.map(b=>{
+  const list=b.value||[],n=round*11%(list.length||1)
+  return [...list.slice(n),...list.slice(0,n)]
+ })).filter(t=>t.d>=45&&t.d<=720).slice(0,70)
+}
+export async function buildWave(refs,artists,seed=0,radio=null,raw=[]){
+ const page=Math.abs(parseInt(seed,10)||0)
+ const neighbors=raw.length||artists.length?await waveNeighbors(raw,artists,page):[]
+ if(neighbors.length>=16)return {items:neighbors}
+ if(!neighbors.length&&!refs.length&&!artists.length&&!String(seed).includes(' '))return {items:[]}
+
  const sources=Array.from(new Set(refs.filter(x=>scPath.test(x)&&!x.startsWith('/tracks/')))).slice(0,5)
  if(radio?.name&&artists[0]&&!sources.length){
   const q=(artists[0]+' '+radio.name).slice(0,180)
@@ -711,13 +753,9 @@ export async function buildWave(refs,artists,seed=0,radio=null){
  const tasks=sources.map(feed)
  for(const profile of profiles.slice(0,3))tasks.push(feed(profile))
  for(const artist of artists.slice(0,2))tasks.push(cached('sc:q:'+artist,()=>soundcloud(artist)).then(x=>x.items))
- const fallback=['/odesza','/theweeknd','/billieeilish','/ashe','/disclosuremusic','/flumemusic','/bonobo','/lanadelrey','/daftpunkofficialmusic','/londongrammar','/rufusdusol','/gorillaz']
- const shift=(Math.trunc(Date.now()/86400000)+round*5)%fallback.length
- const discovery=hints||artists[round%artists.length]||(radio?'':fallback[shift].slice(1))
+ const discovery=hints||artists[round%artists.length]||''
  if(hints)tasks.push(cached('sc:q:'+hints,()=>soundcloud(hints)).then(x=>x.items))
  const extra=!discovery?[]:cached('au:q:'+discovery,()=>audius(discovery)).then(x=>x.items,()=>[])
- const related=tasks.length
- if(!radio&&!related)for(const ref of [...fallback,...fallback].slice(shift,shift+(related?2:6)))tasks.push(feed(ref))
  const settled=await Promise.allSettled(tasks)
  const relatedKeys=new Set(settled.slice(0,sources.length).flatMap(r=>(r.value||[]).map(t=>t.key)))
  const groups=settled.map(r=>r.value||[]).map(group=>{
@@ -733,7 +771,7 @@ export async function buildWave(refs,artists,seed=0,radio=null){
   }))
   for(const {value:t} of batch)if(t?.access&&!['BLOCK','SNIP'].includes(t.access))checked.push(t)
  }
- const results=unique([...checked,...await extra]).filter(t=>!t.d||t.d>=35&&t.d<=900)
+ const results=unique([...neighbors,...checked,...await extra]).filter(t=>!t.d||t.d>=35&&t.d<=900)
  if(!results.length)throw Error('Каталог временно недоступен')
  return {items:results,seedGenre}
 }
@@ -849,7 +887,8 @@ export async function autoResolve(url,engine=async()=>null,env=localEnv){
 }
 export function recordPriority(x){
  const bonus=x.source==='au'?4.5:x.source==='dz'?0:x.access==='SNIP'?1:x.source==='yt'?(x.video?2:3):['ALLOW','MONETIZE'].includes(x.access)?5:4
- return x.rank+bonus
+ const studio=/\b(?:cover|karaoke|remix|slowed|nightcore|live|sped up|instrumental)\b|кавер|ремикс|караоке/i.test(x.name||'')?0:.25
+ return x.rank+bonus+studio
 }
 
 async function audius(q){

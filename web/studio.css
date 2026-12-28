@@ -32,8 +32,6 @@ body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in s
 .jamChat p{font-size:14px;margin:8px 0}
 .jamChat b{color:#ff8490}
 .waveSeek{position:relative;display:flex;align-items:center;min-width:0;flex:1;height:18px}
-#peakMeter{width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
-#peakMeter[hidden]{display:none}
 .waveSeek #seek{width:100%;position:relative;margin:0}
 .expanded .waveSeek{grid-area:1/1/2/3;height:24px}
 #words .translation{display:none}
@@ -133,3 +131,32 @@ html[data-desktop] .miniWindow #song>button,html[data-desktop] .miniWindow #butt
  .pairForm{grid-template-columns:1fr}
  .studioColors{gap:8px}
 }
+
+#pop:has(.replay){width:min(740px,94vw);max-height:92dvh;background:#101012;padding:clamp(16px,3vw,26px)}
+.replay .studioTimer{grid-template-columns:repeat(3,1fr)}
+.replay .wrapped{position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 86% 22%,#ff6251,#d41639 42%,#540924 76%,#260916);color:white;margin:15px 0}
+.wrapped .vinyl{position:absolute;z-index:-1;width:54%;aspect-ratio:1;right:-10%;top:-19%;border-radius:50%;background:radial-gradient(circle,#111 1%,#ff524a 1.5% 19%,transparent 19.5%),conic-gradient(transparent,#ffffff33 13%,transparent 24% 50%,#ffffff22 64%,transparent 75%),repeating-radial-gradient(circle,#190c13 0 2px,#300f20 2px 3px);box-shadow:-12px 12px 32px #27031770}
+.replay .wrapped p{margin:19px 0 3px;color:#ffcad3;font-size:12px}
+.replay .wrapped h3{margin:0;font-size:23px;overflow-wrap:anywhere}
+.replayTops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.replay h3{font-size:16px;margin:6px 0}
+.replay .topEntry{padding:12px 4px;background:linear-gradient(90deg,#ff394921,transparent) no-repeat left center / var(--pct) 100%}
+.replay .topEntry small:first-child{color:#ff6474}
+.replayDays{display:flex;align-items:center;gap:14px;margin:16px 0}
+.replayDays .calendar{margin:0;flex:1;min-width:0;max-width:none;grid-auto-flow:column;grid-template-rows:repeat(7,1fr)}
+.replayDays .calendar i{background:#ff4d65;width:100%;height:6px;aspect-ratio:auto}
+.replayDays .calendar[style="--cols:1"],.replayDays .calendar[style="--cols:5"]{grid-template-rows:1fr;grid-template-columns:none;grid-auto-columns:1fr}
+.replayDays .calendar:is([style="--cols:1"],[style="--cols:5"]) i{height:20px}
+.replayClear{display:block;color:#a6a6af;font-size:12px;margin:14px auto 0}
+@media(max-width:580px){.replayTops{grid-template-columns:minmax(0,1fr)}.replayDays{display:block}.wrapped .vinyl{right:-19%;top:-8%;opacity:.67}.replay .wrapped b{font-size:11px}}
+
+.pairRow{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,36px);align-items:center;border-bottom:1px solid #ffffff0f}
+.pairRow button{min-height:42px;text-align:center}
+.pairRow button.cut{display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pairRow small{display:block;color:#aaa}
+.pairRow svg{width:16px}
+#pairQueue .qTools{display:flex;align-items:center;justify-content:space-between}
+#remoteClock{font-variant-numeric:tabular-nums}
+
+#view .row:not(.current):not(.dragging){content-visibility:auto;contain-intrinsic-block-size:auto 64px}
+#queueDrawer .qItem{content-visibility:auto;contain-intrinsic-block-size:auto 60px}

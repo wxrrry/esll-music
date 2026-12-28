@@ -4,7 +4,10 @@ let autoSkipped=new Set(),attempts=new Set(),workers=0
 const inflight=new Map(),preparing=new Set(),answers=new Map()
 const isFragment=x=>!!x.clip||x.access==='SNIP'
 const failures=new Map()
-const failedRecently=key=>failures.get(key)>Date.now()
+function failedRecently(key){
+ if(failures.get(key)>Date.now())return true
+ failures.delete(key);return false
+}
 const successful=new Map()
 try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions5||'[]'))successful.set(k,v)}catch{}
 function isValidTrackMatch(t,m){
@@ -30,7 +33,7 @@ function localVersion(t){
 }
 function rememberSuccess(i){
  const t=tracks[i],version=resolved(i)
- if(!t?.key||activeFile||!version||isFragment(version))return
+ if(!t?.key||activeFile&&!activeFile.ytDirect||!version||isFragment(version))return
  failures.delete(version.key)
  if(t.match===version)t.match.confirmed=true
  const {match,manual,...record}=version
@@ -67,7 +70,7 @@ function prepare(ids,priority=false){
  })
  const ordered=priority?[...missing,...preparing]:[...preparing,...missing]
  preparing.clear()
- for(const i of ordered)preparing.add(i)
+ for(const i of ordered.slice(0,30))preparing.add(i)
  while(workers<2&&preparing.size)prepareOne()
 }
 async function prepareOne(){
@@ -76,9 +79,17 @@ async function prepareOne(){
  const t=tracks[i]
  try{
   const list=await recordings(i)
-  const best=list.find(x=>!failedRecently(x.key)&&(!isFragment(x)||!state.noClips))
+  const inWave=typeof mix!=='undefined'&&mix&&queue.includes(i)
+  const best=list.find(x=>!failedRecently(x.key)&&(!isFragment(x)||!state.noClips&&!inWave)&&(!state.audioOnly||x.source!=='yt')&&isValidTrackMatch(t,x)&&(!inWave||waveRecording(t,x)))
+  if(inWave&&!best&&!resolved(i)&&tracks[i]===t&&i!==id&&queue.indexOf(i)>queue.indexOf(id)&&!offlineEntry(t)&&!localVersion(t)&&!queueUndo){
+   failures.set(t.key,Date.now()+180000)
+   queue=queue.filter(n=>n!==i)
+   syncQueueState()
+   if(queue.length-queue.indexOf(id)<=4)scheduleWave()
+   return
+  }
   if(best&&i!==id&&tracks[i]===t&&!t.match){
-   t.match=best;save()
+   t.match=best
    if(best.clip&&queue.slice(queue.indexOf(id)+1,queue.indexOf(id)+3).includes(i))loadClip(best.clip).catch(()=>{})
    if(typeof page==='number'&&shown.includes(i))draw()
   }
@@ -98,7 +109,7 @@ function loadClip(clip){
 function prepareNext(){
  if(!state.noAutoplay&&repeat!=='one'&&repeat!==true){
   const k=queue.indexOf(id)
-  const following=queue.slice(k+1,k+3)
+  const following=queue.slice(k+1,k+4)
   prepare(following,true)
   for(const i of following){
    const t=resolved(i)
@@ -106,6 +117,11 @@ function prepareNext(){
    if(t?.source==='sc')loadSound().catch(()=>{})
   }
  }
+}
+function waveRecording(t,x){
+ if(isFragment(x)||x.access==='BLOCK'||x.rank!=null&&x.rank<.82)return false
+ const alternate=/\b(?:karaoke|cover|remix|nightcore|slowed|reverb|live|sped up|instrumental|demo)\b|кавер|ремикс|караоке|ускоренн|замедленн/i
+ return alternate.test(t.name)===alternate.test(x.name)
 }
 async function resolveBeforePlay(i,ids,w){
  const job=++resolveJob,t=tracks[i]
@@ -117,7 +133,7 @@ async function resolveBeforePlay(i,ids,w){
  if(job!==resolveJob||i!==id||tracks[i]!==t)return
  const ytDown=typeof youtubeBlocked==='function'&&youtubeBlocked()
  const keepExactOnly=typeof exactSelection!=='undefined'&&exactSelection===i&&t.source==='yt'&&t.video&&!attempts.has(t.key)&&!ytDown
- const choices=list.filter(x=>(!(state.audioOnly||ytDown)||x.source!=='yt')&&!keepExactOnly&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
+ const choices=list.filter(x=>(!w||waveRecording(t,x))&&(!(state.audioOnly||ytDown)||x.source!=='yt')&&!keepExactOnly&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
  if(!(state.audioOnly||ytDown)&&t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
   const {match,...own}=t
   const k=choices.findIndex(x=>isFragment(x)||x.source==='yt'&&(!t.video||x.video))
@@ -166,6 +182,7 @@ async function resolveBeforePlay(i,ids,w){
  }
  if(typeof partyChanged==='function'&&partyState?.isHost){partyStart=0;partyChanged()}
  playNote.hidden=true;starting=false;draw()
+ if(typeof healthEvent==='function')healthEvent(offline?'network':'resolve')
  if(w)return unavailable(i)
  if(t.source==='ya'&&t.link){
   const box=document.createElement('div')
@@ -188,8 +205,42 @@ function skipUnavailable(i,ids,w){
 }
 function retryRecording(i,t){
  if(i!==id)return
+ if(lostPlayback?.id===id&&typeof navigator!=='undefined'&&navigator.onLine===false){starting=false;draw();return}
  attempts.add(t.key)
  failures.set(t.key,Date.now()+10*60000)
  if(tracks[i].match===t){delete tracks[i].match;save()}
  return resolveBeforePlay(i,queue,mix)
+}
+
+let lostPlayback=null,stalledTimer
+function interruptStream(){
+ if(id<0||!tracks[id]?.source||activeFile&&!activeFile.ytDirect||partyState||!isPlaying()&&!starting)return
+ if(typeof healthEvent==='function')healthEvent('network')
+ lostPlayback={id,track:tracks[id],position:currentPosition(),until:Date.now()+300000}
+}
+function recoverStream(){
+ const lost=lostPlayback
+ lostPlayback=null
+ if(!lost||lost.id!==id||lost.track!==tracks[id]||Date.now()>lost.until||partyState)return
+ if(isPlaying()&&currentPosition()>lost.position+1&&(!usingAudio()||audio.readyState>=3))return
+ pendingResumeTime=Math.max(lost.position,currentPosition())
+ if(tracks[id].key)failures.delete(tracks[id].key)
+ start(id,queue,mix,false,true)
+}
+function monitorStream(){
+ window.addEventListener('offline',interruptStream)
+ window.addEventListener('online',recoverStream)
+ audio.addEventListener('waiting',()=>{
+  clearTimeout(stalledTimer)
+  if(!usingAudio()||!tracks[id]?.source||partyState||audio.paused||audio.seeking||activeFile&&!activeFile.ytDirect)return
+  const token=playerSeq,track=tracks[id],pos=audio.currentTime
+  stalledTimer=setTimeout(()=>{
+   if(token!==playerSeq||track!==tracks[id]||audio.paused||partyState||audio.readyState>=3||audio.currentTime>pos+.5)return
+   if(navigator.onLine===false)return interruptStream()
+   healthEvent('stream')
+   pendingResumeTime=pos
+   const version=resolved(id)
+   if(version){closeOnline();retryRecording(id,version)}
+  },14000)
+ })
 }

@@ -9,7 +9,7 @@ const SYNC_FIELDS=[
  'user','bio','fav','recent','lists','listMeta','remote','count','stats',
  'trackPresets','banner','discovery','tempoWave','dayWave','waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
  'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
- 'eqEnabled','pan','mode8d','normalize','autoResume','audioOnly','noClips',
+ 'eqEnabled','eqGains','eqPreset','fxMode','waveHours','lessArtists','pan','mode8d','normalize','autoResume','audioOnly','noClips',
  'noAutoplay','wordsSize','boldWords','centerWords','manualScroll',
  'disableFileCovers','noHistory','noPlays','showPaused','trackSounds','fxShelf','disliked'
 ]
@@ -82,6 +82,7 @@ function applyCloudSync(bundle){
      if(typeof loadedAudio!=='undefined'&&loadedAudio===old)loadedAudio=id
      if(typeof sessionListen!=='undefined'&&sessionListen)sessionListen.id=id
     }
+    if(typeof stationSeeds!=='undefined')stationSeeds=stationSeeds.map(translate).filter(i=>i>=0)
     if(typeof waveAnchor!=='undefined'&&waveAnchor>=0)waveAnchor=translate(waveAnchor)
     if(typeof waveIds!=='undefined')waveIds=waveIds.map(translate).filter(i=>i>=0)
    }

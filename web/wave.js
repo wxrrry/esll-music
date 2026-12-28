@@ -38,10 +38,40 @@ function renderReleasesSection(){
  return '<div class="title releaseHead"><h2>Новинки <em>пятницы</em>'+(fridayLabel?' <span class="fridayTag">'+fridayLabel+'</span>':'')+'</h2>'+tabs+'</div>'+body
 }
 const artistOf=t=>(t?.artist||'').trim().toLowerCase().replace(/\s+/g,' ')
+let stationSeeds=[]
+function station(ids){
+ const items=[...new Set(ids)].filter(i=>tracks[i]&&!tracks[i].removed&&!isDisliked(i))
+ if(!items.length)return notice('Для Волны нужны доступные треки')
+ stationSeeds=items
+ return trackWave(items[Math.floor(Math.random()*items.length)],false,true)
+}
+function lessLike(i){
+ const a=artistIdentity(tracks[i])
+ if(!a)return
+ const less=new Set(state.lessArtists||[])
+ if(less.has(a))less.delete(a);else less.add(a)
+ state.lessArtists=[...less].slice(-150)
+ save();pop.close();scheduleWave()
+ notice(less.has(a)?'Будем реже предлагать этого артиста':'Ограничение снято')
+}
+function weekMix(){
+ const now=new Date()
+ now.setDate(now.getDate()-(now.getDay()+6)%7)
+ const week=dayKey(now),stored=studioRead('weekly',{})
+ if(!state.noPlays&&stored.week===week&&stored.items?.length){
+  const ids=stored.items.map(remember).filter(i=>!isDisliked(i)&&!tracks[i].removed)
+  if(ids.length)return start(ids[0],ids)
+ }
+ const ids=rateWave([...waveIds,...state.fav,...(state.noPlays?[]:state.recent)],new Set(waveIds)).slice(0,30)
+ if(!ids.length)return notice('Сначала дождитесь загрузки Волны')
+ const items=ids.map(i=>{const {key,artist,name,d,source,ref,genre,bpm,cover,access,link}=tracks[i];return {key,artist,name,d,source,ref,genre,bpm,cover,access,link}})
+ if(!state.noPlays)studioStore('weekly',{week,items})
+ start(ids[0],ids)
+}
 let waveAnchor=-1,radioPending=false,radioAuto=false
 function resetTrackWave(){
  if(waveAnchor<0&&!waitingWave)return
- waveSeq++;waveLoading=false;waitingWave=false;radioPending=false;waveAnchor=-1
+ waveSeq++;waveLoading=false;waitingWave=false;radioPending=false;waveAnchor=-1;stationSeeds=[]
 }
 function canStartRadio(){
  return !!tracks[id]&&(typeof partyState==='undefined'||!partyState||partyState.isHost)
@@ -49,10 +79,11 @@ function canStartRadio(){
 function singleTrackRadio(){
  return !mix&&queue.length===1&&queue[0]===id&&!state.noAutoplay&&repeatMode()==='off'&&canStartRadio()
 }
-function trackWave(i,automatic=false){
+function trackWave(i,automatic=false,group=false){
  if(!tracks[i]||radioPending&&waveAnchor===i)return
  if(typeof partyState!=='undefined'&&partyState&&!partyState.isHost)return notice('В Jam музыкой управляет ведущий')
  clearTimeout(waveTimer)
+ if(!group)stationSeeds=[]
  waveAnchor=i;waitingWave=true;radioPending=true;radioAuto=automatic
  if(!automatic)notice('Подбираем похожие на «'+tracks[i].name+'»')
  return loadWave(true)
@@ -110,16 +141,31 @@ function seeds(){
  }
  const pivot=waveSalt%Math.max(1,pool.length)
  const rotating=[...pool.slice(pivot),...pool.slice(0,pivot)]
- const chosen=[...new Set([rotating[0],pool[waveSalt%Math.min(5,pool.length||1)],...rotating])].filter(i=>i!==undefined).slice(0,7)
+ const liked=state.fav.filter(eligible).filter(i=>!(state.lessArtists||[]).includes(artistIdentity(tracks[i])))
+ const chosen=[...new Set([liked[waveSalt%Math.max(1,liked.length)],pool[waveSalt%Math.min(5,pool.length||1)],...rotating])].filter(i=>i!==undefined).slice(0,7)
  return {chosen,rank,score,types}
 }
 const waveMemory=[]
-function waveKey(i){
- const t=tracks[i]
- return (artistOf(t)+'|'+String(t?.name||'').toLowerCase()).replace(/ё/g,'е').replace(/\s*\((official (audio|video)|lyrics?)\)/g,'').replace(/[^\p{L}\p{N}|]/gu,'')
+function waveKey(i){return songFingerprint(tracks[i])}
+function songFingerprint(t){
+ let artist=artistOf(t).replace(/\s*-\s*topic$/,'')
+ let title=String(t?.name||'').toLowerCase()
+ const parts=title.split(/\s+[-–—]\s+/)
+ if(parts.length===2&&(parts[0]===artist||t?.source==='sc'||t?.video)&&!/^(remix|live|remaster|slowed)/.test(parts[1]))[artist,title]=parts
+ return (artist.split(/ feat\.? | ft\. |, /)[0]+'|'+title).normalize('NFKC').replace(/ё/g,'е').replace(/[(\[][^)\]]*(?:official|lyrics?|audio|клип|remaster|sped up|slowed|nightcore|feat\.)[^)\]]*[)\]]/g,'').replace(/[^\p{L}\p{N}|]/gu,'')
 }
 function freshWave(ids){
- const blocked=new Set([...waveMemory,...(state.noPlays?[]:state.recent.slice(0,30)).map(waveKey)])
+ const blocked=new Set(waveMemory)
+ if(!state.noPlays){
+  const since=Date.now()-Number(state.waveHours||48)*3600000
+  if(typeof journal!=='undefined'){
+   for(const e of journal)if(e.at>=since||!e.at&&Date.parse(e.day+'T23:59:59')>=since)blocked.add(songFingerprint(e))
+  }else for(const i of state.recent.slice(0,30))blocked.add(waveKey(i))
+ }
+ for(const key of state.disliked||[]){
+  if(typeof key!=='string'||!key.includes('|'))continue
+  const [artist,name]=key.split('|');blocked.add(songFingerprint({artist,name}))
+ }
  if(waveAnchor>=0)blocked.add(waveKey(waveAnchor))
  if(mix&&!radioPending)for(const i of queue)blocked.add(waveKey(i))
  return ids.filter(i=>{
@@ -175,25 +221,47 @@ function rateWave(ids,related=new Set()){
   heard.add(t.key)
   heard.add(resolved(i)?.key||t.key)
  }
- let choices=Array.from(new Set(ids)).filter(i=>['sc','au'].includes(tracks[i]?.source)&&!tracks[i].removed&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
+ let choices=Array.from(new Set(ids)).filter(i=>['sc','au','ya','dz','ap','sp','yt'].includes(tracks[i]?.source)&&!tracks[i].removed&&!badTracks.has(i)&&!(typeof isDisliked==='function'&&isDisliked(i))&&!failedRecently(tracks[i].key)&&!['BLOCK','SNIP'].includes(tracks[i].access))
+ const stationArtists=new Set(stationSeeds.map(i=>artistIdentity(tracks[i])).filter(Boolean))
+ const stationStyles=new Set(stationSeeds.filter(i=>tracks[i]).map(songStyle).filter(Boolean))
  if(anchor)choices=choices.filter(i=>{
   const t=tracks[i],author=artistIdentity(anchor)
   if(author&&artistIdentity(t)===author&&t.name.trim().toLowerCase()===anchor.name.trim().toLowerCase())return false
-  return related.has(i)||(author&&artistIdentity(t)===author)||(style&&style===songStyle(i))
+  return related.has(i)||stationArtists.has(artistIdentity(t))||stationStyles.has(songStyle(i))||(author&&artistIdentity(t)===author)||(style&&style===songStyle(i))
  })
- if(state.waveMode==='new'&&choices.some(i=>!heard.has(tracks[i].key)))choices=choices.filter(i=>!heard.has(tracks[i].key))
+ const known=new Set(rank.map(i=>artistIdentity(tracks[i])).filter(Boolean))
+ if(!anchor&&(rank.length||genres.size))choices=choices.filter(i=>related.has(i)||known.has(artistIdentity(tracks[i]))||genres.get(songStyle(i))>=2)
+ const past=new Set(rank.map(waveKey)),old=new Set()
+ if(!state.noPlays&&typeof journal!=='undefined')for(const e of journal){
+  const key=songFingerprint(e)
+  past.add(key)
+  if(!e.skip&&e.seconds>=30&&Date.now()-(e.at||Date.parse(e.day))>=30*86400000)old.add(key)
+ }
+ if(state.waveLang==='ru'||state.waveLang==='en'){
+  const ru=state.waveLang==='ru'
+  choices=choices.filter(i=>/[а-яё]/i.test(tracks[i].name+' '+tracks[i].artist)===ru)
+ }
+ if(state.waveMode==='new')choices=choices.filter(i=>!heard.has(tracks[i].key)&&!past.has(waveKey(i)))
+ const likedKeys=new Set(state.fav.map(i=>tracks[i]?.key).filter(Boolean))
+ const likedArtists=new Set(state.fav.map(i=>artistIdentity(tracks[i])).filter(Boolean))
+ const less=new Set(state.lessArtists||[])
  const discovery=(state.discovery??50)/50-1
  const learned=typeof listeningModel==='function'?listeningModel():()=>0
  const ranked=choices.map((i,k)=>{
   const t=tracks[i],affinity=Math.log2(1+(artists.get(artistOf(t))||0))
   const genre=songStyle(i),speed=songTempo(i)
-  const similarity=(related.has(i)?12:0)+(style&&genre===style?10:0)+(anchor&&artistIdentity(anchor)===artistIdentity(t)?4:0)+(tempo&&speed?Math.max(0,4-Math.abs(tempo-speed)/4):0)
-  const value=similarity+learned(t)+discovery*(affinity?-4:4)+affinity*(state.waveMode==='familiar'?4:1.55)+Math.log2(1+Math.max(0,genres.get(genre)||0))*1.6+Math.log10(1+(t.plays||0))*(state.waveMode==='popular'?1.6:.47)+2/(k+1)+(t.cover?1.7:0)+(heard.has(t.key)?-5:0)+(state.recent.slice(0,4).includes(i)?-8:0)+Math.random()*1.7
-  return {i,value}
+  const similarity=(related.has(i)?(t.reason==='song'?14:9):0)+(style&&genre===style?10:0)+(anchor&&artistIdentity(anchor)===artistIdentity(t)?4:0)+(tempo&&speed?Math.max(0,4-Math.abs(tempo-speed)/4):0)
+  const bias=(less.has(artistIdentity(t))?-14:0)+(state.waveMode==='nostalgia'&&old.has(waveKey(i))?22:0)+(state.waveMode==='explore'&&!affinity?7:0)
+  const rooted=likedKeys.has(t.basedOn)||likedArtists.has(artistIdentity({artist:t.basedArtist}))
+  const pace=state.waveMood==='energetic'||state.waveActivity==='sport'?125:state.waveMood==='calm'||state.waveMood==='sad'?75:0
+  const atmosphere=pace&&speed?Math.max(-3,4-Math.abs(speed-pace)/8):0
+  const value=atmosphere+(rooted?6:0)+bias+similarity+learned(t)+discovery*(affinity?-4:4)+affinity*(state.waveMode==='familiar'?4:1.55)+Math.log2(1+Math.max(0,genres.get(genre)||0))*1.6+Math.log10(1+(t.plays||0))*(state.waveMode==='popular'?1.6:.47)+2/(k+1)+(t.cover?1.7:0)+(heard.has(t.key)?-5:0)+(state.recent.slice(0,4).includes(i)?-8:0)+Math.random()*1.7
+  return {i,value,genre,speed}
  }).sort((a,b)=>b.value-a.value)
  const ordered=[],seen=new Set(),counts=new Map()
- while(ranked.length){
-  const best=ranked.reduce((n,x,k)=>{const weight=y=>y.value-(counts.get(artistOf(tracks[y.i]))||0)*2.8-(ordered.length&&artistOf(tracks[ordered.at(-1)])===artistOf(tracks[y.i])?8:0);return weight(x)>weight(ranked[n])?k:n},0)
+ while(ranked.length&&ordered.length<40){
+  const previous=ordered.at(-1)??id,prevStyle=tracks[previous]?songStyle(previous):'',prevSpeed=tracks[previous]?songTempo(previous):0
+  const best=ranked.reduce((n,x,k)=>{const weight=y=>y.value+(prevStyle&&y.genre===prevStyle?2.8:0)+(prevSpeed&&y.speed?Math.max(0,3-Math.abs(prevSpeed-y.speed)/7):0)-(counts.get(artistOf(tracks[y.i]))||0)*2.8-(ordered.length&&artistOf(tracks[ordered.at(-1)])===artistOf(tracks[y.i])?8:0);return weight(x)>weight(ranked[n])?k:n},0)
   const {i}=ranked.splice(best,1)[0],t=tracks[i],a=artistOf(t),key=a+t.name.toLowerCase().trim()
   if(seen.has(key))continue
   seen.add(key);ordered.push(i);counts.set(a,(counts.get(a)||0)+1)
@@ -204,8 +272,26 @@ async function loadWave(refresh=false){
  const token=++waveSeq
  if(refresh)waveSalt++
  const profile=seeds(),anchor=tracks[waveAnchor]
- const chosen=anchor?[waveAnchor]:profile.chosen
+ if(!anchor&&!profile.chosen.length&&!profile.types.size&&!['waveMood','waveActivity','waveLang'].some(k=>state[k]&&state[k]!=='any')){
+  waveLoading=false;waveIds=[];waveError='Включите песню или добавьте её в избранное, чтобы настроить Волну.'
+  if(waitingWave){waitingWave=false;notice(waveError);findTracks()}
+  draw();return
+ }
+ const pivot=waveSalt%Math.max(1,stationSeeds.length)
+ const chosen=anchor?[...new Set([waveAnchor,...stationSeeds.slice(pivot),...stationSeeds.slice(0,pivot)])].slice(0,6):profile.chosen
  const params=new URLSearchParams({q:waveSalt.toString()})
+ const context=chosen.slice(0,3)
+ if(!anchor&&mix&&tracks[id]?.source&&!(typeof isDisliked==='function'&&isDisliked(id))&&!context.includes(id))context.splice(1,0,id)
+ function setSeeds(pass){
+  params.delete('seed')
+  const neighbors=pass&&mix&&!radioPending?queue.slice(0,queue.indexOf(id)+1).reverse().filter(i=>tracks[i]?.reason&&!(typeof isDisliked==='function'&&isDisliked(i))):[]
+  const options=pass?[...context.slice(0,1),...neighbors.slice(pass-1,pass+1),...chosen.slice(pass*2),...context]:context
+  for(const i of [...new Set(options)].slice(0,3)){
+   const t=tracks[i]
+   if(t?.source&&t.artist)params.append('seed',JSON.stringify([t.key,t.artist,t.name]))
+  }
+ }
+ setSeeds(0)
  if(anchor){
   params.set('radio','1')
   if(anchor.source)params.set('track',anchor.name)
@@ -230,6 +316,7 @@ async function loadWave(refresh=false){
  let fresh=[]
  const related=new Set()
  for(let pass=0;pass<3;pass++){
+  if(pass)setSeeds(pass)
   if(pass)params.set('q',String(++waveSalt)+(moodTerms?' '+moodTerms:''))
   try{
    waveRequest=callApi('wave',params)
@@ -241,10 +328,12 @@ async function loadWave(refresh=false){
     if(t.related)related.add(i)
     return i
    })
-   fresh=freshWave(rateWave([...fresh,...ids],related))
+   const nostalgia=!anchor&&state.waveMode==='nostalgia'?profile.rank:[]
+   fresh=rateWave(freshWave([...fresh,...ids,...nostalgia].filter(i=>tracks[i]&&!['SNIP','BLOCK'].includes(tracks[i].access))),related).slice(0,24)
    if(fresh.length>=6||fresh.length&&waitingWave)break
   }catch{
    if(token!==waveSeq)return
+   if(typeof healthEvent==='function')healthEvent('wave')
    if(!fresh.length)waveError='Каталог временно недоступен. Попробуйте обновить волну.'
    break
   }
@@ -257,10 +346,11 @@ async function loadWave(refresh=false){
   fresh=freshWave(rateWave(pool)).slice(0,20)
  }
  if(!anchor){waveIds=fresh;offset=0}
+ if(fresh.length&&typeof prepare==='function')prepare(fresh.slice(0,3),true)
  if(radioPending){
   radioPending=false;waitingWave=false
   if(radioAuto&&(state.noAutoplay||!canStartRadio()||id!==waveAnchor||queue.length!==1||repeatMode()!=='off')){
-   waveAnchor=-1
+   waveAnchor=-1;stationSeeds=[]
    if(!state.noAutoplay&&queue.indexOf(id)>=0&&queue.indexOf(id)<queue.length-1)step(1,true)
    else draw()
    return
@@ -301,6 +391,7 @@ function wave(){
  if(waitingWave){resetTrackWave();draw();return}
  if(waveAnchor>=0){resetTrackWave();mix=false}
  else if(mix&&id>=0&&(starting||remote||loadedAudio===id))return toggle()
+ waveIds=freshWave(waveIds)
  if(!waveIds.length){waitingWave=!waitingWave;if(!waveLoading)loadWave(true);else draw();return}
  start(waveIds[0],waveIds,true)
 }
@@ -323,8 +414,10 @@ function unavailable(i){
 }
 const WAVE_MODES=[
  ['balance','Баланс','audio-lines'],
- ['new','Новое','sparkles'],
- ['familiar','Любимое','heart'],
+ ['explore','Открытия','compass'],
+ ['new','Только новое','sparkles'],
+ ['nostalgia','Ностальгия','history'],
+ ['familiar','Знакомое','heart'],
  ['popular','Популярное','trending-up']
 ]
 const WAVE_MOODS=[
@@ -373,7 +466,7 @@ function waveFilterChips(){
  return '<div class="waveActiveFilters">'+chips.map(c=>'<span class="filterBadge">'+esc(c)+'</span>').join('')+'<button onclick="resetWaveFilters()">Сбросить</button></div>'
 }
 function resetWaveFilters(){
- state.discovery=50;state.dayWave=true;state.tempoWave=false;state.waveMode='balance';state.waveMood='any';state.waveLang='any';state.waveActivity='any'
+ state.waveHours=48;state.discovery=50;state.dayWave=true;state.tempoWave=false;state.waveMode='balance';state.waveMood='any';state.waveLang='any';state.waveActivity='any'
  save();loadWave(true)
 }
 function setWaveFilter(key,val){
@@ -385,6 +478,7 @@ function tune(){
  const html='<div class="waveTune">'
   +waveControls()
   +group('Характер','waveMode',WAVE_MODES,state.waveMode||'balance')
+  +group('Без повторов','waveHours',[['24','24 часа'],['48','48 часов'],['72','72 часа']],String(state.waveHours||48))
   +group('Настроение','waveMood',WAVE_MOODS,state.waveMood||'any')
   +group('Язык / Формат','waveLang',WAVE_LANGS,state.waveLang||'any')
   +group('Занятие','waveActivity',WAVE_ACTIVITIES,state.waveActivity||'any')
@@ -451,7 +545,6 @@ function renderMixCover(k,list=[]){
  return '<div class="mixCover" style="background:radial-gradient(circle at 60% 35%,'+mid+'44,transparent 72%),'+bg+'">'+backdrop+'<div class="mixDots '+(coverSrc?'subtleDots':'')+'">'+cells.join('')+'</div><span class="mixMark">//</span><div class="mixTitle"><strong>МИ<br>КС</strong><b>'+(k+1)+'</b></div></div>'
 }
 function renderHome(){
- const seed=seeds()
  const cards=waveIds.length?Array.from({length:Math.min(6,waveIds.length)},(_,k)=>waveIds[(offset+k)%waveIds.length]):[]
  const mixCards=Array.from({length:5},(_,k)=>{
   const daily=dailyMix(k)
@@ -476,6 +569,7 @@ function renderHome(){
   +'</div>'
   +(state.homeMix===false?'':'<div class="title radioTitle"><h2>Ваши <em>миксы</em></h2>'+btn('refresh-cw','Обновить подборку','loadWave(true)','dot '+(waveLoading?'spin':''))+btn('chevron-left','Назад','if(waveIds.length)shiftCards(-1)','dot')+btn('chevron-right','Дальше','if(waveIds.length)shiftCards(1)','dot')+'</div>'
   +(waveError?'<p class="waveErr">'+waveError+'</p>':'')
+  +'<div class="chips"><button onclick="weekMix()">Микс недели</button><button onclick="openWrapped(7)">Итоги недели</button></div>'
   +'<div class="cards mixGrid">'+mixCards.join('')+'</div>')
   +(state.homeRelease!==false?renderReleasesSection():'')
   +(state.homeMood===false?'':'<div class="title"><h2>По настроению <em>и жанрам</em></h2></div>'

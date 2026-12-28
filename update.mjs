@@ -62,6 +62,15 @@ export function shapeUpdate(release,current=currentVersion()){
  }
 }
 
+async function latestTag(current){
+ const url='https://github.com/'+REPO+'/releases/latest'
+ const response=await fetch(url,{method:'HEAD',redirect:'manual',signal:AbortSignal.timeout(4500)})
+ const target=new URL(response.headers.get('location')||'',url)
+ const prefix=url.slice(0,-6)+'tag/v'
+ if(!target.href.startsWith(prefix)||!/^\d+\.\d+\.\d+$/.test(target.href.slice(prefix.length)))return null
+ // Without a signed-in API response or asset digest only offer the release page.
+ return shapeUpdate({tag_name:target.href.slice(prefix.length),html_url:target.href},current)
+}
 export async function checkUpdate(force=false){
  const current=currentVersion()
  if(!force&&cache.data&&Date.now()-cache.at<CACHE_TTL)return cache.data
@@ -71,6 +80,10 @@ export async function checkUpdate(force=false){
    signal:AbortSignal.timeout(5000)
   })
   if(!r.ok){
+   if([403,429,502,503].includes(r.status)){
+    const info=await latestTag(current).catch(()=>null)
+    if(info){cache={at:Date.now(),data:info};return info}
+   }
    return {current,latest:current,available:false,releaseUrl:`https://github.com/${REPO}/releases/latest`,downloadUrl:'',assetName:'',notes:'',error:r.status===404?'Релизы пока не опубликованы':`GitHub ответил ${r.status}`}
   }
   const shaped=shapeUpdate(await r.json(),current)

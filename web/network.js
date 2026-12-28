@@ -1,4 +1,4 @@
-// Invitations are capabilities. Connect is opt-in and lasts only until reload.
+// Pair keys are capabilities. Remember a device only on explicit request.
 const deviceKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
 const clientKey=deviceKey(),readers=new Map()
 let connect=null,sharedList=null,jamChannel=null,jamEvents=[],jamVotes=new Set(),inbox=[],handOff=null
@@ -63,77 +63,155 @@ function networkTrackTools(i){
 function currentPosition(){
  return usingAudio()?Number(audio.currentTime)||0:Number(seek.value)*(tracks[id]?.d||0)/1000
 }
-function pairState(){
+const pairSize=8
+function pairIds(){return upcomingQueue().filter(i=>tracks[i]?.source&&netTrack(i))}
+function pairRevision(ids){
+ const order=[id,...ids].join(',')
+ if(connect&&connect.order!==order){connect.order=order;connect.rev=deviceKey()}
+ return connect?.rev||''
+}
+function pairState(page=0){
  const current=netTrack(id)
- const ids=upcomingQueue().slice(0,12)
+ const all=pairIds(),rev=pairRevision(all)
+ page=Math.max(0,Math.min(Math.floor(+page||0),Math.ceil(all.length/pairSize)-1))
+ const ids=all.slice(page*pairSize,(page+1)*pairSize)
  const items=ids.map(netTrack).filter(Boolean)
  const presets={}
  for(const t of [current,...items])if(t){
   const k='track:'+t.key,s=state.trackPresets?.[k]
   if(s?.items[s.active])presets[k]=s.items[s.active]
  }
- return {current,items,presets,playing:!!current&&isPlaying(),position:currentPosition(),volume:audio.volume,rate:audio.playbackRate}
+ return {current,items,presets,page,total:all.length,rev,sound:typeof soundSnapshot==='function'?soundSnapshot():null,playing:!!current&&isPlaying(),position:currentPosition(),volume:audio.volume,rate:audio.playbackRate}
 }
 function openConnect(){
  if(!connect){
-  modal('ESLL Connect',studioBack()+'<div class="deviceSetup"><h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, 12 следующим записям и активным пресетам до отключения или перезапуска. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
+  modal('ESLL Connect',studioBack()+'<div class="deviceSetup"><h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, сетевой очереди и настройкам звука. Пару можно запомнить на доверенных устройствах. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
   return
  }
  const code=connect.key.slice(5)
- modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(connect.host?'<p>Источник · скопируйте ключ на второе устройство</p><button class="secretKey" onclick="navigator.clipboard.writeText(this.textContent).then(()=>notice(&quot;Ключ скопирован&quot;))">'+code+'</button>'+qrImage(code):'<div id="remoteNow"></div><div class="remoteKeys">'+btn('skip-back','Предыдущий','remoteCommand(&quot;prev&quot;)')+btn('play','Пауза или воспроизведение','remoteCommand(&quot;toggle&quot;)')+btn('skip-forward','Далее','remoteCommand(&quot;next&quot;)')+'</div><label>Громкость<input type="range" min="0" max="100" value="70" id="pairVolume" onchange="remoteCommand(&quot;volume&quot;,+this.value)"></label><label>Позиция<input type="range" id="pairSeek" min="0" max="1000" onchange="remoteCommand(&quot;seek&quot;,+this.value)"></label><button class="deviceAction" onclick="takePlayback()">Перенести сюда</button><div id="pairQueue"></div>')+
- '<p id="pairStatus">Ожидаем подключения…</p><button class="deviceAction disconnect" onclick="endConnect()">Отключить</button></div>','connect')
+ modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(connect.host?'<p>Источник · скопируйте ключ на второе устройство</p><button class="secretKey" onclick="navigator.clipboard.writeText(this.textContent).then(()=>notice(&quot;Ключ скопирован&quot;))">'+code+'</button>'+qrImage(code):'<div id="remoteNow"></div><p id="remoteClock"></p><div class="remoteKeys">'+btn('skip-back','Предыдущий','remoteCommand(&quot;prev&quot;)')+btn('play','Пауза или воспроизведение','remoteCommand(&quot;toggle&quot;)')+btn('skip-forward','Далее','remoteCommand(&quot;next&quot;)')+'</div><label>Громкость<input type="range" min="0" max="100" value="70" id="pairVolume" onchange="remoteCommand(&quot;volume&quot;,+this.value)"></label><label>Позиция<input type="range" id="pairSeek" min="0" max="1000" onchange="remoteCommand(&quot;seek&quot;,+this.value)"></label><button class="deviceAction" onclick="takePlayback()">Перенести сюда</button><button class="nav" onclick="copyPairSound()">Применить звук источника</button><div id="pairQueue"></div>')+
+ '<p id="pairStatus">Ожидаем подключения…</p><button class="nav" onclick="rememberPair()">'+(connect.saved?'Забыть пару':'Запомнить пару здесь')+'</button><button class="deviceAction disconnect" onclick="endConnect()">Отключить</button></div>','connect')
  renderPair()
 }
-function endConnect(){
+function rememberPair(){
+ if(!connect)return
+ try{
+  if(connect.saved)localStorage.removeItem('esllPair')
+  else localStorage.setItem('esllPair',JSON.stringify({key:connect.key.slice(5),host:connect.host}))
+  connect.saved=!connect.saved
+  openConnect()
+  if(connect.saved)notice('Для автоподключения запомните пару на обоих устройствах')
+ }catch{notice('Не удалось сохранить пару')}
+}
+function endConnect(unload=false){
+ if(!unload&&connect){
+  if(connect.saved)try{localStorage.removeItem('esllPair')}catch{}
+  if(connect.peer)emitEvent(connect.key,'bye')
+ }
+ handOff=null
  if(connect){cancelRead(connect.key);clearInterval(connect.timer);connect=null}
  if(mode==='connect')pop.close()
 }
-function beginConnect(code){
+function beginConnect(code,restoreHost=false,saved=false){
  if(code&&!/^[a-f0-9]{32}$/.test(code.trim()))return notice('Проверьте ключ')
  endConnect()
  const key='pair-'+(code?.trim()||deviceKey())
- connect={host:!code,key,since:Date.now(),peer:'',snapshot:null,last:0}
+ connect={host:!code||restoreHost,key,since:Date.now(),peer:'',snapshot:null,last:0,saved,page:0,lastSeen:Date.now()}
  watchChannel(key,receivePair,900)
- if(code)emitEvent(key,'hello')
- else connect.timer=setInterval(()=>{if(connect?.peer&&isPlaying()&&Date.now()-connect.last>29000)broadcastPair()},5000)
- openConnect()
+ if(!connect.host)emitEvent(key,'hello')
+ connect.timer=setInterval(pairTick,5000)
+ if(!saved)openConnect()
+}
+function pairTick(){
+ const c=connect
+ if(!c)return
+ if(c.peer&&Date.now()-c.lastSeen>45000){healthEvent('pair');c.peer='';c.snapshot=null}
+ if(c.host&&c.peer&&Date.now()-c.last>14000)broadcastPair()
+ if(!c.host&&(!c.peer||Date.now()-c.lastSeen>18000))emitEvent(c.key,'hello')
+ if(!c.host&&c.peer&&Date.now()-(c.ping||0)>15000){c.ping=Date.now();emitEvent(c.key,'ping')}
+ renderPair()
+}
+function pairPosition(s){
+ return Math.max(0,(+s.position||0)+(s.playing?Math.max(0,Date.now()-s.at)/1000*(+s.rate||1):0))
 }
 function broadcastPair(){
  if(!connect?.host||!connect.peer)return
  connect.last=Date.now()
- emitEvent(connect.key,'snapshot',pairState())
+ emitEvent(connect.key,'snapshot',pairState(connect.page))
 }
 function renderPair(){
  const status=document.getElementById('pairStatus')
  if(!status||!connect)return
  const c=connect,s=c.snapshot
- status.textContent=c.peer?'Подключено':readers.get(c.key)?.online===false?'Переподключение…':'Ожидаем подключения…'
+ status.textContent=readers.get(c.key)?.online===false?'Переподключение…':c.peer?'Подключено':'Ожидаем подключения…'
  if(!s||c.host)return
  document.getElementById('remoteNow').textContent=s.current?s.current.artist+' — '+s.current.name:'Выберите сетевой трек на источнике'
- document.getElementById('pairQueue').innerHTML=s.items.map(t=>'<p>'+esc(t.artist)+' · '+esc(t.name)+'</p>').join('')
+ const panel=document.getElementById('pairQueue')
+ const signature=s.rev+'|'+s.page
+ if(panel.dataset.rev!==signature){
+  panel.dataset.rev=signature
+  panel.innerHTML='<div class="qTools">'+(s.page?btn('chevron-left','Назад','remoteCommand(&quot;page&quot;,'+(s.page-1)+')'):'')+'<b>Очередь · '+s.total+'</b>'+((s.page+1)*pairSize<s.total?btn('chevron-right','Далее','remoteCommand(&quot;page&quot;,'+(s.page+1)+')'):'')+'</div>'+
+   s.items.map((t,k)=>'<div class="pairRow"><button class="cut" onclick="pairEdit('+k+',&quot;play&quot;)">'+esc(t.name)+'<small>'+esc(t.artist)+'</small></button>'+[['arrow-up','Выше','up'],['arrow-down','Ниже','down'],['x','Убрать','remove']].map(([icon,title,op])=>btn(icon,title,'pairEdit('+k+',&quot;'+op+'&quot;)')).join('')+'</div>').join('')
+  icons()
+ }
+ const position=pairPosition(s)
+ document.getElementById('remoteClock').textContent=(s.playing?'Играет':'Пауза')+' · '+time(Math.min(position,s.current?.d||position))+' / '+time(s.current?.d||0)
  const volume=document.getElementById('pairVolume'),pos=document.getElementById('pairSeek')
  if(document.activeElement!==volume)volume.value=100*s.volume
- if(document.activeElement!==pos)pos.value=1000*s.position/(s.current?.d||1)
+ if(document.activeElement!==pos)pos.value=1000*position/(s.current?.d||1)
+}
+function pairEdit(k,op){
+ const s=connect?.snapshot
+ if(s?.items[k])remoteCommand(op,{key:s.items[k].key,rev:s.rev})
 }
 function remoteCommand(op,value){
  if(!connect?.snapshot){notice('Сначала подключите источник');return Promise.resolve(false)}
- return emitEvent(connect.key,'command',{op,value})
+ return emitEvent(connect.key,'command',{op,value,current:connect.snapshot.current?.key,rev:connect.snapshot.rev})
 }
 function receivePair(e){
  const c=connect,d=e.data
  if(!c||e.sender===clientKey||e.at<c.since-15000||Date.now()-e.at>90000||c.peer&&c.peer!==e.sender)return
+ if(e.at>Date.now()+15000)return
+ if(e.at<c.since&&c.saved&&!c.peer)return
+ c.lastSeen=Date.now()
+ if(c.peer&&e.kind==='bye'){if(c.saved)try{localStorage.removeItem('esllPair')}catch{};endConnect(true);notice('Устройство отключилось');return}
+ if(c.host&&e.kind==='ping')return
+ if(!c.host&&e.kind==='taken'&&c.peer&&d.key===c.taking){
+  c.taking=null;changeSource(true);return
+ }
+ if(!c.host&&e.kind==='batch'&&c.peer&&c.pull?.rev===d.rev&&c.pull.page===d.page){
+  c.pull.resolve(d);return
+ }
  if(c.host&&e.kind==='hello'){c.peer=e.sender;broadcastPair()}
  else if(!c.host&&e.kind==='snapshot'){
+  if(c.snapshot?.at>e.at)return
   c.peer=e.sender
-  c.snapshot={...d,current:safeTrack(d.current),items:(Array.isArray(d.items)?d.items:[]).slice(0,12).map(safeTrack).filter(Boolean),at:e.at}
+  c.snapshot={...d,page:Math.max(0,Math.floor(+d.page||0)),total:Math.max(0,Math.floor(+d.total||0)),current:safeTrack(d.current),items:(Array.isArray(d.items)?d.items:[]).slice(0,12).map(safeTrack).filter(Boolean),at:e.at}
  }else if(c.host&&c.peer===e.sender&&e.kind==='command'&&Date.now()-e.at<15000){
   if(partyState&&!partyState.isHost)return
+  if(d.op==='page'){c.page=Number(d.value)||0;broadcastPair();return}
+  if(d.op==='batch'){
+   const page=pairState(d.value?.page)
+   if(d.value?.rev===page.rev)emitEvent(c.key,'batch',page)
+   return
+  }
+  if(['play','remove','up','down'].includes(d.op)){
+   const ids=pairIds(),k=ids.findIndex(i=>tracks[i].key===d.value?.key)
+   if(k<0||pairRevision(ids)!==d.value.rev)return broadcastPair()
+   if(d.op==='play')start(ids[k],queue,mix)
+   else if(d.op==='remove')moveQueueTrack(ids[k],0)
+   else{
+    const to=ids[k+(d.op==='up'?-1:1)]
+    if(to!==undefined)reorderQueueTrack(ids[k],to)
+   }
+  }
+  if(d.op==='seek'&&d.current&&d.current!==tracks[id]?.key)return broadcastPair()
   if(d.op==='prev')step(-1)
   if(d.op==='next')step(1)
   if(d.op==='toggle')toggle()
-  if(d.op==='take'&&tracks[id]?.key===d.value){
+  if(d.op==='take'&&tracks[id]?.key===d.value&&!partyState&&(!d.rev||pairRevision(pairIds())===d.rev)){
    if(isPlaying())toggle()
-   changeSource(false)
+   emitEvent(c.key,'taken',{key:d.value});changeSource(false)
    return
   }
   if(d.op==='volume'&&Number.isFinite(d.value)){vol.value=Math.max(0,Math.min(100,d.value));vol.oninput()}
@@ -142,33 +220,59 @@ function receivePair(e){
  }
  renderPair()
 }
-function takePlayback(){
+function pairSound(a){
+ if(!a||!Array.isArray(a.eqGains)||a.eqGains.length!==10)return null
+ return {speed:clampSpeed(a.speed),preservesPitch:!!a.preservesPitch,reverb:clampReverb(a.reverb),pan:clampPan(a.pan),mode8d:!!a.mode8d,normalize:!!a.normalize,eqEnabled:!!a.eqEnabled,eqGains:a.eqGains.map(n=>Math.max(-12,Math.min(12,+n||0))),eqPreset:'custom',fxMode:Object.hasOwn(FX_MODES,a.fxMode)?a.fxMode:''}
+}
+function copyPairSound(){
+ const sound=pairSound(connect?.snapshot?.sound)
+ if(!sound)return notice('Настройки пока недоступны')
+ Object.assign(state,sound);applySpeed();applyEq();save();notice('Звук синхронизирован')
+}
+async function takePlayback(){
  const s=connect?.snapshot
  if(!s?.current)return notice('Нет сетевого трека для переноса')
  if(Date.now()-s.at>65000)return notice('Данные устарели. Переподключите устройство.')
  if(partyState)return notice('Сначала выйдите из Jam')
- const ids=friendTrackIds([s.current,...s.items])
+ const c=connect
+ if(c.busy)return
+ c.busy=true
+ const items=[],presets={}
+ try{
+  for(let page=0;page<Math.max(1,Math.ceil(s.total/pairSize));page++){
+   const batch=page===s.page?s:await new Promise((resolve,reject)=>{
+    const timer=setTimeout(reject,9000)
+    c.pull={rev:s.rev,page,resolve:r=>{clearTimeout(timer);resolve(r)}}
+    remoteCommand('batch',{page,rev:s.rev}).then(ok=>{if(!ok)reject()})
+   })
+   if(c!==connect||c.snapshot?.rev!==s.rev)throw Error()
+   items.push(...batch.items.slice(0,pairSize).map(safeTrack).filter(Boolean))
+   for(const [key,value] of Object.entries(batch.presets||{}))if(key.startsWith('track:'))presets[key]=value
+  }
+ }catch{return notice('Очередь изменилась или устройство недоступно. Повторите перенос.')}
+ finally{c.pull=null;c.busy=false}
+ const ids=friendTrackIds([s.current,...items])
+ if(tracks[ids[0]]?.key!==s.current.key)return notice('Не удалось загрузить запись')
  for(const i of ids){
-  const key='track:'+tracks[i].key,item=s.presets?.[key],a=item?.sound
+  const key='track:'+tracks[i].key,item=presets[key],a=item?.sound
   if(!a||!Array.isArray(a.eqGains)||a.eqGains.length!==10)continue
-  const sound={speed:clampSpeed(a.speed),preservesPitch:!!a.preservesPitch,reverb:clampReverb(a.reverb),pan:clampPan(a.pan),mode8d:!!a.mode8d,normalize:!!a.normalize,eqEnabled:!!a.eqEnabled,eqGains:a.eqGains.map(n=>Math.max(-12,Math.min(12,+n||0))),eqPreset:'custom',fxMode:Object.hasOwn(FX_MODES,a.fxMode)?a.fxMode:''}
+  const sound=pairSound(a)
   state.trackPresets??={}
   const items=state.trackPresets[key]?.items?.filter(p=>p.name!=='Connect')||[]
   items.push({name:'Connect',sound});state.trackPresets[key]={items,active:items.length-1}
  }
- const at=(+s.position||0)+(s.playing?Math.max(0,Date.now()-s.at)/1000*(+s.rate||1):0)
+ const latest=c.snapshot
  pop.close()
- handOff={key:s.current.key,at,until:Date.now()+30000}
+ handOff={key:s.current.key,snapshot:latest,until:Date.now()+30000}
  if(id===ids[0]){Object.assign(state,fxDefaults||{});fxTrack=''}
  start(ids[0],ids);save()
 }
 function changeSource(host){
  if(!connect)return
- clearInterval(connect.timer)
- connect.host=host;connect.snapshot=null
+ connect.host=host;connect.snapshot=null;connect.page=0
+ if(connect.saved)try{localStorage.setItem('esllPair',JSON.stringify({key:connect.key.slice(5),host}))}catch{}
  if(host){
   broadcastPair()
-  connect.timer=setInterval(()=>{if(connect?.peer&&isPlaying()&&Date.now()-connect.last>29000)broadcastPair()},5000)
  }
  if(pop.open&&mode==='connect')openConnect()
 }
@@ -176,9 +280,20 @@ function networkPlaying(){
  if(handOff){
   const h=handOff;handOff=null
   if(tracks[id]?.key===h.key&&Date.now()<h.until){
-   jump(Math.min(h.at,Math.max(0,(tracks[id].d||86400)-1)))
+   jump(Math.min(pairPosition(h.snapshot),Math.max(0,(tracks[id].d||86400)-1)))
    const paired=connect
-   if(paired)remoteCommand('take',h.key).then(ok=>{if(ok&&paired===connect)changeSource(true)})
+   if(!h.snapshot.playing&&isPlaying())toggle()
+   if(paired){
+    paired.taking=h.key
+    remoteCommand('take',h.key)
+    setTimeout(()=>{
+     if(connect===paired&&paired.taking===h.key){
+      paired.taking=null
+      if(tracks[id]?.key===h.key&&isPlaying())toggle()
+      notice('Источник не подтвердил перенос')
+     }
+    },10000)
+   }
   }
  }
  if(connect?.host)broadcastPair()
@@ -395,6 +510,10 @@ async function transferJam(name){
  if(partyState&&!partyState.isHost){startPartyLoop();openParty();notice('Управление передано')}
 }
 function installNetwork(){
+ try{
+  const saved=JSON.parse(localStorage.esllPair||'null')
+  if(saved&&/^[a-f0-9]{32}$/.test(saved.key))beginConnect(saved.key,!!saved.host,true)
+ }catch{}
  setInterval(()=>{
   watchJam()
   updateMembers()
@@ -408,10 +527,10 @@ function installNetwork(){
    }
   }
   if(connect?.host&&connect.peer){
-   const next=[id,isPlaying(),queue.length,queue[queue.indexOf(id)+1],audio.volume.toFixed(2),state.speed].join(':')
+   const next=[id,isPlaying(),queue.join(','),JSON.stringify(soundSnapshot()),audio.volume.toFixed(2),state.speed].join(':')
    if(lastPairKey!==next&&!isCrossfading()&&Date.now()-connect.last>1000){lastPairKey=next;broadcastPair()}
   }
   if(state.onlineStatus&&!document.hidden&&Date.now()-lastCardPublishAt>115000&&accountData?.profile)publishMyProfileCard()
  },1000)
- window.addEventListener('pagehide',()=>{for(const key of readers.keys())cancelRead(key);endConnect()})
+ window.addEventListener('pagehide',()=>{for(const key of readers.keys())cancelRead(key);endConnect(true)})
 }

@@ -1667,7 +1667,8 @@ test('Студия показывает доступные кнопки, выб�
  ctx.chooseSleep(0)
  assert.match(ctx.html,/aria-pressed="true" aria-label="Отключить таймер"/)
  ctx.customStudio()
- assert.equal((ctx.html.match(/role="switch"/g)||[]).length,9)
+ assert.equal((ctx.html.match(/role="switch"/g)||[]).length,8)
+ assert.doesNotMatch(ctx.html,/showPeaks/)
  assert.equal((ctx.html.match(/aria-pressed="true"/g)||[]).length,1)
  assert.match(ctx.html,/aria-label="Фиолетовый" aria-pressed="true"/)
 })
@@ -1768,4 +1769,138 @@ test('Офлайн-карточка исполнителя объединяет 
  const ctx={tracks:[{artist:'Арт',name:'Один'},{artist:'АРТ',name:'один'},{artist:'Арт',name:'Два'},{artist:'Арт',name:'Другой - Песня',video:true},{artist:'Артем',name:'Три'}],state:{fav:[0,1],recent:[3,4],lists:[['Микс',2]]}}
  runInNewContext(readFileSync('web/features.js','utf8'),ctx)
  assert.deepEqual([...ctx.artistLibrary('арт')],[0,2])
+})
+
+test('Волна не зацикливает пять треков и не разбавляет их чужими ответами',async()=>{
+ const c=waveFixture()
+ c.state.recent=[0];c.state.fav=[0];c.mix=true
+ const five=Array.from({length:5},(_,k)=>({artist:'Гость '+k,name:'Песня '+k,key:'ya:'+k,source:'ya',related:true,reason:'song'}))
+ c.tracks.push(...five)
+ c.callApi=async()=>({items:[...five,c.tracks[3]]})
+ await c.loadWave(true)
+ assert.equal(c.queue.length,6)
+ assert.ok(!c.queue.includes(3))
+ c.id=c.queue.at(-1)
+ runInNewContext('waitingWave=true',c)
+ await c.loadWave(true)
+ assert.equal(c.played,undefined)
+ assert.equal(c.mix,false)
+})
+test('Волна исключает переиздания, соблюдает выбранный срок и точный режим открытий',()=>{
+ const c=waveFixture()
+ c.journal=[{artist:'Gamma',name:'Twin (Official Audio)',at:Date.now()-36*3600000,seconds:90}]
+ c.state.waveHours=48
+ assert.equal(c.freshWave([2]).length,0)
+ c.state.waveHours=24
+ assert.equal(c.freshWave([2]).length,1)
+ c.state.waveMode='new'
+ assert.equal(c.rateWave([2],new Set([2])).length,0)
+})
+test('Длинная сессия сохраняет исходный лайк и исключает повторения из пересекающихся выдач',async()=>{
+ const c=waveFixture()
+ c.mix=true;c.state.fav=[0];c.journal=[]
+ const rows=Array.from({length:180},(_,k)=>({source:'ya',key:'ya:'+k,name:'Трек '+k,artist:'Артист '+k%18,reason:'song',related:true}))
+ c.tracks.push(...rows)
+ let page=0
+ c.callApi=async(route,p)=>{
+  assert.ok(p.getAll('seed').some(x=>JSON.parse(x)[0]==='sc:0'))
+  const from=page++*22
+  return {items:rows.slice(from,from+35)}
+ }
+ const seen=new Set()
+ for(let n=0;n<6;n++){
+  c.id=c.queue.at(-1)
+  await c.loadWave(true)
+  const batch=c.queue.slice(c.queue.indexOf(c.id)+1)
+  assert.ok(batch.length>=16)
+  for(const i of batch){
+   assert.ok(!seen.has(i));seen.add(i)
+   c.journal.push({...c.tracks[i],at:Date.now(),seconds:120})
+   c.state.recent.unshift(i)
+  }
+ }
+ assert.ok(seen.size>120)
+})
+test('Connect листает всю сетевую очередь, игнорирует устаревшие правки и локальные файлы',()=>{
+ const host=networkClient()
+ host.tracks.push(...Array.from({length:21},(_,i)=>({source:'au',key:'au:'+(i+2),artist:'A',name:'Song '+i})),{url:'file:///private',name:'Private'})
+ host.upcomingQueue=()=>host.tracks.slice(1).map((_,k)=>k+1)
+ runInNewContext("connect={host:true,key:'test',peer:'phone',since:Date.now()}",host)
+ const batch=host.pairState(2)
+ assert.equal(batch.total,21);assert.equal(batch.items.length,5)
+ assert.ok(!JSON.stringify(batch).includes('Private'))
+ host.moveQueueTrack=(i,n)=>{host.changed=[i,n]}
+ host.broadcastPair=()=>{}
+ const e={sender:'phone',at:Date.now(),kind:'command',data:{op:'remove',value:{key:batch.items[0].key,rev:'old'}}}
+ host.receivePair(e)
+ assert.equal(host.changed,undefined)
+ e.data.value.rev=batch.rev
+ host.receivePair(e)
+ assert.deepEqual(host.changed,[17,0])
+ assert.equal(host.pairPosition({position:32,playing:false,at:0}),32)
+})
+test('Connect переносит 21 трек в правильном порядке с подтверждением источника',async()=>{
+ const host=networkClient(),phone=networkClient()
+ host.tracks.push(...Array.from({length:20},(_,i)=>({source:'au',key:'au:'+(i+2),artist:'A',name:'Song '+i})))
+ host.upcomingQueue=()=>host.tracks.slice(1).map((_,k)=>k+1)
+ runInNewContext("connect={host:true,key:'test',peer:'phone',since:Date.now()}",host)
+ runInNewContext("connect={host:false,key:'test',peer:'pc',since:Date.now()}",phone)
+ phone.receivePair({kind:'snapshot',data:host.pairState(1),at:Date.now(),sender:'pc'})
+ phone.friendTrackIds=items=>{phone.tracks=items;return items.map((_,k)=>k)}
+ phone.start=(i,ids)=>{phone.queue=ids}
+ Object.assign(phone,{pop:{close(){},open:false},fxDefaults:null,fxTrack:'',save(){},clearTimeout(){}})
+ phone.remoteCommand=async(op,value)=>{
+  if(op==='batch')phone.receivePair({kind:'batch',data:host.pairState(value.page),at:Date.now(),sender:'pc'})
+  return true
+ }
+ await phone.takePlayback()
+ assert.equal(phone.queue.length,21)
+ assert.deepEqual(Array.from(phone.tracks,t=>t.key),host.tracks.map(t=>t.key))
+ phone.networkPlaying()
+ assert.equal(runInNewContext('connect.host',phone),false)
+ phone.broadcastPair=()=>{}
+ phone.receivePair({kind:'taken',data:{key:'au:1'},at:Date.now(),sender:'pc'})
+ assert.equal(runInNewContext('connect.host',phone),true)
+})
+test('Крупная обложка не изменяет миниатюру, внешние адреса не подменяются',()=>{
+ const c={localStorage:{esllArtwork:'{'},URL,esc:s=>s}
+ runInNewContext(readFileSync('web/covers.js','utf8').split('function observeCover')[0],c)
+ const tiny='https://avatars.yandex.net/get-music-content/123/album/100x100'
+ assert.equal(c.largeArtwork(tiny)[0],tiny.replace('100x100','orig'))
+ assert.ok(c.trackArt({cover:tiny},1,true).includes('data-large'))
+ assert.equal(c.largeArtwork('https://example.com/100x100').length,0)
+ assert.match(c.largeArtwork('https://is1-ssl.mzstatic.com/image/thumb/xyz/100x100bb.jpg')[0],/1200x1200/)
+})
+
+test('Проверка обновлений при лимите GitHub предлагает страницу, без установки непроверенного файла',async t=>{
+ const {checkUpdate}=await import('./update.mjs?fallback')
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  if(options.method==='HEAD')return new Response(null,{status:302,headers:{location:'https://github.com/wxrrry/esll-music/releases/tag/v99.0.0'}})
+  return new Response(null,{status:403})
+ })
+ const update=await checkUpdate(true)
+ assert.equal(update.available,true)
+ assert.equal(update.assetName,'')
+ assert.equal(update.digest,'')
+ assert.match(update.releaseUrl,/releases\/tag\/v99\.0\.0$/)
+})
+test('Волна не подменяет оригинал кавером или короткой записью',()=>{
+ const c=playerHarness(async()=>({items:[]}))
+ const song={name:'Море'}
+ assert.equal(c.waveRecording(song,{name:'Море (cover)',rank:.95}),false)
+ assert.equal(c.waveRecording(song,{name:'Море',access:'SNIP',rank:1}),false)
+ assert.equal(c.waveRecording(song,{name:'Море',rank:.69}),false)
+ assert.equal(c.waveRecording(song,{name:'Море',rank:1}),true)
+})
+test('После потери связи восстанавливается лишь тот же трек',()=>{
+ const c=playerHarness(async()=>({items:[]}))
+ Object.assign(c,{partyState:null,tracks:[{source:'au',key:'au:x'}],id:0,queue:[0],mix:false,activeFile:null,currentPosition:()=>72,isPlaying:()=>true,pendingResumeTime:0})
+ c.interruptStream()
+ c.isPlaying=()=>false
+ c.start=i=>{c.resumed=i}
+ c.recoverStream()
+ assert.equal(c.resumed,0)
+ assert.equal(c.pendingResumeTime,72)
+ c.isPlaying=()=>true;c.interruptStream();c.id=1;c.resumed=-1;c.recoverStream()
+ assert.equal(c.resumed,-1)
 })

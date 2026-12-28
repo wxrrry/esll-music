@@ -1,5 +1,17 @@
 const tracks=[]
-let state=JSON.parse(localStorage.esll1||'null')||{version:2,user:'Слушатель',fav:[],recent:[],lists:[],remote:[]}
+function readLibrary(){
+ try{
+  const s=JSON.parse(localStorage.esll1||'null')
+  if(!s||typeof s!=='object'||Array.isArray(s))return null
+  for(const field of ['fav','recent','remote','lists'])if(!Array.isArray(s[field]))s[field]=[]
+  s.lists=s.lists.filter(Array.isArray)
+  return s
+ }catch{
+  try{localStorage.esllRecovery=localStorage.esll1}catch{}
+  return null
+ }
+}
+let state=readLibrary()||{version:2,user:'Слушатель',fav:[],recent:[],lists:[],remote:[]}
 state.noClips??=true
 state.reactiveWave??=true
 if(state.version!==2){
@@ -175,7 +187,7 @@ const save=()=>{
  const remote=[],map=new Map()
  tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
- try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});if(typeof scheduleEsllSync==='function')scheduleEsllSync()}catch{notice('Недостаточно места в браузере для сохранения');return false}
+ try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});if(typeof scheduleEsllSync==='function')scheduleEsllSync()}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
 }
 const icons=()=>lucide.createIcons(),ic=(n,c='')=>'<i data-lucide="'+n+'" class="'+c+'"></i>',btn=(n,t,fn,c='')=>'<button title="'+t+'" aria-label="'+t+'" class="'+c+'" onclick="'+fn+'">'+ic(n)+'</button>',art=i=>trackArt(tracks[i],i),time=d=>!d&&d!==0?'—':Math.floor(d/60)+':'+String(Math.floor(d%60)).padStart(2,'0'),info=i=>'<span class="cut"><b>'+esc(tracks[i].name)+'</b><small>'+esc(tracks[i].artist)+'</small></span>'
 const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['heart','Избранное'],recent:['history','Недавние'],local:['folder','Мои файлы'],queue:['list-music','Очередь'],search:['search','Результаты поиска']}
@@ -343,10 +355,11 @@ buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',sh
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
-function shiftCards(d){offset=(offset+d+waveIds.length)%waveIds.length;draw()}
+function shiftCards(d){if(!waveIds.length)return;offset=(offset+d+waveIds.length)%waveIds.length;draw()}
 function selectTrack(i){if(page==='queue')return start(i,queue,mix);start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  if(!retry&&typeof resetTrackWave==='function'&&(!w||ids!==queue||radioPending))resetTrackWave()
+ if(i!==id){pendingResumeTime=0;lostPlayback=null}
  if(!retry)exactSelection=fromSearch?i:-1
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
@@ -399,6 +412,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
 }
 function playAudio(){partyLaunch(()=>audio.play()).catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
 function toggle(){
+ lostPlayback=null
  if(typeof radioPending!=='undefined'&&radioPending){resetTrackWave();draw();return}
  if(starting){
   if(typeof partyChanged==='function'){partyStart=0;partyChanged()}
@@ -432,9 +446,11 @@ files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
 query.onfocus=showFinder;query.onclick=showFinder;query.oninput=typeSearch;query.onkeydown=finderKey
 document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.classList.remove('open')})
 document.onkeydown=shortcuts
+monitorStream()
 audio.onplaying=()=>{
+ clearTimeout(stalledTimer)
  if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return
- if(pendingResumeTime>3&&audio.duration&&pendingResumeTime<audio.duration-2){
+ if(pendingResumeTime>0&&audio.duration&&pendingResumeTime<audio.duration-2){
   try{audio.currentTime=pendingResumeTime}catch{}
  }
  pendingResumeTime=0

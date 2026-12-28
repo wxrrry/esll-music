@@ -28,6 +28,7 @@ function extraTools(i){
  if(t.source&&typeof networkTrackTools==='function')html+=networkTrackTools(i)
  if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button>'
  html+='<button class="nav" onclick="pop.close();trackWave('+i+')">'+ic('radio')+'Волна по треку</button>'
+ if(t.artist)html+='<button class="nav" onclick="lessLike('+i+')">'+ic('minus-circle')+((state.lessArtists||[]).includes(artistIdentity(t))?'Вернуть артиста в Волну':'Меньше похожего')+'</button>'
  if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a>'
  html+='<button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться карточкой</button>'
  if(t.key&&typeof offlineEntry==='function'){
@@ -435,7 +436,7 @@ function renderAlbum(){
   +'<div class="plHeadInfo"><small>АЛЬБОМ'+(a.releaseDate?' · '+esc(a.releaseDate):'')+'</small><h2>'+esc(a.title)+'</h2>'
   +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:albumData.artist,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
   +'<div class="actions" style="margin-top:14px">'
-  +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button>':'')
+  +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(albumTracks)">'+ic('radio')+'Волна по альбому</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button>':'')
   +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">'+(a.source==='dz'?'Deezer':'Apple Music')+' ↗</a>':'')
   +'</div></div></div></div>'
  view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
@@ -506,7 +507,7 @@ function renderArtist(){
   +'<h1>'+esc(p.name||artistName)+'</h1>'
   +(fansLabel?'<small>'+esc(fansLabel)+'</small>':'')
   +'<div class="actions">'
-  +(artistTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="openArtistCard(artistProfile,true)">'+ic('radio')+'Радио</button>':'')
+  +(artistTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(artistTracks)">'+ic('radio')+'Волна по артисту</button>':'')
   +(p.spotifyUrl?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(p.spotifyUrl)+'">Spotify ↗</a>':'')
   +'</div></div></div>'
  const albHtml=artistAlbums.length?'<div class="title"><h2>Альбомы <em>и релизы</em></h2></div><div class="cards artistAlbums">'+artistAlbums.map((a,index)=>'<button class="card real" onclick="playArtistAlbum('+index+')">'+(a.cover?'<img loading="lazy" referrerpolicy="no-referrer" class="art" src="'+esc(a.cover)+'" alt="">':'<span class="art badge neutral">'+ic('disc-3')+'</span>')+'<b>'+esc(a.title)+'</b><small>'+esc(a.year||(a.type==='single'?'Сингл':'Альбом'))+'</small></button>').join('')+'</div>':''
@@ -625,7 +626,7 @@ function renderWords(){
  if(stage?.dataset.stamp!==stamp){
   view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
    '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('languages','Показать или скрыть перевод','lyricLanguage()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
-   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+art(id)+
+   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+trackArt(t,id,true)+
    '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
   stage=view.querySelector('.listening')
   stage.querySelector('.trackDeck').append(playerFooter)
@@ -634,7 +635,11 @@ function renderWords(){
  }else if(empty){
   view.querySelector('.credits').outerHTML=lyricToolbar()
  }
- view.querySelector('#audioOrigin').innerHTML=ic('music-2')+esc(audioSource)
+ const fileInfo=activeFile?.offline?offlineEntry(t):activeFile||(!t.source?t:null)
+ const kbps=fileInfo?.size&&audio.duration>0?Math.round(fileInfo.size*8/audio.duration/1000):Number(ver?.bitrateKbps)
+ const format=String(fileInfo?.mime||'').replace(/^audio\//,'').split(';')[0].toUpperCase()
+ const quality=[format,kbps>0&&Number.isFinite(kbps)?'≈ '+kbps+' кбит/с':''].filter(Boolean).join(' · ')
+ view.querySelector('#audioOrigin').innerHTML=ic('music-2')+esc(audioSource+(quality?' · '+quality:''))
  const liked=state.fav.includes(id)
  stage.querySelector('.trackCaption').innerHTML=info(id)+btn(liked?'check':'plus',liked?'Убрать из избранного':'В избранное','like('+id+')',liked?'saved':'')+dislikeBtn(id)+btn('share-2','Поделиться треком','shareTrack('+id+')')+btn('ellipsis','Управление треком','options('+id+')')
  if(lines.length){

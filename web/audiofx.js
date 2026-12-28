@@ -16,6 +16,17 @@ const FX_MODES={
  speedup:{name:'Speed Up',speed:1.3,preserve:true,reverb:0,preset:'flat',mode8d:false},
  audio8d:{name:'8D Audio',speed:1,preserve:true,reverb:0.22,preset:'flat',mode8d:true}
 }
+let levelGain=null,levelSamples=null,levelTimer
+function smoothLevel(){
+ if(!levelGain||!analyser||audio.paused||!state.normalize)return
+ analyser.getFloatTimeDomainData(levelSamples)
+ let energy=0
+ for(const x of levelSamples)energy+=x*x
+ const rms=Math.sqrt(energy/levelSamples.length)
+ if(rms<.018)return
+ const target=Math.min(1.6,Math.max(.5,.126/rms))
+ levelGain.gain.setTargetAtTime(target,eqCtx.currentTime,target<levelGain.gain.value?.65:3)
+}
 let eqCtx=null,eqSource=null,eqFilters=[],dryGain=null,wetGain=null,convolver=null,compressor=null,panner=null,analyser=null,analyserData=null,eqFailed=false,fadeTimer=null,userVolumeBeforeFade=null,crossfadeActive=false,pan8dTimer=null,pan8dPhase=0
 function isCrossfading(){return crossfadeActive}
 function clampPan(v){
@@ -205,7 +216,10 @@ function ensureEqGraph(){
   wetGain.connect(compressor)
   if(panner){compressor.connect(panner);panner.connect(analyser)}
   else compressor.connect(analyser)
-  analyser.connect(eqCtx.destination)
+  levelSamples=new Float32Array(analyser.fftSize)
+  levelGain=eqCtx.createGain()
+  analyser.connect(levelGain);levelGain.connect(eqCtx.destination)
+  audio.addEventListener('loadstart',()=>{levelGain.gain.cancelScheduledValues(eqCtx.currentTime);levelGain.gain.value=1})
   return true
  }catch(e){
   console.warn('AudioFX unavailable:',e)
@@ -225,6 +239,9 @@ function applyReverb(){
  updateFxButton()
 }
 function applyNormalize(){
+ clearInterval(levelTimer)
+ if(state.normalize)levelTimer=setInterval(smoothLevel,250)
+ else if(levelGain)levelGain.gain.setTargetAtTime(1,eqCtx.currentTime,.05)
  if(state.normalize&&ensureEqGraph()){
   if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
  }

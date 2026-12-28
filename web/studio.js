@@ -10,7 +10,7 @@ let journal=studioRead('journal',[]),sessionListen=null,tempoMap=studioRead('tem
 function startJournal(){
  if(state.noPlays||!tracks[id])return
  const t=tracks[id]
- const event={day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||(typeof songStyle==='function'?songStyle(id):'')).slice(0,32),seconds:0,length:Number(t.d)||0}
+ const event={at:Date.now(),day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||(typeof songStyle==='function'?songStyle(id):'')).slice(0,32),seconds:0,length:Number(t.d)||0}
  sessionListen={id,event}
  journal.push(event)
  if(journal.length>6500)journal=journal.slice(-6000)
@@ -42,6 +42,10 @@ function journalStats(days,now=new Date()){
  const top=map=>[...map].sort((a,b)=>b[1]-a[1]).slice(0,5)
  return {count,seconds,bins,artists:top(artists),songs:top(songs)}
 }
+function wrappedTime(seconds){
+ const m=Math.floor(seconds/60)
+ return m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m?m+' мин':seconds+' с'
+}
 function openWrapped(days=30){
  const info=journalStats(days),now=new Date()
  const calendar=Array.from({length:days},(_,k)=>{
@@ -49,13 +53,15 @@ function openWrapped(days=30){
   const day=dayKey(d),min=Math.ceil((info.bins.get(day)||0)/60)
   return '<i title="'+day+' · '+min+' мин" style="opacity:'+(min?Math.min(1,.27+min/80):.085)+'"></i>'
  }).join('')
- const top=(label,items,minutes)=>items.length?'<h3>'+label+'</h3>'+items.map(([name,value],k)=>'<div class="topEntry"><small>0'+(k+1)+'</small><b>'+esc(name)+'</b><small>'+(minutes?Math.ceil(value/60)+' мин':value+' ×')+'</small></div>').join(''):''
- modal('Мои итоги','<div class="chips">'+[[7,'Неделя'],[30,'30 дней'],[365,'Год']].map(([n,label])=>'<button class="'+(n===days?'selected':'')+'" onclick="openWrapped('+n+')">'+label+'</button>').join('')+'</div><div class="wrapped"><small>ESLL // WRAPPED</small><strong>'+Math.floor(info.seconds/60)+' мин</strong><b>'+info.count+' прослушиваний · '+info.bins.size+' активных дней</b><div class="calendar" style="--cols:'+Math.ceil(days/7)+'">'+calendar+'</div></div>'+
- (info.count?top('Артисты',info.artists,true)+top('Треки',info.songs,false)+'<button class="cta" onclick="exportWrapped('+days+')">Поделиться карточкой</button>':'<p>Итоги появятся после прослушивания. Дневник ведётся на этом устройстве с момента обновления.</p>')+
- '<button class="nav" onclick="clearJournal()">Очистить дневник</button>')
+ const top=(label,items,minutes)=>items.length?'<section><h3>'+label+'</h3>'+items.map(([name,value],k)=>'<div class="topEntry" style="--pct:'+100*value/items[0][1]+'%"><small>0'+(k+1)+'</small><b>'+esc(name)+'</b><small>'+(minutes?Math.ceil(value/60)+' мин':value+' ×')+'</small></div>').join('')+'</section>':''
+ const tabs=[[7,'Неделя'],[30,'30 дней'],[365,'Год']].map(([n,label])=>'<button aria-pressed="'+(n===days)+'" onclick="openWrapped('+n+')">'+label+'</button>').join('')
+ const leader=info.artists[0]?.[0]
+ modal('ESLL // Wrapped','<div class="replay"><div class="studioTimer">'+tabs+'</div><div class="wrapped"><i class="vinyl"></i><small>ESLL // REPLAY &nbsp; '+now.getFullYear()+'</small><strong>'+wrappedTime(info.seconds)+'</strong><b>Прослушиваний — '+info.count+' · Дней с музыкой — '+info.bins.size+'</b>'+(leader?'<p>Артист № 1</p><h3>'+esc(leader)+'</h3>':'')+'</div>'+
+ (info.count?'<div class="replayTops">'+top('Артисты',info.artists,true)+top('Треки',info.songs,false)+'</div><div class="replayDays"><h3>Активность</h3><div class="calendar" style="--cols:'+Math.ceil(days/7)+'">'+calendar+'</div></div><button class="deviceAction" onclick="exportWrapped('+days+')">'+ic('share-2')+'Поделиться карточкой</button>':'<p>Включите музыку, чтобы увидеть итоги. Дневник хранится на этом устройстве.</p>')+
+ '<button class="replayClear" onclick="clearJournal()">Очистить дневник</button></div>','wrapped')
 }
 function clearJournal(){
- modal('Очистить дневник?','<p>История итогов и предпочтений на этом устройстве будет удалена.</p><div class="chips"><button onclick="openWrapped()">Назад</button><button onclick="journal=[];sessionListen=null;studioStore(&quot;journal&quot;,[]);openWrapped()">Очистить</button></div>')
+ modal('Очистить дневник?','<p>История итогов и предпочтений на этом устройстве будет удалена.</p><div class="chips"><button onclick="openWrapped()">Назад</button><button onclick="journal=[];sessionListen=null;studioStore(&quot;journal&quot;,[]);studioStore(&quot;weekly&quot;,{});openWrapped()">Очистить</button></div>')
 }
 async function exportWrapped(days){
  const data=journalStats(days),c=document.createElement('canvas')
@@ -64,8 +70,9 @@ async function exportWrapped(days){
  bg.addColorStop(0,'#ff334d');bg.addColorStop(.55,'#590f21');bg.addColorStop(1,'#090a0d')
  g.fillStyle=bg;g.fillRect(0,0,c.width,c.height)
  const label=(s,y,size,color='#fff')=>{g.fillStyle=color;g.font='800 '+size+'px Arial';g.fillText(s,75,y,930)}
- label('esll // music     WRAPPED',125,42);label(days+' дней со мной',360,75)
- label(Math.floor(data.seconds/60)+' мин',530,146);label('Любимые артисты',715,45,'#ffbec8')
+ for(let r=315;r>82;r-=4){g.beginPath();g.arc(930,170,r,0,Math.PI*2);g.strokeStyle=r%8===3?'#190612':'#3e1120';g.lineWidth=5;g.stroke()}
+ label('ESLL // WRAPPED',125,42);label('Дней с музыкой — '+data.bins.size+' из '+days,310,48)
+ label(wrappedTime(data.seconds),530,132);label('Любимые артисты',715,45,'#ffbec8')
  data.artists.forEach(([a],i)=>label('0'+(i+1)+'   '+a,815+i*88,56))
  const blob=await new Promise(ok=>c.toBlob(ok))
  const file=new File([blob],'esll-wrapped.png',{type:'image/png'})
@@ -89,6 +96,8 @@ function listeningModel(hour=new Date().getHours()){
 function whyTrack(i){
  const t=tracks[i],model=listeningModel()
  const reasons=[]
+ if(t.reason==='song')reasons.push('Каталог предложил эту песню как похожую на одну из прослушанных.')
+ if(t.reason==='artist')reasons.push('Песня есть в подборке по вашему артисту.')
  if(state.fav.some(n=>artistOf(tracks[n])===artistOf(t)))reasons.push('Вы добавляли этого артиста в любимые.')
  if(state.recent.some(n=>artistOf(tracks[n])===artistOf(t)))reasons.push('Этот исполнитель есть в вашей истории.')
  if(t.genre&&state.recent.some(n=>tracks[n]?.genre===t.genre))reasons.push('В вашей истории есть жанр '+t.genre+'.')
