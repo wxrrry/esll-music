@@ -21,6 +21,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
+const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
 
 function buildTgReply(text, webUrl) {
   const cmd = String(text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase()
@@ -631,6 +632,22 @@ createServer(async (req, res) => {
         return res.end(await result.text())
       }
 
+      if (CATALOG_UPSTREAM && req.method === 'GET') {
+        try {
+          const up = await fetch(`${CATALOG_UPSTREAM}${url.pathname}${url.search}`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(15000),
+          })
+          const body = await up.text()
+          res.writeHead(up.status, {
+            'Content-Type': up.headers.get('content-type') || 'application/json',
+            'Cache-Control': 'no-store',
+          })
+          return res.end(body)
+        } catch (e) {
+          console.error('[catalog-upstream] fallback to local:', e.message)
+        }
+      }
       const result = await api(new Request(url, { method: req.method }))
       res.writeHead(result.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       return res.end(await result.text())
