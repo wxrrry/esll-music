@@ -1,6 +1,5 @@
 /* Studio surfaces inherit the current record's artwork. */
 body{--album:242 56 77}
-body.adaptive:not(.expanded) main{background-image:radial-gradient(ellipse at 86% 0%,rgb(var(--album) / .16),transparent 53%)}
 body.adaptive:not(.expanded) footer{background-image:linear-gradient(105deg,rgb(var(--album) / .14),transparent 72%)}
 body.adaptive dialog{background-image:radial-gradient(ellipse at 100% 0%,rgb(var(--album) / .12),transparent 60%)}
 /* Paint the album tint across the pane, including the gutters around the wave. */
@@ -22,6 +21,7 @@ body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in s
 .topEntry .art{width:40px;height:40px;object-fit:cover;border-radius:8px}
 .topEntry small{color:#aaa;font-variant-numeric:tabular-nums}
 .compat{flex-wrap:wrap;font-size:13px;margin:12px 0;padding:16px;border-radius:14px;background:#ffffff08}
+.compat :is(b,span){max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .compat span{color:#aaa}
 .compat button,.remoteKeys button{background:#ffffff12;padding:9px 14px;border-radius:10px}
 .studioQR{background:white;border-radius:16px;max-width:210px;padding:8px;margin:20px auto}

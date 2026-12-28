@@ -123,9 +123,10 @@ body.expanded footer{display:flex;position:static;flex-direction:column;align-it
  .nowBar{height:60px;justify-content:flex-end;padding-right:6px}
  .lyricTools{top:12px}
  .credits{flex-wrap:wrap;justify-content:center;max-height:58px}
+ .nowBar .lyricTools{max-width:132px}
  .expanded .listening{padding-top:66px}
  .expanded .sleeve .art{top:66px}
- .credits{max-width:calc(100% - 110px);font-size:10px;border-radius:10px;align-self:center}
+ .credits{max-width:calc(100% - 146px);font-size:10px;border-radius:10px;align-self:center}
  .credits span,.credits a{padding:0 5px;height:23px}
  .credits .lyricOffset{border:0}
  .credits a{font-size:0}
@@ -298,7 +299,8 @@ html[data-desktop] .winControls{display:flex}
  --wave-height:clamp(220px,24vw,292px);
  --pane-background:radial-gradient(ellipse 68% 300px at 72% 110px,color-mix(in srgb,var(--wave-main,var(--red)) 24%,transparent),transparent 74%),radial-gradient(ellipse 46% 240px at 18% 90px,color-mix(in srgb,var(--wave-alt,var(--red)) 12%,transparent),transparent 76%),var(--bg-card);
  background:var(--pane-background);
- padding:0 28px 34px;
+ --pane-gutter:28px;
+ padding:0 var(--pane-gutter) 34px;
  scrollbar-width:thin;
  scrollbar-color:#2e2e34 transparent;
 }
@@ -633,7 +635,7 @@ dialog:has(.fxSection){
 .moodGrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:6px}
 .moodCard{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;text-align:left;min-height:84px;padding:12px 14px;border-radius:12px;border:1px solid #ffffff14;transition:transform .2s,border-color .2s}
 .moodCard:hover{transform:translateY(-2px);border-color:#ffffff33;color:#fff}
-.moodCard b{font-size:14px;color:#fff}
+.moodCard b{font-size:14px;color:#fff;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .moodCard small{font-size:11.5px;color:#d6d4de;margin-top:2px;white-space:normal;line-height:1.25}
 .expanded .atmosphere{transform:scale(var(--beat,1))}
 @media(max-width:1120px){.moodGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -765,12 +767,16 @@ dialog:has(.fxSection){
 .artistChip img,.artistFallback{width:38px;height:38px;border-radius:50%;object-fit:cover;flex:none;display:grid;place-items:center;background:#26242c;color:#c8c8d4}
 .artistChip b{font-size:13.5px;color:#fff}
 .artistChip small{font-size:11.5px;color:#9e9eaa;margin-top:1px}
-.artistHero{position:relative;display:flex;align-items:center;gap:26px;padding:34px 28px;margin:0 -28px 10px;overflow:hidden;isolation:isolate;background:#121116;border-bottom:1px solid #ffffff0d}
+.artistHero{position:relative;display:flex;align-items:center;gap:26px;padding:34px 28px;margin:0 0 10px;overflow:hidden;isolation:isolate;background:#121116;border-bottom:1px solid #ffffff0d}
 .artistHeroBg{position:absolute;inset:-24px;background-size:cover;background-position:center;filter:blur(42px) brightness(.42) saturate(1.4);z-index:-1}
 .artistPortrait{width:clamp(112px,14vw,176px);height:clamp(112px,14vw,176px);border-radius:50%;overflow:hidden;flex:none;display:grid;place-items:center;background:#24222b;border:3px solid #ffffff24;box-shadow:0 16px 40px #000a}
 .artistPortrait img{width:100%;height:100%;object-fit:cover}
 .artistPortrait svg{width:46%;height:46%;color:#a8a8b6}
-.artistMeta{min-width:0}
+.artistMeta{min-width:0;overflow-wrap:anywhere}
+#view :is(.profileCover,.artistHero){
+ margin-inline:calc(-1 * var(--pane-gutter));
+ padding-inline:var(--pane-gutter);
+}
 .artistBadge{display:inline-block;font:800 10.5px/1 Inter,Arial,sans-serif;letter-spacing:.12em;color:#1db954;background:#1db9541f;border:1px solid #1db95444;padding:5px 9px;border-radius:999px;margin-bottom:10px}
 .artistMeta h1{font:800 clamp(28px,4vw,54px)/1.05 Unbounded,Inter,Arial,sans-serif;letter-spacing:-.045em;margin:0 0 6px;color:#fff}
 .artistMeta small{color:#d2d0da;font-size:13.5px}
@@ -780,7 +786,7 @@ dialog:has(.fxSection){
 .artistSpLink:hover{background:#1db9542a;border-color:#1db95466;color:#fff}
 .artistAlbums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px}
 @media(max-width:1120px){.artistAlbums{grid-template-columns:repeat(4,minmax(0,1fr))}}
-@media(max-width:820px){.artistHero{flex-direction:column;text-align:center;margin-inline:-16px;padding:24px 16px}.artistMeta .actions{justify-content:center}.artistAlbums{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){.artistHero{flex-direction:column;text-align:center;padding:24px 16px}.artistMeta .actions{justify-content:center}.artistAlbums{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:821px){
  body.videoMode{--side:68px}
  body.videoMode aside{bottom:var(--foot);gap:6px;padding:8px 0 12px;align-items:center}
@@ -796,6 +802,27 @@ dialog:has(.fxSection){
  body.videoMode main{height:calc(100dvh - var(--foot))}
 }
 
+/* Keep the drawer clear of the window controls and flush with the player. */
+@media(min-width:821px) and (hover:hover) and (pointer:fine){
+ body:not(.expanded) #queueDrawer{bottom:var(--foot)}
+ html[data-desktop] #queueDrawer{top:var(--topbar)}
+ body:not(.expanded,.miniWindow) footer{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0, min(40vw,560px)) minmax(0,1fr);
+ }
+ body:not(.expanded) footer :is(#song,.control,#extra){width:100%;min-width:0}
+ #song>button:not(:first-child){flex:none}
+}
+@media(min-width:821px) and (max-width:1100px){
+ #view{--pane-gutter:20px}
+ body:not(.expanded) :is(#extra,#song){gap:6px}
+ body:not(.expanded) #extra button{width:26px;flex:none}
+ body:not(.expanded) #vol{min-width:40px;width:clamp(44px,calc(28vw - 180px),84px)}
+}
+@media(min-width:821px) and (max-width:920px){
+ body:not(.expanded) #song .art{width:36px}
+ body:not(.expanded) .sourceCredit{left:46px}
+}
 /* Responsive */
 @media(max-width:1120px){
  .mixGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -811,7 +838,6 @@ dialog:has(.fxSection){
  header .logo{display:inline-flex}
  .navArrows,.railAvatar{display:none}
  .mobileAvatar{display:grid!important;width:30px;height:30px;font-size:12px}
- #view{padding:0 16px 26px}
  .mixGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .mixCard:nth-child(5){display:none}
  .albumGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -823,7 +849,13 @@ dialog:has(.fxSection){
 }
 /* Keep the animated field continuous at the edges of the hero. */
 #ribbon{filter:none;opacity:1;width:71%;right:-1%;height:100%;top:0;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 89%,transparent)}
-@media(max-width:760px){#ribbon{width:85%;right:-26%;opacity:.8}}
+@media(max-width:760px){#ribbon{width:64%;right:calc(-1 * var(--pane-gutter));opacity:.8}}
+@media(max-width:440px){
+ .hero h1{font-size:clamp(28px,8.5vw,36px)}
+ #ribbon{width:54%;height:68%;top:6%}
+ .moodCard{padding:10px}
+ .moodCard b{font-size:13px}
+}
 
 .trackSound{border-top:1px solid #ffffff14;margin-top:14px;padding-top:14px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .soundTitle,.trackSound form{display:flex;align-items:center;gap:10px}

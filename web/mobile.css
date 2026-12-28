@@ -22,6 +22,7 @@ body.tma .discord {
     --safe-bottom: var(--tg-safe-bottom, env(safe-area-inset-bottom, 0px));
     --tab-h: 60px;
     --mini-h: 62px;
+    --foot: calc(var(--tab-h) + var(--mini-h) + var(--safe-bottom) + 12px);
     background: #070709;
     overscroll-behavior-y: none;
   }
@@ -42,13 +43,18 @@ body.tma .discord {
   }
 
   #view {
-    padding: 0 14px calc(var(--tab-h) + var(--mini-h) + var(--safe-bottom) + 28px);
+    --pane-gutter: 14px;
+    padding: 0 var(--pane-gutter) 20px;
     -webkit-overflow-scrolling: touch;
   }
 
-  .searchSlot {
+  .finding #finder {
     top: calc(var(--safe-top) + 8px);
+    z-index: 41;
   }
+
+  .finding #veil { z-index: 40 }
+  #results { max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 84px) }
 
   #mobileTabs {
     display: grid;
@@ -163,20 +169,18 @@ body.tma .discord {
   }
 }
 
-body.tma #mobileTabs {
-  display: grid;
-}
 @media (max-width:820px), (hover:none) and (pointer:coarse){
  #mobileTabs button{font-size:clamp(9px,2.7vw,11px);padding:0;min-width:0}
- #queueDrawer{width:100%;top:var(--safe-top);bottom:calc(var(--tab-h) + var(--mini-h) + var(--safe-bottom) + 10px);border:0;border-radius:0 0 18px 18px;padding:12px}
+ #queueDrawer{width:100%;top:var(--safe-top);bottom:var(--foot);border:0;border-radius:0 0 18px 18px;padding:12px}
+ body.expanded #queueDrawer{bottom:var(--safe-bottom)}
  #queueDrawer .qItemActions button{width:32px;height:40px}
  #queueDrawer .qItemActions{opacity:1}
  body:not(.expanded) footer{display:flex;align-items:center}
  body:not(.expanded) #song>button:not(:first-child),body:not(.expanded) #song .sourceCredit{display:none}
  body:not(.expanded) footer #buttons button{padding:0;width:32px}
  body:not(.expanded) footer #buttons button.round{width:38px}
- body.expanded .listening{padding-top:calc(54px + var(--safe-top));padding-bottom:var(--safe-bottom)}
- body.expanded .sleeve .art{top:calc(54px + var(--safe-top))}
+ body.expanded .listening{padding-top:calc(66px + var(--safe-top));padding-bottom:var(--safe-bottom)}
+ body.expanded .sleeve .art{top:calc(66px + var(--safe-top))}
  body.expanded .nowBar{opacity:1;pointer-events:auto}
  body.expanded .lyricTools{overflow-x:auto;max-width:98vw}
  body.expanded .lyricTools button{flex:none}
@@ -187,4 +191,12 @@ body.tma #mobileTabs {
  .friendTopRow .track{min-width:0}
  .profileCover .identity{min-width:0}
  .profileCover .identity h1{overflow-wrap:anywhere}
+}
+
+@media(max-width:480px){
+ .row>.sourceTag,.hit>.sourceTag{flex:0 0 56px;text-align:right;line-height:1.15;overflow-wrap:anywhere}
+ .row:has(>.versionFlag)>.sourceTag{display:none}
+ .row>.versionFlag{width:auto;display:block}
+ .row>button:not(.track){min-width:22px;min-height:36px}
+ .row{gap:4px}
 }
