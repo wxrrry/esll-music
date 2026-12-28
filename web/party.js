@@ -194,11 +194,17 @@ async function copyPartyLink(){
  try{await navigator.clipboard.writeText(link);notice('Ссылка-приглашение скопирована')}
  catch{notice(link)}
 }
+async function copyPartyTgLink(){
+ if(!partyState?.code)return
+ const link='https://t.me/esllmusicbot?startapp=party_'+partyState.code
+ try{await navigator.clipboard.writeText(link);notice('Telegram-ссылка скопирована')}
+ catch{notice(link)}
+}
 function openParty(){
  if(partyState?.code){
   const members=(partyState.members||[]).map(m=>'<span class="filterBadge">'+esc(m)+'</span>').join('')
   const html='<div class="partyBox">'
-   +'<div class="partyCodeRow"><div><small>'+(partyState.isHost?'ВЫ ХОСТ КОМНАТЫ':'ВЫ СЛУШАЕТЕ ВМЕСТЕ')+'</small><strong class="partyCode">'+esc(partyState.code)+'</strong></div><div class="chips" style="margin:0;gap:6px"><button class="cta" onclick="copyPartyCode()">'+ic('copy')+'Код</button><button onclick="copyPartyLink()">Ссылка</button></div></div>'
+   +'<div class="partyCodeRow"><div><small>'+(partyState.isHost?'ВЫ ХОСТ КОМНАТЫ':'ВЫ СЛУШАЕТЕ ВМЕСТЕ')+'</small><strong class="partyCode">'+esc(partyState.code)+'</strong></div><div class="chips" style="margin:0;gap:6px"><button class="cta" onclick="copyPartyCode()">'+ic('copy')+'Код</button><button onclick="copyPartyLink()">Ссылка</button><button onclick="copyPartyTgLink()">'+ic('send')+'TG</button></div></div>'
    +'<p>Участники ('+(partyState.members?.length||1)+' / '+(partyState.maxSize||10)+'):</p>'
    +'<div class="partyMembers">'+members+'</div>'
    +'<small>Ведущий выбирает трек и управляет перемоткой. Перед запуском нового трека есть 2,4 секунды на загрузку. Для точной синхронизации включите автоматическую настройку времени Windows.</small>'
@@ -210,7 +216,7 @@ function openParty(){
   return
  }
  const html='<div class="partyBox">'
-  +'<p>Слушайте вместе по коду из 6 символов. Сервер Jam (по умолчанию ntfy.sh) получает имя, сведения о треке и позицию. Код открывает доступ к комнате.</p>'
+  +'<p>Слушайте вместе по коду из 6 символов. Сервер Jam (music.esllstudio.ru) получает имя, сведения о треке и позицию. Код открывает доступ к комнате.</p>'
   +'<button class="cta" style="width:100%;margin:10px 0 18px" onclick="createParty()">'+ic('radio')+'Создать Jam-комнату</button>'
   +'<form class="accountForm" onsubmit="event.preventDefault();joinParty(this.code.value)"><input name="code" placeholder="Код комнаты (6 символов)" maxlength="6" required style="text-transform:uppercase"><button class="cta">Войти</button></form>'
   +'</div>'
@@ -218,7 +224,8 @@ function openParty(){
 }
 window.addEventListener('load',()=>{
  try{
-  const c=new URLSearchParams(location.search).get('party')
+  const sp=new URLSearchParams(location.search)
+  const c=sp.get('party')||sp.get('jam')
   if(c&&c.length===6)setTimeout(()=>joinParty(c),1200)
  }catch{}
 })

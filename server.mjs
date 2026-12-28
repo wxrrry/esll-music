@@ -24,27 +24,36 @@ const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.t
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
 
 const JAM_RELAY_TTL = 2 * 60 * 60 * 1000
-const JAM_RELAY_MAX_TOPICS = 200
 const JAM_RELAY_MAX_EVENTS = 120
 const JAM_TOPIC_RE = /^esll-music-jam-v1-[A-Z0-9]{6}$/
-const jamRelayTopics = new Map()
 const jamRelaySubs = new Map()
+let jamDb = null
+
+function getJamDb() {
+  if (jamDb) return jamDb
+  jamDb = new DatabaseSync(join(DATA_DIR, 'jam-relay.sqlite'))
+  jamDb.exec(`
+    CREATE TABLE IF NOT EXISTS jam_events (
+      id TEXT PRIMARY KEY,
+      topic TEXT NOT NULL,
+      time INTEGER NOT NULL,
+      message TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_jam_events_topic_at ON jam_events(topic, at);
+  `)
+  return jamDb
+}
 
 function pruneJamRelay(topic) {
+  const db = getJamDb()
   const cutoff = Date.now() - JAM_RELAY_TTL
   if (topic) {
-    const list = jamRelayTopics.get(topic)
-    if (!list) return []
-    const kept = list.filter((item) => item.at >= cutoff)
-    if (kept.length) jamRelayTopics.set(topic, kept)
-    else jamRelayTopics.delete(topic)
-    return kept
+    db.prepare('DELETE FROM jam_events WHERE topic = ? AND at < ?').run(topic, cutoff)
+    return db.prepare('SELECT id, time, topic, message FROM jam_events WHERE topic = ? ORDER BY at ASC, rowid ASC').all(topic)
+      .map((r) => ({ id: r.id, time: r.time, event: 'message', topic: r.topic, message: r.message }))
   }
-  for (const [k, list] of jamRelayTopics) {
-    const kept = list.filter((item) => item.at >= cutoff)
-    if (kept.length) jamRelayTopics.set(k, kept)
-    else jamRelayTopics.delete(k)
-  }
+  db.prepare('DELETE FROM jam_events WHERE at < ?').run(cutoff)
   return []
 }
 
@@ -747,24 +756,25 @@ createServer(async (req, res) => {
             return sendJson(res, { error: e.message }, e.status || 400)
           }
           pruneJamRelay()
-          if (!jamRelayTopics.has(topic) && jamRelayTopics.size >= JAM_RELAY_MAX_TOPICS) {
-            const oldestKey = jamRelayTopics.keys().next().value
-            if (oldestKey) jamRelayTopics.delete(oldestKey)
-          }
-          const list = jamRelayTopics.get(topic) || []
+          const db = getJamDb()
           const now = Date.now()
-          const envelope = {
+          const pub = {
             id: crypto.randomBytes(6).toString('base64url'),
             time: Math.floor(now / 1000),
             event: 'message',
             topic,
             message,
-            at: now,
           }
-          list.push(envelope)
-          if (list.length > JAM_RELAY_MAX_EVENTS) list.splice(0, list.length - JAM_RELAY_MAX_EVENTS)
-          jamRelayTopics.set(topic, list)
-          const { at, ...pub } = envelope
+          db.prepare('INSERT INTO jam_events(id, topic, time, message, at) VALUES(?, ?, ?, ?, ?)').run(
+            pub.id, pub.topic, pub.time, pub.message, now
+          )
+          // Keep only the latest JAM_RELAY_MAX_EVENTS events per topic
+          db.prepare(`
+            DELETE FROM jam_events
+            WHERE topic = ? AND rowid NOT IN (
+              SELECT rowid FROM jam_events WHERE topic = ? ORDER BY at DESC, rowid DESC LIMIT ?
+            )
+          `).run(topic, topic, JAM_RELAY_MAX_EVENTS)
           const subs = jamRelaySubs.get(topic)
           if (subs?.size) {
             const line = JSON.stringify(pub) + '\n'
@@ -776,7 +786,7 @@ createServer(async (req, res) => {
         }
         if (req.method === 'GET' && parts.length === 2 && parts[1] === 'json') {
           const list = pruneJamRelay(topic)
-          const body = list.map(({ at, ...pub }) => JSON.stringify(pub)).join('\n')
+          const body = list.map((pub) => JSON.stringify(pub)).join('\n')
           res.writeHead(200, {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
             'Cache-Control': 'no-store',
