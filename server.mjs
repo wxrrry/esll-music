@@ -20,6 +20,73 @@ const ESLL_ID_URL = String(process.env.ESLL_ID_URL || DEFAULT_ESLL_ID_URL).repla
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex')
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
+const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
+
+function buildTgReply(text, webUrl) {
+  const cmd = String(text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase()
+  const replyMarkup = {
+    inline_keyboard: [
+      [{ text: '▶ Открыть ESLL // MUSIC', web_app: { url: webUrl } }],
+      [{ text: 'ESLL ID — аккаунт', url: `${ESLL_ID_URL}/` }],
+    ],
+  }
+  let reply = 'Нажмите кнопку ниже, чтобы открыть музыкальный плеер ESLL // MUSIC.'
+  if (cmd === '/start') {
+    reply = 'Добро пожаловать в *ESLL // MUSIC*.\n\nОткрывайте плеер прямо в Telegram или на телефоне. Лайки, плейлисты, друзья и параметры волны синхронизируются через *ESLL ID*.'
+  } else if (cmd === '/id') {
+    reply = `Единый аккаунт ESLL ID: ${ESLL_ID_URL}/`
+  } else if (cmd === '/help') {
+    reply = 'Команды:\n/start — открыть плеер\n/id — управление аккаунтом ESLL ID\n/help — справка'
+  }
+  return { text: reply, parse_mode: 'Markdown', reply_markup: replyMarkup }
+}
+
+async function tgCall(method, body, timeoutMs = 30000) {
+  const r = await fetch(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok || !data.ok) throw Error(data.description || `TG HTTP ${r.status}`)
+  return data.result
+}
+
+function startTelegramPolling() {
+  if (!TELEGRAM_BOT_TOKEN) return
+  const webUrl = `${String(process.env.PUBLIC_URL || 'https://music.esllstudio.ru').replace(/\/+$/, '')}/`
+  let offset = 0
+  ;(async () => {
+    try {
+      await tgCall('deleteWebhook', { drop_pending_updates: false }, 10000)
+      console.log(`[tg-bot] polling started via ${TELEGRAM_API_BASE}`)
+    } catch (e) {
+      console.error('[tg-bot] deleteWebhook warning:', e.message)
+    }
+    while (true) {
+      try {
+        const updates = await tgCall('getUpdates', {
+          offset,
+          timeout: 25,
+          allowed_updates: ['message'],
+        }, 35000)
+        for (const u of updates || []) {
+          offset = Math.max(offset, u.update_id + 1)
+          const chatId = u.message?.chat?.id
+          const text = String(u.message?.text || '').trim()
+          if (chatId && text) {
+            await tgCall('sendMessage', { chat_id: chatId, ...buildTgReply(text, webUrl) }, 10000)
+              .catch((err) => console.error('[tg-bot] sendMessage failed:', err.message))
+          }
+        }
+      } catch (e) {
+        console.error('[tg-bot] polling error:', e.message)
+        await new Promise((r) => setTimeout(r, 3000))
+      }
+    }
+  })()
+}
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -278,29 +345,7 @@ createServer(async (req, res) => {
         const chatId = msg?.chat?.id
         const text = String(msg?.text || '').trim()
         if (chatId && text) {
-          const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase()
-          const webUrl = `${base}/`
-          const replyMarkup = {
-            inline_keyboard: [
-              [{ text: '▶ Открыть ESLL // MUSIC', web_app: { url: webUrl } }],
-              [{ text: 'ESLL ID — аккаунт', url: `${ESLL_ID_URL}/` }],
-            ],
-          }
-          let reply = 'Нажмите кнопку ниже, чтобы открыть музыкальный плеер ESLL // MUSIC.'
-          if (cmd === '/start') {
-            reply = 'Добро пожаловать в **ESLL // MUSIC**.\n\nОткрывайте плеер прямо в Telegram или на телефоне. Лайки, плейлисты, друзья и параметры волны синхронизируются через **ESLL ID**.'
-          } else if (cmd === '/id') {
-            reply = `Единый аккаунт ESLL ID: ${ESLL_ID_URL}/`
-          } else if (cmd === '/help') {
-            reply = 'Команды:\n/start — открыть плеер\n/id — управление аккаунтом ESLL ID\n/help — справка'
-          }
-          return sendJson(res, {
-            method: 'sendMessage',
-            chat_id: chatId,
-            text: reply,
-            parse_mode: 'Markdown',
-            reply_markup: replyMarkup,
-          })
+          return sendJson(res, { method: 'sendMessage', chat_id: chatId, ...buildTgReply(text, `${base}/`) })
         }
         return sendJson(res, { ok: true })
       }
@@ -615,4 +660,7 @@ createServer(async (req, res) => {
     res.writeHead(e?.status || 404)
     res.end()
   }
-}).listen(PORT, HOST, () => console.log(`esll-music web server listening on http://${HOST}:${PORT}`))
+}).listen(PORT, HOST, () => {
+  console.log(`esll-music web server listening on http://${HOST}:${PORT}`)
+  startTelegramPolling()
+})
