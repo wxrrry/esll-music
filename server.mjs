@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { api, autoResolve } from './catalog.mjs'
+import { api, autoResolve, mergeResults } from './catalog.mjs'
 import { openDB } from './db.mjs'
 import { account } from './social.mjs'
 import { exchangeChannel, publishProfileCard, fetchProfileCard } from './friends.mjs'
@@ -22,6 +22,22 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
+
+async function checkLocalHost(targetUrl, timeoutMs = 5000) {
+  try {
+    const r = await fetch(targetUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; esll-music/1.8)' },
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    await r.body?.cancel()
+    if (r.status === 451) return 'недоступен в регионе (HTTP 451)'
+    if (r.status >= 500) return 'ошибка сервера (HTTP ' + r.status + ')'
+    return null
+  } catch (e) {
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'таймаут'
+    return 'нет ответа'
+  }
+}
 
 function buildTgReply(text, webUrl) {
   const cmd = String(text || '').trim().split(/\s+/)[0].split('@')[0].toLowerCase()
@@ -632,20 +648,88 @@ createServer(async (req, res) => {
         return res.end(await result.text())
       }
 
-      if (CATALOG_UPSTREAM && req.method === 'GET') {
-        try {
-          const up = await fetch(`${CATALOG_UPSTREAM}${url.pathname}${url.search}`, {
-            headers: { Accept: 'application/json' },
-            signal: AbortSignal.timeout(15000),
-          })
-          const body = await up.text()
-          res.writeHead(up.status, {
-            'Content-Type': up.headers.get('content-type') || 'application/json',
-            'Cache-Control': 'no-store',
-          })
-          return res.end(body)
-        } catch (e) {
-          console.error('[catalog-upstream] fallback to local:', e.message)
+      const srcParam = url.searchParams.get('src') || ''
+      const qParam = (url.searchParams.get('q') || '').trim()
+      const isYandexOnly =
+        (url.pathname === '/api/search' && srcParam === 'ya') ||
+        (url.pathname === '/api/import' && /music\.yandex\./i.test(qParam))
+
+      if (CATALOG_UPSTREAM && req.method === 'GET' && !isYandexOnly) {
+        if (url.pathname === '/api/health') {
+          try {
+            const [upRes, yaReason, idReason] = await Promise.all([
+              fetch(`${CATALOG_UPSTREAM}/api/health`, {
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(15000),
+              }),
+              checkLocalHost('https://api.music.yandex.net/search?text=music&type=track&page=0'),
+              checkLocalHost(`${ESLL_ID_URL}/healthz`),
+            ])
+            if (!upRes.ok) throw Error('upstream HTTP ' + upRes.status)
+            const upData = await upRes.json()
+            const rawIssues = Array.isArray(upData?.issues) && upData.issues.length
+              ? upData.issues
+              : (upData?.failed || []).map(name => ({ name, reason: 'нет ответа' }))
+            const issues = rawIssues.filter(x => {
+              if (x?.name === 'Яндекс Музыка') return false
+              if (x?.name === 'ESLL ID' && !idReason) return false
+              return true
+            })
+            if (yaReason) issues.push({ name: 'Яндекс Музыка', reason: yaReason })
+            const failed = issues.map(x => x.name)
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+            return res.end(JSON.stringify({ failed, issues }))
+          } catch (e) {
+            console.error('[catalog-upstream] health fallback to local:', e.message)
+          }
+        } else if (url.pathname === '/api/search' && (!srcParam || srcParam === 'all') && qParam.length >= 2) {
+          try {
+            const yaUrl = new URL(url.toString())
+            yaUrl.searchParams.set('src', 'ya')
+            const [upRes, yaRes] = await Promise.all([
+              fetch(`${CATALOG_UPSTREAM}${url.pathname}${url.search}`, {
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(15000),
+              }),
+              api(new Request(yaUrl, { method: 'GET' })),
+            ])
+            const upBody = await upRes.text()
+            if (upRes.status === 200 && yaRes.status === 200) {
+              try {
+                const upJson = JSON.parse(upBody)
+                const yaJson = await yaRes.json()
+                const yaFailed = Array.isArray(yaJson?.failed) && yaJson.failed.includes('Яндекс Музыка')
+                if (!yaFailed) {
+                  const items = mergeResults([upJson.items || [], yaJson.items || []], qParam)
+                  const failed = (upJson.failed || []).filter(n => n !== 'Яндекс Музыка')
+                  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+                  return res.end(JSON.stringify({ ...upJson, items, failed, region: false }))
+                }
+              } catch {}
+            }
+            res.writeHead(upRes.status, {
+              'Content-Type': upRes.headers.get('content-type') || 'application/json',
+              'Cache-Control': 'no-store',
+            })
+            return res.end(upBody)
+          } catch (e) {
+            console.error('[catalog-upstream] search fallback to local:', e.message)
+          }
+        } else {
+          try {
+            const up = await fetch(`${CATALOG_UPSTREAM}${url.pathname}${url.search}`, {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(15000),
+            })
+            const body = await up.text()
+            res.writeHead(up.status, {
+              'Content-Type': up.headers.get('content-type') || 'application/json',
+              'Cache-Control': 'no-store',
+            })
+            return res.end(body)
+          } catch (e) {
+            console.error('[catalog-upstream] fallback to local:', e.message)
+          }
         }
       }
       const result = await api(new Request(url, { method: req.method }))
