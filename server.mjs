@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
 import { api, autoResolve, mergeResults } from './catalog.mjs'
 import { openDB } from './db.mjs'
@@ -45,13 +46,52 @@ function getJamDb() {
   return jamDb
 }
 
-function pruneJamRelay(topic) {
+function parseSinceMs(raw) {
+  const s = String(raw || '').trim().toLowerCase()
+  if (!s) return 0
+  const m = s.match(/^(\d+)([smhd])$/)
+  if (m) {
+    const mult = m[2] === 's' ? 1000 : m[2] === 'm' ? 60000 : m[2] === 'h' ? 3600000 : 86400000
+    return Date.now() - Number(m[1]) * mult
+  }
+  const n = Number(s)
+  if (Number.isFinite(n) && n > 0) return n < 1e12 ? n * 1000 : n
+  return 0
+}
+
+function pruneJamRelay(topic, sinceMs = 0) {
   const db = getJamDb()
   const cutoff = Date.now() - JAM_RELAY_TTL
   if (topic) {
     db.prepare('DELETE FROM jam_events WHERE topic = ? AND at < ?').run(topic, cutoff)
-    return db.prepare('SELECT id, time, topic, message FROM jam_events WHERE topic = ? ORDER BY at ASC, rowid ASC').all(topic)
-      .map((r) => ({ id: r.id, time: r.time, event: 'message', topic: r.topic, message: r.message }))
+    const rows = db.prepare('SELECT id, time, topic, message, at FROM jam_events WHERE topic = ? ORDER BY at ASC, rowid ASC').all(topic)
+    const isJamRoom = topic.startsWith('esll-music-jam-v1-')
+    let latestStateIdx = -1
+    if (isJamRoom) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        try {
+          if (JSON.parse(rows[i].message)?.type === 'state') {
+            latestStateIdx = i
+            break
+          }
+        } catch {}
+      }
+    }
+    const filtered = []
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (isJamRoom) {
+        let type = ''
+        try { type = JSON.parse(r.message)?.type || '' } catch {}
+        // Collapse obsolete state heartbeats so responses stay tiny (<1 KB) even after hours.
+        if (type === 'state' && i !== latestStateIdx) continue
+        if (sinceMs > 0 && r.at < sinceMs && type !== 'state' && type !== 'create' && type !== 'close') continue
+      } else if (sinceMs > 0 && r.at < sinceMs) {
+        continue
+      }
+      filtered.push({ id: r.id, time: r.time, event: 'message', topic: r.topic, message: r.message })
+    }
+    return filtered
   }
   db.prepare('DELETE FROM jam_events WHERE at < ?').run(cutoff)
   return []
@@ -791,17 +831,37 @@ createServer(async (req, res) => {
           return sendJson(res, pub, 200)
         }
         if (req.method === 'GET' && parts.length === 2 && parts[1] === 'json') {
-          const list = pruneJamRelay(topic)
+          const sinceMs = parseSinceMs(url.searchParams.get('since'))
+          const list = pruneJamRelay(topic, sinceMs)
           const body = list.map((pub) => JSON.stringify(pub)).join('\n')
+          const raw = body ? body + '\n' : ''
+          if (url.searchParams.get('poll') === '1') {
+            const wantsGzip = raw.length > 512 && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))
+            if (wantsGzip) {
+              const gz = gzipSync(Buffer.from(raw, 'utf8'))
+              res.writeHead(200, {
+                'Content-Type': 'application/x-ndjson; charset=utf-8',
+                'Content-Encoding': 'gzip',
+                'Vary': 'Accept-Encoding',
+                'Cache-Control': 'no-store',
+                'X-Accel-Buffering': 'no',
+                'Content-Length': String(gz.length),
+              })
+              return res.end(gz)
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/x-ndjson; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Accel-Buffering': 'no',
+            })
+            return res.end(raw)
+          }
           res.writeHead(200, {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
             'Cache-Control': 'no-store',
             'X-Accel-Buffering': 'no',
           })
-          if (url.searchParams.get('poll') === '1') {
-            return res.end(body ? body + '\n' : '')
-          }
-          res.write(body ? body + '\n' : JSON.stringify({ event: 'open', topic }) + '\n')
+          res.write(raw || JSON.stringify({ event: 'open', topic }) + '\n')
           let subs = jamRelaySubs.get(topic)
           if (!subs) { subs = new Set(); jamRelaySubs.set(topic, subs) }
           subs.add(res)
