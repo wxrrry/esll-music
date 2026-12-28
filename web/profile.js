@@ -133,10 +133,12 @@ function buildPublicProfileCard(){
   return {tracks:preview,name:String(name||'').slice(0,80),count:first===undefined?0:rest.length+1,cover:isHttpUrl(t?.cover)?String(t.cover).slice(0,512):''}
  }).filter(x=>x.name)
  const rawAvatar=typeof esllAvatarUrl==='function'?esllAvatarUrl():''
+ const rawCover=typeof esllCoverUrl==='function'?esllCoverUrl():''
  return {
   name:String(state.user||'').slice(0,32),
   bio:String(state.bio||'').slice(0,180),
   avatarUrl:/^(https?:\/\/|\/)/i.test(String(rawAvatar||'').trim())?String(rawAvatar).trim().slice(0,512):'',
+  coverUrl:/^(https?:\/\/|\/)/i.test(String(rawCover||'').trim())?String(rawCover).trim().slice(0,512):'',
   onlineUntil:state.onlineStatus?Date.now()+180000:0,
   banner:state.banner,
   waveMood:String(state.waveMood||'').slice(0,40),
@@ -283,6 +285,7 @@ async function openFriendProfile(code,force=false){
      name:card.profile?.name||card.name||activeFriend.name,
      bio:card.profile?.bio??card.bio??activeFriend.bio??'',
      avatarUrl:card.profile?.avatarUrl||card.avatarUrl||card.avatar||activeFriend.avatarUrl||'',
+     coverUrl:card.profile?.coverUrl||card.coverUrl||activeFriend.coverUrl||'',
      stats:card.stats||activeFriend.stats||null,
      nowPlaying:card.nowPlaying||card.currentTrack||null,
      recentTracks:Array.isArray(card.recentTracks)?card.recentTracks:[],
@@ -313,6 +316,10 @@ function formatPlayCount(n){
  const m10=c%10,m100=c%100
  if(m10>=2&&m10<=4&&(m100<12||m100>14))return c+' раза'
  return c+' раз'
+}
+function profileCoverBg(rawUrl){
+ const src=resolveEsllAsset(rawUrl)
+ return src?'<img class="profileCoverBg" referrerpolicy="no-referrer" alt="" src="'+esc(src)+'" onerror="this.remove()">':''
 }
 function renderFriendProfile(){
  if(!activeFriend){profilePane='friends';go('profile');return}
@@ -400,8 +407,9 @@ function renderFriendProfile(){
  const hasBody=Boolean(recentIds.length||np||topTracks.length||topArtists.length||favIds.length||playlists.length)
  const emptyHtml=hasBody?'':(friendLoading?'<p style="color:var(--sub)">Загружаем профиль…</p>':'<div class="friendsEmpty">'+ic('music-2')+'<b>'+(isAccepted?'Пока нет данных о прослушиваниях':'Профиль ESLL ID')+'</b><small>'+(isAccepted?'Когда '+safeName+' откроет новую версию приложения и послушает треки, здесь появятся топ треков, артисты и текущий трек.':'После подтверждения заявки вы сможете приглашать друг друга в Jam-комнаты.')+'</small></div>')
 
+ const fCoverHtml=profileCoverBg(f.coverUrl||'')
  view.innerHTML='<div class="friendBackBar"><button class="friendBackBtn" onclick="profilePane=&quot;friends&quot;;go(&quot;profile&quot;)">'+ic('chevron-left')+'К друзьям</button><button class="friendBackBtn" data-code="'+safeCode+'" onclick="openFriendProfile(this.dataset.code,true)">'+ic('refresh-cw')+'Обновить</button></div>'
-  +'<div class="profileCover"><div class="portrait">'+portraitHtml+'</div><div class="identity">'+metaRow+'<h1>'+safeName+'</h1>'+(f.bio?'<p>'+esc(f.bio)+'</p>':'')+'<div class="profileButtons">'+buttons+'</div></div></div>'
+  +'<div class="profileCover'+(fCoverHtml?' hasCoverImg':'')+'">'+fCoverHtml+'<div class="portrait">'+portraitHtml+'</div><div class="identity">'+metaRow+'<h1>'+safeName+'</h1>'+(f.bio?'<p>'+esc(f.bio)+'</p>':'')+'<div class="profileButtons">'+buttons+'</div></div></div>'
   +(typeof friendExtras==='function'?friendExtras(f):'')+'<small class="friendStamp">'+esc(status)+'</small>'+nowPlayingHtml+statsHtml+nav+detail+emptyHtml
  if(/^#[0-9a-f]{6}$/i.test(f.banner))view.querySelector('.profileCover').style.setProperty('--banner',f.banner)
 }
@@ -440,17 +448,18 @@ function renderProfile(){
  const syncLabel=typeof esllIdLastSyncAt!=='undefined'&&esllIdLastSyncAt?'Синхронизировано · '+new Date(esllIdLastSyncAt).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'}):'Облако подключено'
  const metaRow=readyEsll?'<div class="esllMetaRow"><span class="esllPill">● ESLL ID'+(esllIdStatus.user?.email?' · '+esc(esllIdStatus.user.email):'')+'</span><span class="esllPill">'+esc(syncLabel)+'</span>'+(me?.code?'<button class="esllCodePill" onclick="copyFriendCode()" title="Скопировать код для друзей">'+ic('copy')+'Код: '+esc(me.code)+'</button>':'')+'</div>':tgUser?'<div class="esllMetaRow"><span class="esllPill">● Telegram'+(tgUser.username?' · @'+esc(tgUser.username):'')+'</span>'+(me?.code?'<button class="esllCodePill" onclick="copyFriendCode()" title="Скопировать код для друзей">'+ic('copy')+'Код: '+esc(me.code)+'</button>':'')+'</div>':'<small>МОЙ ПРОФИЛЬ</small>'
  const linkEsllBtn=(!readyEsll&&(tgUser||(typeof isWebMode==='function'&&isWebMode())))?'<button class="cta" onclick="startEsllLogin()">'+ic('link')+'Подключить ESLL ID</button>':''
- const portraitAttr=readyEsll?' onclick="openEsllAccount()" title="Сменить аватар в ESLL ID"':''
- view.innerHTML='<div class="profileCover"><div class="portrait"'+portraitAttr+'>'+portrait()+'</div><div class="identity">'+metaRow+'<h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="studioPanel()">'+ic('sparkles')+'Студия</button><button onclick="openWrapped()">Итоги</button>'+linkEsllBtn+'<button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+(readyEsll?'<button onclick="manualEsllSync()">'+ic('refresh-cw')+'Синхронизировать</button><button onclick="openEsllAccount()">'+ic('external-link')+'Кабинет ESLL ID ↗</button><button onclick="logoutEsllId()">'+ic('log-out')+'Выйти</button>':'')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='stats'?'selected':'')+'" onclick="switchProfile(&quot;stats&quot;)">Итоги</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки'+(inc.length?' <span class="tabBadge">'+inc.length+'</span>':'')+'</button></div>'+content
+ const portraitAttr=readyEsll?' onclick="openEsllAccount()" title="Сменить аватар и обложку в ESLL ID"':''
+ const myCoverHtml=readyEsll&&typeof esllCoverUrl==='function'?profileCoverBg(esllCoverUrl()):''
+ view.innerHTML='<div class="profileCover'+(myCoverHtml?' hasCoverImg':'')+'">'+myCoverHtml+'<div class="portrait"'+portraitAttr+'>'+portrait()+'</div><div class="identity">'+metaRow+'<h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="studioPanel()">'+ic('sparkles')+'Студия</button><button onclick="openWrapped()">Итоги</button>'+linkEsllBtn+'<button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+(readyEsll?'<button onclick="manualEsllSync()">'+ic('refresh-cw')+'Синхронизировать</button><button onclick="openEsllAccount()">'+ic('external-link')+'Кабинет ESLL ID ↗</button><button onclick="logoutEsllId()">'+ic('log-out')+'Выйти</button>':'')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='stats'?'selected':'')+'" onclick="switchProfile(&quot;stats&quot;)">Итоги</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки'+(inc.length?' <span class="tabBadge">'+inc.length+'</span>':'')+'</button></div>'+content
 }
 let newPhoto
 function editProfile(){
  newPhoto=localStorage.esllPortrait||''
  const readyEsll=typeof isEsllIdReady==='function'&&isEsllIdReady()
  const photoControls=readyEsll
-  ?'<button type="button" onclick="openEsllAccount()">Сменить аватар в ESLL ID ↗</button>'
+  ?'<button type="button" onclick="openEsllAccount()">Сменить аватар и обложку в ESLL ID ↗</button>'
   :'<button type="button" onclick="document.getElementById(&quot;photoFile&quot;).click()">Выбрать фото</button><button type="button" onclick="clearPhoto()">Убрать</button><input hidden type="file" id="photoFile" accept="image/png,image/jpeg,image/webp" onchange="pickPhoto(this)">'
- const hint=readyEsll?'Аватар меняется на сайте ESLL ID и подтягивается автоматически у вас и ваших друзей. Имя и описание синхронизируются между устройствами.':'Фото и описание хранятся в этом браузере.'
+ const hint=readyEsll?'Аватар и обложка профиля меняются на сайте ESLL ID и подтягиваются автоматически у вас и ваших друзей. Имя и описание синхронизируются между устройствами.':'Фото и описание хранятся в этом браузере.'
  modal('Редактировать профиль','<form class="editor" onsubmit="event.preventDefault();updateProfile(this)"><div class="choosePhoto"><div class="portrait" id="photoPreview">'+portrait()+'</div>'+photoControls+'</div><small>Отображаемое имя</small><input name="nick" required maxlength="30" value="'+esc(state.user)+'"><small>О себе</small><textarea name="bio" maxlength="160" placeholder="Что вы слушаете?">'+esc(state.bio||'')+'</textarea><small>'+hint+'</small><label class="shareListening"><input type="checkbox" name="sharing" '+(state.shareListening?'checked':'')+'>Показывать по коду профиля 8 недавних треков и до 10 треков из каждого из первых 6 плейлистов</label><button class="cta">Сохранить</button></form>')
 }
 function clearPhoto(){

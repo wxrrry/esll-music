@@ -262,6 +262,7 @@ createServer(async(req,res)=>{
      name:esllCard.profile?.name||esllCard.name||relayCard?.name||'',
      bio:esllCard.profile?.bio??esllCard.bio??relayCard?.bio??'',
      avatarUrl:esllCard.profile?.avatarUrl||esllCard.avatarUrl||esllCard.avatar||relayCard?.avatarUrl||'',
+     coverUrl:esllCard.profile?.coverUrl||esllCard.coverUrl||relayCard?.coverUrl||'',
      waveMood:esllCard.waveMood||relayCard?.waveMood||'',
      stats:relayCard?.stats||esllCard.stats||null,
      nowPlaying: relayCard ? relayCard.nowPlaying : esllCard.nowPlaying || esllCard.currentTrack || null,

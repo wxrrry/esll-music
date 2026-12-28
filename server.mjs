@@ -254,6 +254,7 @@ createServer(async (req, res) => {
             displayName: user.given_name || user.name || 'Слушатель',
             surname: user.family_name || '',
             avatarUrl: user.picture || null,
+            coverUrl: user.cover_url || user.coverUrl || null,
           } : null,
           savedAt: Date.now(),
         })
@@ -406,6 +407,7 @@ createServer(async (req, res) => {
           name: esllCard.profile?.name || esllCard.name || relayCard?.name || '',
           bio: esllCard.profile?.bio ?? esllCard.bio ?? relayCard?.bio ?? '',
           avatarUrl: esllCard.profile?.avatarUrl || esllCard.avatarUrl || esllCard.avatar || relayCard?.avatarUrl || '',
+          coverUrl: esllCard.profile?.coverUrl || esllCard.coverUrl || relayCard?.coverUrl || '',
           waveMood: esllCard.waveMood || relayCard?.waveMood || '',
           stats: relayCard?.stats || esllCard.stats || null,
           nowPlaying: relayCard ? relayCard.nowPlaying : esllCard.nowPlaying || esllCard.currentTrack || null,

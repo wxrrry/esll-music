@@ -984,7 +984,7 @@ test('ESLL ID openAccount opens issuer and profile friends hub separates incomin
  ctx.modal=(title,body)=>{modalHtml=body}
  ctx.editProfile()
  assert.match(modalHtml,/openEsllAccount\(\)/)
- assert.match(modalHtml,/Сменить аватар в ESLL ID/)
+ assert.match(modalHtml,/Сменить аватар и обложку в ESLL ID/)
 })
 
 import crypto from 'node:crypto'
@@ -1903,4 +1903,46 @@ test('После потери связи восстанавливается ли
  assert.equal(c.pendingResumeTime,72)
  c.isPlaying=()=>true;c.interruptStream();c.id=1;c.resumed=-1;c.recoverStream()
  assert.equal(c.resumed,-1)
+})
+
+test('ESLL ID profile cover renders proxied in own profile, friend profile, and persists in relay card',async()=>{
+ const {sanitizeProfileCard}=await import('./friends.mjs?covertest')
+ const clean=sanitizeProfileCard({name:'Аня',coverUrl:'https://id.esllstudio.ru/covers/bg.webp',avatarUrl:'/avatars/a.png'})
+ assert.equal(clean.coverUrl,'https://id.esllstudio.ru/covers/bg.webp')
+ assert.equal(sanitizeProfileCard({coverUrl:'javascript:alert(1)'}).coverUrl,'')
+ const view={innerHTML:'',querySelector:()=>({style:{setProperty(){}}})}
+ const ctx={
+  location:{hostname:'127.0.0.1'},
+  localStorage:{},
+  page:'profile',
+  profilePane:'library',
+  state:{user:'Алекс',bio:'Тест',fav:[],recent:[],lists:[]},
+  tracks:[],
+  view,
+  esc:s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+  ic:name=>'<svg data-ic="'+name+'"></svg>',
+  btn:(icon,label,click)=>'<button onclick="'+click+'">'+label+'</button>',
+  rows:()=>'',
+  artistOf:()=>'',
+  playlistArt:()=>'',
+  setInterval(){},
+  isEsllIdReady:()=>true,
+  esllIdStatus:{authenticated:true,issuer:'https://id.esllstudio.ru',user:{email:'alex@esllstudio.ru',coverUrl:'/covers/my.jpg'}},
+  esllCoverUrl:()=>'/covers/my.jpg',
+  esllAvatarUrl:()=>'/avatars/my.jpg',
+  go:p=>{ctx.page=p},
+  draw:()=>{},
+  fetch:async()=>({ok:true,json:async()=>({card:{name:'Аня',coverUrl:'https://id.esllstudio.ru/covers/friend.png'}})}),
+  document:{hidden:false,activeElement:null,getElementById:()=>null,querySelectorAll:()=>[]}
+ }
+ runInNewContext(readFileSync('web/profile.js','utf8'),ctx)
+ runInNewContext(`accountData=${JSON.stringify({profile:{code:'111122223333',name:'Алекс'},links:[{code:'bbbb11112222',name:'Аня',accepted:1,sender:'111122223333'}]})}`,ctx)
+ ctx.renderProfile()
+ assert.match(view.innerHTML,/hasCoverImg/)
+ assert.match(view.innerHTML,/profileCoverBg/)
+ assert.match(view.innerHTML,/\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fcovers%2Fmy\.jpg/)
+ await ctx.openFriendProfile('bbbb11112222')
+ ctx.renderFriendProfile()
+ assert.match(view.innerHTML,/hasCoverImg/)
+ assert.match(view.innerHTML,/\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fcovers%2Ffriend\.png/)
 })

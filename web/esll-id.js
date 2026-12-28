@@ -21,6 +21,9 @@ function isEsllIdReady(){
 function esllAvatarUrl(){
  return esllIdStatus?.user?.avatarUrl||esllIdStatus?.user?.picture||esllIdStatus?.user?.avatar||(typeof accountData==='object'&&accountData?.profile?.avatarUrl)||''
 }
+function esllCoverUrl(){
+ return esllIdStatus?.user?.coverUrl||esllIdStatus?.user?.cover_url||(typeof accountData==='object'&&accountData?.profile?.coverUrl)||''
+}
 
 function buildCloudSnapshot(){
  try{

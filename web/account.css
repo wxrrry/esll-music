@@ -146,6 +146,8 @@ button.friendNowPlaying:hover{border-color:color-mix(in srgb,var(--red) 60%,#fff
 .qEmpty small{font-size:13px;color:var(--sub);line-height:1.45;white-space:normal}
 .qEmpty .cta{margin-top:4px}
 @media(max-width:720px){.queueDrawer{width:100vw;bottom:128px;border-left:0}}
+.profileCover.hasCoverImg::before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(95deg,rgba(10,10,13,.88) 0%,rgba(10,10,13,.6) 55%,rgba(10,10,13,.38) 100%);pointer-events:none}
+.profileCoverBg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;pointer-events:none}
 
 #queueDrawer{overscroll-behavior:contain;background:linear-gradient(165deg,#271419 0,#121215 210px,#0d0d10);padding-top:0}
 .qHead{position:sticky;top:0;padding:16px 0 12px;background:#1c1216;z-index:2}

@@ -71,6 +71,7 @@ export function sanitizeProfileCard(raw){
   name:String(c.name||'').trim().slice(0,32),
   bio:String(c.bio||'').trim().slice(0,180),
   avatarUrl:safeUrl(c.avatarUrl,512),
+  coverUrl:safeUrl(c.coverUrl,512),
   onlineUntil:Math.min(Date.now()+180000,nonNegInt(c.onlineUntil)),
   banner:/^#[0-9a-f]{6}$/i.test(c.banner)?c.banner:'',
   waveMood:String(c.waveMood||'').trim().slice(0,40),

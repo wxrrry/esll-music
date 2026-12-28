@@ -199,6 +199,7 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
      displayName:user.given_name||user.name||'Слушатель',
      surname:user.family_name||'',
      avatarUrl:user.picture||null,
+     coverUrl:user.cover_url||user.coverUrl||null,
     }:null,
     savedAt:Date.now(),
    })
