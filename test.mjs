@@ -1310,17 +1310,18 @@ test('publishProfileCard and fetchProfileCard encrypt and decrypt friend profile
  globalThis.fetch=async(url,opts={})=>{
   const u=new URL(url)
   if(opts.method==='POST'){
-   assert.ok(u.pathname.length-1<=64,'ntfy.sh topic exceeds 64 chars: '+u.pathname)
-   assert.match(u.pathname,/^\/esll-p-[a-f0-9]{32}$/)
+   const topic=u.pathname.split('/').pop()||''
+   assert.ok(topic.length<=64,'relay topic exceeds 64 chars: '+topic)
+   assert.match(u.pathname,/^\/api\/jam-relay\/esll-p-[a-f0-9]{32}$/)
    const body=String(opts.body||'')
-   assert.ok(body.length<3950,'payload exceeds ntfy.sh limit: '+body.length)
+   assert.ok(body.length<3950,'payload exceeds relay limit: '+body.length)
    assert.ok(!body.includes('Секретный трек'),'plaintext track leaked to relay')
    assert.ok(!body.includes('Секретный артист'),'plaintext artist leaked to relay')
    assert.ok(!body.includes('Аня'),'plaintext name leaked to relay')
-   inbox.set(u.pathname,[...(inbox.get(u.pathname)||[]),JSON.stringify({message:body})])
+   inbox.set(topic,[...(inbox.get(topic)||[]),JSON.stringify({message:body})])
    return new Response('ok',{status:200})
   }
-  const topic=u.pathname.replace(/\/json$/,'')
+  const topic=u.pathname.replace(/\/json$/,'').split('/').pop()||''
   return new Response((inbox.get(topic)||[]).join('\n'),{status:200})
  }
  const code='abcdef123456'

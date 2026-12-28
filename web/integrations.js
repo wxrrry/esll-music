@@ -158,7 +158,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'2.3.2'
+ const ver=updateInfo?.current||'2.3.3'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'

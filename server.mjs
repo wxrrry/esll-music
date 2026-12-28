@@ -25,7 +25,7 @@ const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+
 
 const JAM_RELAY_TTL = 2 * 60 * 60 * 1000
 const JAM_RELAY_MAX_EVENTS = 120
-const JAM_TOPIC_RE = /^esll-music-jam-v1-[A-Z0-9]{6}$/
+const JAM_TOPIC_RE = /^(?:esll-music-jam-v1-[A-Z0-9]{6}|esll-friends-[a-f0-9]{64}|esll-p-[a-f0-9]{32}|esll-v2-[a-f0-9]{40})$/
 const jamRelaySubs = new Map()
 let jamDb = null
 
@@ -757,7 +757,7 @@ createServer(async (req, res) => {
         if (req.method === 'POST' && parts.length === 1) {
           let message = ''
           try {
-            message = await readRawBody(req, 8192)
+            message = await readRawBody(req, 65536)
           } catch (e) {
             return sendJson(res, { error: e.message }, e.status || 400)
           }

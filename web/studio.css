@@ -34,6 +34,17 @@ body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in s
 .jamChat{max-height:160px;overflow:auto;overflow-wrap:anywhere}
 .jamChat p{font-size:14px;margin:8px 0}
 .jamChat b{color:#ff8490}
+.jamQueueHead{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;font-size:13px}
+.jamQueueHead small{opacity:.7}
+.jamQueueEmpty{display:block;margin:6px 0 10px;opacity:.7}
+.jamQueueItem,.jamSearchRow{gap:10px;padding:7px 9px;border-radius:10px;background:#ffffff0b;margin:4px 0}
+.jamQueueItem .cut,.jamSearchRow .cut{flex:1;min-width:0}
+.jamQueueItem .cut b,.jamSearchRow .cut b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.jamQueueItem .cut small,.jamSearchRow .cut small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.7;font-size:11px}
+.jamRemoveBtn{width:26px;height:26px;border-radius:8px;background:#ffffff14;color:#ff8490;font-size:16px;line-height:1;display:grid;place-items:center;flex:none}
+.jamSearchRow button{padding:5px 10px;border-radius:8px;background:#ffffff18;color:#fff;font-size:12px;white-space:nowrap;flex:none}
+#jamSearchResults{margin:6px 0 10px;max-height:210px;overflow:auto}
+.jamSearchForm{margin:10px 0 4px}
 .waveSeek{position:relative;display:flex;align-items:center;min-width:0;flex:1;height:18px}
 .waveSeek #seek{width:100%;position:relative;margin:0}
 .expanded .waveSeek{grid-area:1/1/2/3;height:24px}

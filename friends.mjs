@@ -1,7 +1,7 @@
 import {createHash,randomBytes,createCipheriv,createDecipheriv,randomUUID} from 'node:crypto'
 import {deflateRawSync,inflateRawSync} from 'node:zlib'
 
-const base=String(process.env.ESLL_PARTY_RELAY||'https://ntfy.sh').replace(/\/+$/,'')
+const base=String(process.env.ESLL_PARTY_RELAY||'https://music.esllstudio.ru/api/jam-relay').replace(/\/+$/,'')
 const keyFor=(code,purpose)=>createHash('sha256').update('esll-friends-v1/'+purpose+'/'+code).digest()
 const inbox=code=>base+'/esll-friends-'+keyFor(code,'topic').toString('hex')
 const profileTopic=code=>base+'/esll-p-'+keyFor(code,'profile-topic').toString('hex').slice(0,32)

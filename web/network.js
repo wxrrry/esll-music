@@ -440,12 +440,12 @@ async function updateMembers(){
   if(pop.open&&mode==='party'&&document.activeElement?.name!=='msg')openParty()
  }catch{}finally{hostPollBusy=false}
 }
-let jamSince=0,jamQueue=[],lastVoteKey='',lastPairKey=''
+let jamSince=0,jamQueue=[],jamSearchResults=[],jamSearchBusy=false,jamSearchError='',lastVoteKey='',lastPairKey=''
 function watchJam(){
  const key=partyState?'jam-'+partyState.code:null
  if(key===jamChannel)return
  if(jamChannel)cancelRead(jamChannel)
- jamChannel=key;jamEvents=[];jamVotes.clear();jamQueue=[];jamSince=Date.now()-4000
+ jamChannel=key;jamEvents=[];jamVotes.clear();jamQueue=[];jamSearchResults=[];jamSearchError='';jamSince=Date.now()-4000
  if(key)watchChannel(key,onJamEvent,1050)
 }
 function onJamEvent(e){
@@ -482,22 +482,92 @@ function onJamEvent(e){
 function renderJamPanel(){
  const box=document.getElementById('jamActivity')
  if(!box||!partyState)return
- box.innerHTML='<small>За пропуск · '+jamVotes.size+' / '+(Math.floor((partyState.size||1)/2)+1)+'</small>'+
- jamQueue.map(({item,name})=>'<div class="topEntry">'+ic('music')+'<b>'+esc(item.name)+'</b><small>'+esc(name)+'</small></div>').join('')+
+ const qHtml=jamQueue.length
+  ?'<div class="jamQueueHead"><b>Общая очередь Jam</b><small>'+jamQueue.length+'</small></div>'+
+   jamQueue.map(({item,name})=>'<div class="topEntry jamQueueItem">'+ic('music')+'<div class="cut"><b>'+esc(item.name)+'</b><small>'+esc(item.artist||'')+(item.artist?' · ':'')+'от '+esc(name)+'</small></div>'+(partyState.isHost?'<button class="jamRemoveBtn" type="button" title="Убрать из очереди Jam" data-key="'+esc(item.key)+'" onclick="jamRemove(this.dataset.key)">×</button>':'')+'</div>').join('')
+  :'<div class="jamQueueHead"><b>Общая очередь Jam</b><small>0</small></div><small class="jamQueueEmpty">Очередь пуста — найдите трек ниже или добавьте из меню трека.</small>'
+ box.innerHTML='<small>За пропуск · '+jamVotes.size+' / '+(Math.floor((partyState.size||1)/2)+1)+'</small>'+qHtml+
  '<div class="jamChat">'+jamEvents.map(e=>'<p><b>'+esc(e.name)+'</b> '+esc(e.text)+'</p>').join('')+'</div>'
- const log=box.querySelector('.jamChat');log.scrollTop=log.scrollHeight
+ const log=box.querySelector('.jamChat');if(log)log.scrollTop=log.scrollHeight
  icons()
+}
+function renderJamSearchResults(){
+ const box=document.getElementById('jamSearchResults')
+ if(!box)return
+ if(jamSearchBusy){box.innerHTML='<small class="jamQueueEmpty">Ищем треки…</small>';return}
+ if(jamSearchError){box.innerHTML='<small class="jamQueueEmpty">'+esc(jamSearchError)+'</small>';return}
+ if(!jamSearchResults.length){box.innerHTML='';return}
+ box.innerHTML=jamSearchResults.map((t,idx)=>'<div class="topEntry jamSearchRow">'+ic('music')+'<div class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+(t.d?' · '+time(t.d):'')+'</small></div><button type="button" onclick="jamAddSearch('+idx+')">+ В Jam</button></div>').join('')
+ icons()
+}
+async function jamQuickSearch(raw){
+ const q=String(raw||'').trim()
+ if(q.length<2||!jamChannel)return
+ jamSearchBusy=true;jamSearchError='';jamSearchResults=[]
+ renderJamSearchResults()
+ try{
+  const res=await fetch('/api/search?q='+encodeURIComponent(q),{cache:'no-store',signal:AbortSignal.timeout(10000)})
+  const data=await res.json()
+  if(!res.ok)throw Error(data?.error||'Поиск недоступен')
+  jamSearchResults=(Array.isArray(data?.items)?data.items:[]).map(safeTrack).filter(Boolean).slice(0,6)
+  if(!jamSearchResults.length)jamSearchError='Ничего не найдено'
+ }catch(e){jamSearchError=e.message||'Ошибка поиска'}
+ finally{jamSearchBusy=false;renderJamSearchResults()}
+}
+async function jamAddItem(item,closePop=false){
+ const clean=safeTrack(item)
+ if(!clean||!jamChannel)return false
+ if(jamQueue.some(x=>x.item.key===clean.key)){notice('Трек уже в очереди Jam');return false}
+ const ok=await emitEvent(jamChannel,'queue',{item:clean})
+ if(ok){
+  if(!jamQueue.some(x=>x.item.key===clean.key)){
+   jamQueue.push({item:clean,name:String(state.user||'Вы').slice(0,32)})
+   if(partyState?.isHost){
+    const i=registerFriendTrack(clean)
+    if(i!==id){
+     const upcoming=jamQueue.map(x=>registerFriendTrack(x.item)).filter(n=>n!==id)
+     queue=queue.filter(n=>!upcoming.includes(n))
+     if(id<0)start(i,upcoming)
+     else{queue.splice(queue.indexOf(id)+1,0,...upcoming);syncQueueState()}
+    }
+   }
+  }
+  renderJamPanel()
+  if(closePop)pop.close()
+  notice('Добавлено в очередь Jam')
+ }
+ return ok
+}
+function jamAddSearch(idx){
+ const item=jamSearchResults[idx]
+ if(item)jamAddItem(item,false)
+}
+function jamAddCurrent(){
+ const item=netTrack(id)
+ if(!item)return notice('Сначала включите онлайн-трек')
+ jamAddItem(item,false)
 }
 function jamAdd(i){
  const item=netTrack(i)
  if(!item||!jamChannel)return
- emitEvent(jamChannel,'queue',{item}).then(ok=>{if(ok){pop.close();notice('Добавлено в Jam')}})
+ jamAddItem(item,mode!=='party')
+}
+function jamRemove(key){
+ if(!partyState?.isHost||!jamChannel||!key)return
+ jamQueue=jamQueue.filter(x=>x.item.key!==key)
+ renderJamPanel()
+ emitEvent(jamChannel,'played',{key})
 }
 function jamPanel(){
  const members=partyState.members||[]
+ const canAddCurrent=!!netTrack(id)
  return '<div class="chips"><button onclick="showJamQR()">QR-код</button><button onclick="emitEvent(jamChannel,&quot;vote&quot;,{key:partyState.track?.key||tracks[id]?.key,round:partyState.seekId})">Пропустить</button>'+
+ (canAddCurrent?'<button onclick="jamAddCurrent()">+ Текущий трек</button>':'')+
  ['🔥','❤️','👏'].map(v=>'<button onclick="emitEvent(jamChannel,&quot;reaction&quot;,{text:this.textContent})">'+v+'</button>').join('')+'</div>'+
- '<div id="jamActivity"></div><form class="accountForm" onsubmit="event.preventDefault();emitEvent(jamChannel,&quot;message&quot;,{text:this.msg.value});this.reset()"><input autocomplete="off" name="msg" required maxlength="240" placeholder="Написать в Jam"><button>Отправить</button></form><small>Добавляйте песни в Jam из меню трека. Участники с кодом видят сообщения и предложения.</small>'+
+ '<div id="jamActivity"></div>'+
+ '<form class="accountForm jamSearchForm" onsubmit="event.preventDefault();jamQuickSearch(this.q.value)"><input autocomplete="off" name="q" maxlength="120" placeholder="Найти и добавить трек в Jam"><button>Найти</button></form>'+
+ '<div id="jamSearchResults"></div>'+
+ '<form class="accountForm" onsubmit="event.preventDefault();emitEvent(jamChannel,&quot;message&quot;,{text:this.msg.value});this.reset()"><input autocomplete="off" name="msg" required maxlength="240" placeholder="Написать в Jam"><button>Отправить</button></form><small>Общая очередь синхронизируется между всеми участниками комнаты через music.esllstudio.ru.</small>'+
  (partyState.isHost?'<div class="chips">'+members.filter(m=>m!==partyState.host).map(m=>'<button data-user="'+esc(m)+'" onclick="transferJam(this.dataset.user)">Передать · '+esc(m)+'</button>').join('')+'</div>':'')
 }
 function showJamQR(){
