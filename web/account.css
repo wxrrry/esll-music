@@ -165,3 +165,50 @@ body:has(#queueDrawer:not([hidden])) #mobileTabs button.active:not(#mobileQueue)
 body:has(#queueDrawer:not([hidden])) #mobileTabs button.active:not(#mobileQueue) svg{color:inherit}
 #mobileTabs #mobileQueue.active{background:#ffffff0e}
 .friendTabs{scrollbar-width:none}
+
+/* Edit Profile modal, checkbox & Profile layout overflow fixes */
+dialog{width:min(480px,calc(100vw - 24px));max-width:calc(100vw - 24px);box-sizing:border-box;overflow-x:hidden}
+.editor{display:flex;flex-direction:column;min-width:0;max-width:100%}
+.editor small{display:block;line-height:1.4;white-space:normal}
+.choosePhoto{flex-wrap:wrap;gap:12px}
+.choosePhoto button{white-space:normal;text-align:left;line-height:1.3;padding:8px 12px;height:auto;max-width:100%}
+.editor .shareListening{display:flex;align-items:flex-start;gap:10px;margin:14px 0 6px;padding:12px 14px;border-radius:12px;background:#ffffff07;border:1px solid #ffffff12;font-size:13px;line-height:1.45;color:var(--sub);cursor:pointer;white-space:normal;box-sizing:border-box}
+.editor .shareListening input[type="checkbox"]{appearance:auto;-webkit-appearance:checkbox;width:18px;height:18px;min-width:18px;min-height:18px;padding:0;margin:2px 0 0;border:0;border-radius:4px;background:transparent;flex:0 0 18px;accent-color:var(--red);cursor:pointer}
+
+.profileCover{box-sizing:border-box;max-width:none}
+.profileCover.hasCoverImg::after{opacity:.28}
+.profileCover .identity{flex:1 1 auto;min-width:0;max-width:none}
+.esllMetaRow{max-width:100%;min-width:0}
+.esllPill,.esllCodePill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-sizing:border-box}
+.profileButtons{display:flex;flex-wrap:wrap;gap:8px;max-width:100%;min-width:0}
+.profileButtons button{height:auto;min-height:36px;padding:7px 12px;white-space:nowrap;flex:0 0 auto;max-width:100%;display:inline-flex;align-items:center;gap:6px;box-sizing:border-box}
+.profileTabs{overflow-x:auto;scrollbar-width:none;gap:20px;max-width:100%;-webkit-overflow-scrolling:touch}
+.profileTabs button{white-space:nowrap;flex:0 0 auto}
+.stats{min-width:0;max-width:100%;overflow:hidden;box-sizing:border-box}
+.stats button,.stats>div{min-width:0;box-sizing:border-box}
+.friendCodeCard,.contact,.myLists,.artists{max-width:100%;box-sizing:border-box}
+.friendCodeCard .chips{flex-wrap:wrap;max-width:100%}
+.friendCodeBig{overflow-wrap:anywhere}
+.contactActions{flex-wrap:wrap}
+.myLists{min-width:0}
+.myLists button{overflow:hidden;box-sizing:border-box}
+.artists{max-width:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
+.artists button{flex:0 0 auto;width:auto;min-width:96px;max-width:136px}
+
+@media(max-width:680px){
+ .profileCover{flex-direction:column;align-items:flex-start;gap:16px;margin-inline:-14px;padding:20px 16px 22px}
+ .profileCover .portrait{width:84px;font-size:36px}
+ .profileCover .identity{width:100%;max-width:100%}
+ .profileCover .identity h1{font-size:clamp(24px,7vw,32px);line-height:1.15;margin:6px 0 8px}
+ .profileButtons{margin-top:12px;gap:6px}
+ .profileButtons button{font-size:13px;padding:7px 11px;min-height:34px}
+ .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 0;padding:14px 6px}
+ .stats button,.stats>div{border-right:1px solid #ffffff14;padding:0 10px}
+ .stats button:nth-child(2n),.stats>div:nth-child(2n){border-right:0}
+ .stats b{font-size:21px}
+ .friendCodeCard{padding:14px 16px}
+ .friendCodeCard .chips{width:100%}
+ .friendCodeCard .chips button{flex:1 1 auto;justify-content:center}
+ .choosePhoto{align-items:center}
+ .choosePhoto button{flex:1 1 160px}
+}
