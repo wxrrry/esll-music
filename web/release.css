@@ -295,7 +295,9 @@ html[data-desktop] .winControls{display:flex}
  overflow-x:hidden;
  border-radius:16px;
  border:1px solid #ffffff0d;
- background:radial-gradient(ellipse 68% 300px at 72% 110px,color-mix(in srgb,var(--wave-main,var(--red)) 24%,transparent),transparent 74%),radial-gradient(ellipse 46% 240px at 18% 90px,color-mix(in srgb,var(--wave-alt,var(--red)) 12%,transparent),transparent 76%),var(--bg-card);
+ --wave-height:clamp(220px,24vw,292px);
+ --pane-background:radial-gradient(ellipse 68% 300px at 72% 110px,color-mix(in srgb,var(--wave-main,var(--red)) 24%,transparent),transparent 74%),radial-gradient(ellipse 46% 240px at 18% 90px,color-mix(in srgb,var(--wave-alt,var(--red)) 12%,transparent),transparent 76%),var(--bg-card);
+ background:var(--pane-background);
  padding:0 28px 34px;
  scrollbar-width:thin;
  scrollbar-color:#2e2e34 transparent;
@@ -304,7 +306,7 @@ html[data-desktop] .winControls{display:flex}
 /* Hero "Моя Волна" */
 .hero{
  position:relative;
- min-height:clamp(220px,24vw,292px);
+ min-height:var(--wave-height);
  padding:34px 0 18px;
  display:flex;
  flex-direction:column;

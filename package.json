@@ -7,5 +7,5 @@
     "build:telegram": "node scripts/telegram-build.mjs",
     "build": "node build.mjs"
   },
-  "version": "2.2.0"
+  "version": "2.2.1"
 }

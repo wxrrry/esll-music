@@ -3,7 +3,10 @@ body{--album:242 56 77}
 body.adaptive:not(.expanded) main{background-image:radial-gradient(ellipse at 86% 0%,rgb(var(--album) / .16),transparent 53%)}
 body.adaptive:not(.expanded) footer{background-image:linear-gradient(105deg,rgb(var(--album) / .14),transparent 72%)}
 body.adaptive dialog{background-image:radial-gradient(ellipse at 100% 0%,rgb(var(--album) / .12),transparent 60%)}
-body.adaptive .hero{background-color:rgb(var(--album) / .08)}
+/* Paint the album tint across the pane, including the gutters around the wave. */
+body.adaptive:not(.expanded) #view:has(> .hero){
+ background:linear-gradient(rgb(var(--album) / .08) 0 calc(var(--wave-height) - 48px),transparent calc(var(--wave-height) + 32px)),var(--pane-background);
+}
 body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in srgb,var(--banner,#cb244b) 47%,#141416),transparent 78%),#131316}
 #pop .nav:hover{background:#ffffff14}
 .spread,.remoteKeys,.compat{display:flex;align-items:center;justify-content:space-between;gap:12px}
