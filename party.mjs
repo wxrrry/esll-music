@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto'
 const ALPHABET='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const ROOM_TTL=2*60*60*1000
 const MAX_MEMBERS=10
-const RELAY_BASE=String(process.env.ESLL_PARTY_RELAY||'https://ntfy.sh').replace(/\/+$/,'')
+const RELAY_BASE=String(process.env.ESLL_PARTY_RELAY||'https://music.esllstudio.ru/api/jam-relay').replace(/\/+$/,'')
 const TOPIC_PREFIX='esll-music-jam-v1-'
 const rooms=new Map()
 let relayOffsetMs=0,relayClockSynced=false

@@ -23,6 +23,48 @@ const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
 
+const JAM_RELAY_TTL = 2 * 60 * 60 * 1000
+const JAM_RELAY_MAX_TOPICS = 200
+const JAM_RELAY_MAX_EVENTS = 120
+const JAM_TOPIC_RE = /^esll-music-jam-v1-[A-Z0-9]{6}$/
+const jamRelayTopics = new Map()
+
+function pruneJamRelay(topic) {
+  const cutoff = Date.now() - JAM_RELAY_TTL
+  if (topic) {
+    const list = jamRelayTopics.get(topic)
+    if (!list) return []
+    const kept = list.filter((item) => item.at >= cutoff)
+    if (kept.length) jamRelayTopics.set(topic, kept)
+    else jamRelayTopics.delete(topic)
+    return kept
+  }
+  for (const [k, list] of jamRelayTopics) {
+    const kept = list.filter((item) => item.at >= cutoff)
+    if (kept.length) jamRelayTopics.set(k, kept)
+    else jamRelayTopics.delete(k)
+  }
+  return []
+}
+
+function readRawBody(req, maxBytes = 8192) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > maxBytes) {
+        reject(Object.assign(Error('Payload too large'), { status: 413 }))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
 async function checkLocalHost(targetUrl, timeoutMs = 5000) {
   try {
     const r = await fetch(targetUrl, {
@@ -687,6 +729,53 @@ createServer(async (req, res) => {
         }
         if (sid) setEsllSession(sid, null)
         return sendJson(res, { ok: true })
+      }
+
+      if (url.pathname.startsWith('/api/jam-relay/')) {
+        const rest = url.pathname.slice('/api/jam-relay/'.length)
+        const parts = rest.split('/')
+        const topic = parts[0] || ''
+        if (!JAM_TOPIC_RE.test(topic)) {
+          return sendJson(res, { error: 'Invalid Jam topic' }, 400)
+        }
+        if (req.method === 'POST' && parts.length === 1) {
+          let message = ''
+          try {
+            message = await readRawBody(req, 8192)
+          } catch (e) {
+            return sendJson(res, { error: e.message }, e.status || 400)
+          }
+          pruneJamRelay()
+          if (!jamRelayTopics.has(topic) && jamRelayTopics.size >= JAM_RELAY_MAX_TOPICS) {
+            const oldestKey = jamRelayTopics.keys().next().value
+            if (oldestKey) jamRelayTopics.delete(oldestKey)
+          }
+          const list = jamRelayTopics.get(topic) || []
+          const now = Date.now()
+          const envelope = {
+            id: crypto.randomBytes(6).toString('base64url'),
+            time: Math.floor(now / 1000),
+            event: 'message',
+            topic,
+            message,
+            at: now,
+          }
+          list.push(envelope)
+          if (list.length > JAM_RELAY_MAX_EVENTS) list.splice(0, list.length - JAM_RELAY_MAX_EVENTS)
+          jamRelayTopics.set(topic, list)
+          const { at, ...pub } = envelope
+          return sendJson(res, pub, 200)
+        }
+        if (req.method === 'GET' && parts.length === 2 && parts[1] === 'json') {
+          const list = pruneJamRelay(topic)
+          const body = list.map(({ at, ...pub }) => JSON.stringify(pub)).join('\n')
+          res.writeHead(200, {
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-store',
+          })
+          return res.end(body ? body + '\n' : '')
+        }
+        return sendJson(res, { error: 'Not found' }, 404)
       }
 
       if (url.pathname === '/api/party/create' && req.method === 'POST') {
