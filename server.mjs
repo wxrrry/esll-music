@@ -204,7 +204,7 @@ function sendJson(res, data, status = 200) {
 
 createServer(async (req, res) => {
   try {
-    if (!['GET', 'POST'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
+    if (!['GET', 'POST', 'HEAD'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
       res.writeHead(400)
       return res.end()
     }
@@ -294,12 +294,13 @@ createServer(async (req, res) => {
           } else if (cmd === '/help') {
             reply = 'Команды:\n/start — открыть плеер\n/id — управление аккаунтом ESLL ID\n/help — справка'
           }
-          fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: replyMarkup }),
-            signal: AbortSignal.timeout(8000),
-          }).catch(() => {})
+          return sendJson(res, {
+            method: 'sendMessage',
+            chat_id: chatId,
+            text: reply,
+            parse_mode: 'Markdown',
+            reply_markup: replyMarkup,
+          })
         }
         return sendJson(res, { ok: true })
       }
