@@ -165,8 +165,15 @@ function updateSettings(){
  const action=updateInfo?.available
   ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновиться до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
   :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
+ const bgRow=(typeof isWebMode==='function'&&isWebMode())?(
+  typeof isTelegramApp==='function'&&isTelegramApp()
+   ?settingRow('Фоновое воспроизведение','Чтобы музыка играла при закрытом Telegram, откройте плеер в браузере и добавьте на экран «Домой».','<button class="cta" onclick="openExternalPlayer()">Открыть в браузере</button>')
+   :typeof isStandalonePwa==='function'&&isStandalonePwa()
+    ?settingRow('Фоновое воспроизведение','Установлено как приложение — работает отдельно от Telegram.','<span class="sourceTag">PWA активно</span>')
+    :settingRow('Фоновое воспроизведение','Установите ESLL // MUSIC на экран «Домой» для отдельного запуска и фоновой работы.','<button class="cta" onclick="openExternalPlayer()">Установить на экран</button>')
+ ):''
  const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
- return sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)
+ return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)
 }
 
 async function diagnose(){

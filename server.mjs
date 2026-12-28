@@ -112,6 +112,7 @@ const types = {
   mp3: 'audio/mpeg',
   png: 'image/png',
   woff2: 'font/woff2',
+  webmanifest: 'application/manifest+json; charset=utf-8',
   txt: 'text/plain',
 }
 
@@ -400,6 +401,94 @@ createServer(async (req, res) => {
           startParam: verified.startParam,
           esllLinked: Boolean(fresh?.esll),
         })
+      }
+
+      if (url.pathname === '/api/telegram/send-audio' && req.method === 'POST') {
+        if (!TELEGRAM_BOT_TOKEN) return sendJson(res, { error: 'TELEGRAM_BOT_TOKEN не настроен на сервере' }, 503)
+        const row = getSessionRow(getSid(req))
+        if (!row?.tgId) {
+          return sendJson(res, { error: 'Откройте плеер через Telegram, чтобы отправлять треки в чат' }, 401)
+        }
+        const body = await readJson(req, 8192)
+        const name = String(body?.name || '').trim().slice(0, 140)
+        const artist = String(body?.artist || '').trim().slice(0, 140)
+        const dRaw = Number(body?.d)
+        const duration = Number.isFinite(dRaw) && dRaw > 0 ? Math.min(Math.round(dRaw), 36000) : 0
+        const source = String(body?.source || '').trim().slice(0, 16)
+        const ref = String(body?.ref || '').trim().slice(0, 128)
+        const clip = String(body?.clip || '').trim()
+        const rawLink = String(body?.link || '').trim()
+        let link = ''
+        try {
+          if (rawLink) {
+            const parsed = new URL(rawLink)
+            if (parsed.protocol === 'https:') link = parsed.toString().slice(0, 500)
+          }
+        } catch {}
+        if (!name) return sendJson(res, { error: 'Не указано название трека' }, 400)
+
+        let audioUrl = ''
+        let isPreview = false
+        if (source === 'au' && /^[a-zA-Z0-9_-]{3,64}$/.test(ref)) {
+          audioUrl = `https://api.audius.co/v1/tracks/${encodeURIComponent(ref)}/stream?app_name=esll-music`
+          isPreview = false
+        } else if (/^\d{1,20}$/.test(clip)) {
+          try {
+            const r = await fetch(`https://api.deezer.com/track/${clip}`, { signal: AbortSignal.timeout(6000) })
+            const data = await r.json().catch(() => ({}))
+            if (typeof data?.preview === 'string' && data.preview.startsWith('https://')) {
+              audioUrl = data.preview
+              isPreview = true
+            }
+          } catch {}
+        }
+        if (!audioUrl) {
+          try {
+            const q = `${artist} ${name}`.trim()
+            const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=3`, { signal: AbortSignal.timeout(6000) })
+            const data = await r.json().catch(() => ({}))
+            const hit = (data?.data || []).find(item => typeof item?.preview === 'string' && item.preview.startsWith('https://'))
+            if (hit) {
+              audioUrl = hit.preview
+              isPreview = true
+            }
+          } catch {}
+        }
+
+        const replyMarkup = {
+          inline_keyboard: [[{ text: '▶ Открыть в ESLL // MUSIC', web_app: { url: `${base}/` } }]],
+        }
+        if (audioUrl) {
+          try {
+            await tgCall('sendAudio', {
+              chat_id: row.tgId,
+              audio: audioUrl,
+              title: name,
+              performer: artist || 'ESLL // MUSIC',
+              duration: isPreview ? 30 : (duration || undefined),
+              caption: isPreview ? 'Фрагмент 30 сек · полная версия в плеере ESLL // MUSIC' : 'Отправлено из ESLL // MUSIC',
+              reply_markup: replyMarkup,
+            }, 20000)
+            return sendJson(res, {
+              ok: true,
+              mode: isPreview ? 'preview' : 'full',
+              message: isPreview ? 'Отправлен фрагмент (30 сек) в чат Telegram' : 'Трек отправлен в чат Telegram',
+            })
+          } catch (e) {
+            console.error('[tg-send-audio] sendAudio failed, falling back to sendMessage:', e.message)
+          }
+        }
+        try {
+          const text = `🎵 ${artist ? artist + ' — ' : ''}${name}${link ? '\n' + link : ''}`
+          await tgCall('sendMessage', {
+            chat_id: row.tgId,
+            text,
+            reply_markup: replyMarkup,
+          }, 10000)
+          return sendJson(res, { ok: true, mode: 'link', message: 'Карточка трека отправлена в чат Telegram' })
+        } catch (e) {
+          return sendJson(res, { error: e.message || 'Не удалось отправить трек в Telegram' }, 502)
+        }
       }
 
       if (url.pathname === '/api/telegram/me') {

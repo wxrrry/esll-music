@@ -31,6 +31,10 @@ function extraTools(i){
  if(t.artist)html+='<button class="nav" onclick="lessLike('+i+')">'+ic('minus-circle')+((state.lessArtists||[]).includes(artistIdentity(t))?'Вернуть артиста в Волну':'Меньше похожего')+'</button>'
  if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a>'
  html+='<button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться карточкой</button>'
+ if(typeof isTelegramApp==='function'&&isTelegramApp()){
+  html+='<button class="nav" onclick="sendTrackToTelegram('+i+');pop.close()">'+ic('send')+'Отправить в чат Telegram</button>'
+  html+='<button class="nav" onclick="openExternalPlayer();pop.close()">'+ic('external-link')+'Открыть в браузере (фон)</button>'
+ }
  if(t.key&&typeof offlineEntry==='function'){
   const off=offlineEntry(t)
   if(off)html+='<button class="nav" onclick="removeOfflineTrack(&quot;'+esc(off.id)+'&quot;,&quot;'+esc(off.key)+'&quot;)">'+ic('trash-2')+'Удалить из офлайна</button>'

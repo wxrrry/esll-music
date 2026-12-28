@@ -109,3 +109,92 @@ async function initTelegramApp() {
     if (startParam) handleTelegramStartParam(startParam)
   } catch {}
 }
+
+window._pwaInstallPrompt = null
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault()
+    window._pwaInstallPrompt = e
+  })
+  window.addEventListener('load', () => {
+    if ('serviceWorker' in navigator && isWebMode() && !isTelegramApp()) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {})
+    }
+  })
+}
+
+function isStandalonePwa() {
+  try {
+    return Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches || navigator.standalone === true)
+  } catch {
+    return false
+  }
+}
+
+async function openExternalPlayer() {
+  const tg = window.Telegram?.WebApp
+  const targetUrl = `${location.origin}/`
+  if (isTelegramApp() && tg?.openLink) {
+    try {
+      tg.openLink(targetUrl)
+      return
+    } catch {}
+  }
+  if (window._pwaInstallPrompt) {
+    try {
+      const promptEvent = window._pwaInstallPrompt
+      window._pwaInstallPrompt = null
+      promptEvent.prompt()
+      await promptEvent.userChoice
+      if (typeof draw === 'function') draw()
+      return
+    } catch {}
+  }
+  if (typeof modal === 'function') {
+    modal(
+      'Установка на экран телефона',
+      '<div class="editor">' +
+        '<p><b>iPhone (Safari):</b> нажмите «Поделиться» → «На экран «Домой»» → «Добавить».</p>' +
+        '<p><b>Android (Chrome):</b> откройте меню <b>⋮</b> → «Установить приложение» или «Добавить на главный экран».</p>' +
+        '<p><small>После установки плеер запускается отдельно — Telegram можно полностью закрыть, а музыка продолжит играть в фоне.</small></p>' +
+        '<button type="button" class="cta" onclick="pop.close()">Понятно</button>' +
+      '</div>'
+    )
+  } else {
+    window.open(targetUrl, '_blank', 'noopener,noreferrer')
+  }
+}
+
+async function sendTrackToTelegram(trackIdx) {
+  const idx = typeof trackIdx === 'number' ? trackIdx : (typeof id === 'number' ? id : -1)
+  const t = typeof tracks !== 'undefined' && idx >= 0 ? tracks[idx] : null
+  if (!t || !t.name) {
+    if (typeof notice === 'function') notice('Сначала выберите трек')
+    return
+  }
+  const ver = typeof resolved === 'function' ? (resolved(idx) || t) : t
+  const payload = {
+    name: t.name,
+    artist: t.artist || '',
+    d: Math.round(Number(ver?.d || t.d) || 0),
+    source: ver?.source || t.source || '',
+    ref: ver?.ref || t.ref || '',
+    clip: ver?.clip || t.clip || '',
+    link: ver?.link || t.link || '',
+  }
+  if (typeof notice === 'function') notice('Отправляем трек в чат Telegram…')
+  try {
+    const r = await fetch('/api/telegram/send-audio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await r.json().catch(() => ({}))
+    if (!r.ok || data.error) throw Error(data.error || 'Не удалось отправить трек')
+    tgHaptic('success')
+    if (typeof notice === 'function') notice(data.message || 'Трек отправлен в чат с ботом')
+  } catch (e) {
+    tgHaptic('error')
+    if (typeof notice === 'function') notice(e.message || 'Не удалось отправить трек в Telegram')
+  }
+}
