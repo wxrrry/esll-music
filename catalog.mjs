@@ -944,7 +944,7 @@ export async function checkServices(){
   'Тексты (LRCLIB)':'https://lrclib.net/api/get?artist_name=test&track_name=test',
   'Genius':'https://genius.com',
   'ESLL ID':'https://id.esllstudio.ru',
-  'Jam':'https://ntfy.sh'
+  'Jam':'https://music.esllstudio.ru/healthz'
  }
  const issues=[]
  await Promise.all(Object.entries(hosts).map(async([name,url])=>{

@@ -1198,7 +1198,7 @@ test('checkServices ignores 403/404 and reports exact Russian failure reasons',a
   if(h==='music.youtube.com'){const e=new Error('timeout');e.name='TimeoutError';throw e}
   if(h==='open.spotify.com'){throw Object.assign(new TypeError('fetch failed'),{cause:{code:'ECONNRESET'}})}
   if(h==='api.music.yandex.net')return new Response('geo',{status:451})
-  if(h==='ntfy.sh')return new Response('err',{status:503})
+  if(h==='music.esllstudio.ru')return new Response('err',{status:503})
   return new Response('ok',{status:200})
  })
  const res=await checkServices()
