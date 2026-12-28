@@ -1671,3 +1671,101 @@ test('Студия показывает доступные кнопки, выб�
  assert.equal((ctx.html.match(/aria-pressed="true"/g)||[]).length,1)
  assert.match(ctx.html,/aria-label="Фиолетовый" aria-pressed="true"/)
 })
+
+test('Короткий топ артиста дополняется без дублей, чужих треков и ложных превью',async t=>{
+ const song=(id,title,artist=42)=>({id,title,artist:{id:artist,name:artist===42?'Nova':'Supernova'},duration:150})
+ t.mock.method(globalThis,'fetch',async url=>{
+  if(url.includes('/top?'))return Response.json({data:[song(1,'One')]})
+  if(url.includes('/albums?'))return Response.json({data:[{id:2,title:'Album'}]})
+  if(url.includes('/album/2/tracks'))return Response.json({data:[song(5,'Five')]})
+  if(url.includes('/search?')&&url.includes('deezer'))return Response.json({data:[song(2,'One'),song(3,'Three'),song(4,'Foreign',13)]})
+  if(url.includes('itunes'))return Response.json({results:[{trackId:6,trackName:'Six',artistName:'Nova',primaryGenreName:'Dance'}]})
+  return Response.json({name:'Nova'})
+ })
+ const {tracks}=await loadArtistProfile({source:'dz',id:'42',name:'Nova'})
+ assert.deepEqual(tracks.map(t=>t.name).sort(),['Five','One','Six','Three'])
+ assert.ok(!tracks.some(t=>t.clip))
+})
+function waveFixture(){
+ const tracks=['Seed','Else','Twin','Rock'].map((name,k)=>({name,artist:['Alpha','Beta','Gamma','Delta'][k],source:'sc',ref:'/x/'+k,key:'sc:'+k,genre:['Drum & Bass','Pop','DnB','Rock'][k]}))
+ const ctx={tracks,id:0,queue:[0],mix:false,page:'queue',state:{fav:[1],recent:[0]},repeatMode:()=>'off',
+  URLSearchParams,setInterval(){},clearTimeout(){},draw(){},onlineState(){},notice(){},saveResume(){},failedRecently:()=>false,resolved:i=>tracks[i],remember:t=>tracks.indexOf(t),
+  callApi:async(route,p)=>{ctx.params=p;return {items:tracks}},start:(i,ids,w)=>{ctx.played={i,ids,w}}}
+ runInNewContext(readFileSync('web/wave.js','utf8'),ctx)
+ return ctx
+}
+test('Один трек автоматически продолжается похожими, без исходника и постороннего жанра',async()=>{
+ const c=waveFixture()
+ await c.advanceQueue()
+ assert.equal(c.played?.i,2)
+ assert.equal(c.played.w,true)
+ assert.equal(c.params.get('ref'),'/x/0')
+ assert.equal(c.params.get('artist'),'Alpha')
+ assert.equal(c.params.getAll('artist').length,1)
+})
+test('Отключение автоплея и конец плейлиста не запускают радио',async()=>{
+ const c=waveFixture()
+ c.state.noAutoplay=true
+ await c.advanceQueue()
+ c.state.noAutoplay=false;c.queue=[1,0]
+ await c.advanceQueue()
+ assert.equal(c.params,undefined)
+})
+test('Карточка каталога не означает воспроизведение фрагмента',()=>{
+ const ctx={state:{},localStorage:{},tracks:[{source:'dz',clip:42}],id:-1,isFragment:t=>!!t.clip,isPlaying:()=>false}
+ runInNewContext(readFileSync('web/online.js','utf8'),ctx)
+ assert.doesNotMatch(ctx.versionButton(0),/Фрагмент/)
+})
+
+test('Ручная Волна берёт выбранный трек и учитывает рекомендации источника',async()=>{
+ const c=waveFixture()
+ c.state.noAutoplay=true
+ c.tracks[3].related=true
+ await c.trackWave(1)
+ assert.equal(c.params.get('track'),'Else')
+ assert.equal(c.played.i,3)
+ assert.ok(!c.played.ids.includes(1))
+})
+test('Отмена подбора и добавленная вручную песня имеют приоритет над ответом сети',async()=>{
+ const c=waveFixture()
+ let pending=c.advanceQueue()
+ c.resetTrackWave()
+ await pending
+ assert.equal(c.played,undefined)
+ c.step=(n,auto)=>{c.skipped=[n,auto]}
+ pending=c.advanceQueue()
+ c.queue.push(3)
+ await pending
+ assert.deepEqual(c.skipped,[1,true])
+ assert.equal(c.played,undefined)
+})
+test('Повтор очереди и гостевой Jam не стартуют отдельную волну',async()=>{
+ const c=waveFixture()
+ c.repeatMode=()=>'all'
+ c.step=()=>{c.repeated=true}
+ await c.advanceQueue()
+ assert.equal(c.repeated,true)
+ c.repeatMode=()=>'off';c.partyState={isHost:false}
+ await c.advanceQueue()
+ assert.equal(c.params,undefined)
+})
+test('Волна учитывает дослушивания, пропуски и лайки, исключает скрытые песни',()=>{
+ const c=waveFixture()
+ c.state.recent=[0,3]
+ c.journal=[{...c.tracks[3],skip:true,seconds:2},{...c.tracks[0],seconds:150,length:160}]
+ const model=c.seeds()
+ assert.ok(model.types.get('drum and bass')>4)
+ assert.ok(model.types.get('pop')>4)
+ assert.ok(model.types.get('rock')<0)
+ assert.ok(!model.chosen.includes(3))
+ c.isDisliked=i=>i===2
+ assert.equal(c.rateWave([2]).length,0)
+ c.state.noPlays=true
+ assert.equal(c.seeds().types.size,1)
+})
+
+test('Офлайн-карточка исполнителя объединяет медиатеку без дублей и чужих видео',()=>{
+ const ctx={tracks:[{artist:'Арт',name:'Один'},{artist:'АРТ',name:'один'},{artist:'Арт',name:'Два'},{artist:'Арт',name:'Другой - Песня',video:true},{artist:'Артем',name:'Три'}],state:{fav:[0,1],recent:[3,4],lists:[['Микс',2]]}}
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ assert.deepEqual([...ctx.artistLibrary('арт')],[0,2])
+})

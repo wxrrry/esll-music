@@ -10,7 +10,7 @@ let journal=studioRead('journal',[]),sessionListen=null,tempoMap=studioRead('tem
 function startJournal(){
  if(state.noPlays||!tracks[id])return
  const t=tracks[id]
- const event={day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||'').slice(0,32),seconds:0,length:Number(t.d)||0}
+ const event={day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||(typeof songStyle==='function'?songStyle(id):'')).slice(0,32),seconds:0,length:Number(t.d)||0}
  sessionListen={id,event}
  journal.push(event)
  if(journal.length>6500)journal=journal.slice(-6000)
@@ -78,7 +78,7 @@ function listeningModel(hour=new Date().getHours()){
   const a=artistOf(e),fraction=Math.min(1,e.seconds/(e.length||180))
   affinity.set(a,(affinity.get(a)||0)*.94+(e.skip?-2:fraction*2))
   if(e.skip)negative.add(a+'|'+e.name.toLowerCase())
-  if(state.dayWave!==false&&e.genre&&Math.min(Math.abs(e.hour-hour),24-Math.abs(e.hour-hour))<=2)times.set(e.genre,(times.get(e.genre)||0)+fraction)
+  if(!e.skip&&state.dayWave!==false&&e.genre&&Math.min(Math.abs(e.hour-hour),24-Math.abs(e.hour-hour))<=2)times.set(e.genre,(times.get(e.genre)||0)+fraction)
  }
  return t=>{
   const a=artistOf(t),bpm=tempoMap[tracks[id]?.key],target=tempoMap[t.key]

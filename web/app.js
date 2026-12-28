@@ -84,10 +84,11 @@ function saveResume(force=false){
   track:(t.source||t.localSaved)?t:null,
   key:t.key||'',
   queueTracks:queue.map(i=>tracks[i]).filter(t=>t?.key&&!t.removed&&(t.source||t.localSaved)).map(t=>{
-   const {key,source,ref,name,artist,d,cover,album,link,access,localSaved,url}=t
-   return {key,source,ref,name,artist,d,cover:cover?.startsWith?.('data:')?'':cover,album,link,access,localSaved,url:localSaved?url:undefined}
+   const {key,source,ref,name,artist,d,genre,bpm,cover,album,link,access,localSaved,url}=t
+   return {key,source,ref,name,artist,d,genre,bpm,cover:cover?.startsWith?.('data:')?'':cover,album,link,access,localSaved,url:localSaved?url:undefined}
   }),
   time:Math.max(0,Math.floor(pos||0)),
+  anchor:mix&&typeof waveAnchor!=='undefined'&&tracks[waveAnchor]?.source?tracks[waveAnchor]:null,
   mix,shuffle,repeat,savedAt:now
  }
  try{localStorage.esllResume=JSON.stringify(data)}catch{}
@@ -100,6 +101,7 @@ function restoreResume(){
   if(data.track?.key){
    const idx=remember(data.track)
    id=idx;mix=!!data.mix
+   if(mix&&data.anchor?.key)waveAnchor=remember(data.anchor)
    const q=Array.isArray(data.queueTracks)?data.queueTracks.filter(t=>t?.key).map(remember):Array.isArray(data.queueKeys)?data.queueKeys.map(k=>tracks.findIndex(t=>t.key===k)).filter(i=>i>=0):[]
    queue=[...new Set(q.includes(idx)?q:[idx,...q])]
    if(data.time>3){
@@ -266,10 +268,15 @@ function onRowDrop(e,target){
  save();draw()
 }
 function onRowDragEnd(e){dragTrackIdx=-1;document.querySelectorAll('.dragging,.dragOver').forEach(el=>el.classList.remove('dragging','dragOver'))}
+function rowSource(i){
+ const t=tracks[i],version=i===id&&!activeFile&&isPlaying()?resolved(i):null
+ const label=version?provider(version):t.source==='dz'?'':sourceLabel(i)
+ return label?'<span class="sourceTag">'+esc(label)+'</span>':''
+}
 function rows(ids){
  shown=ids
  const canDrag=page==='queue'||typeof page==='number'
- return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button><span class="sourceTag">'+esc(sourceLabel(i))+'</span>'+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
+ return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button>'+rowSource(i)+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
 }
 const playerFooter=document.querySelector('footer')
 const playerHome=document.createComment('player')
@@ -337,8 +344,9 @@ end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
 function shiftCards(d){offset=(offset+d+waveIds.length)%waveIds.length;draw()}
-function selectTrack(i){start(i,shown)}
+function selectTrack(i){if(page==='queue')return start(i,queue,mix);start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
+ if(!retry&&typeof resetTrackWave==='function'&&(!w||ids!==queue||radioPending))resetTrackWave()
  if(!retry)exactSelection=fromSearch?i:-1
  if(!retry&&!automatic)autoSkipped.clear()
  if(!tracks[i])return
@@ -356,7 +364,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  const guest=typeof partyState!=='undefined'&&partyState&&!partyState.isHost&&partyState.track?.key===track.key
  if(!track.source&&typeof partyPrepare==='function')partyPrepare(track)
  const cachedOff=offlineEntry(track)
- if(cachedOff){
+ if(cachedOff&&!retry){
   partyPrepare(track)
   activeFile={url:'/api/offline/file/'+cachedOff.id,offline:true}
   starting=false;loadedAudio=i
@@ -391,6 +399,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
 }
 function playAudio(){partyLaunch(()=>audio.play()).catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
 function toggle(){
+ if(typeof radioPending!=='undefined'&&radioPending){resetTrackWave();draw();return}
  if(starting){
   if(typeof partyChanged==='function'){partyStart=0;partyChanged()}
   resolveJob++;starting=false;waitingWave=false;playNote.hidden=true
@@ -404,7 +413,14 @@ function toggle(){
  if(loadedAudio!==id)return start(id,queue,mix)
  audio.paused?playAudio():audio.pause()
 }
-function step(d,automatic=false){if(automatic)autoSkipped=new Set([id]);if(!queue.length)return wave();let k=queue.indexOf(id),n=queue.length;if(mix&&d>0&&k===n-1)return continueWave();start(queue[(k+d+n)%n],queue,mix,false,automatic)}
+function step(d,automatic=false){
+ if(automatic)autoSkipped=new Set([id])
+ if(!queue.length)return wave()
+ const k=queue.indexOf(id),n=queue.length
+ if(mix&&d>0&&k===n-1)return continueWave()
+ if(d>0&&singleTrackRadio())return trackWave(id,true)
+ start(queue[(k+d+n)%n],queue,mix,false,automatic)
+}
 function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();syncTelegramBackButton();icons()}
 function expand(){if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
 function createList(i=-1){modal('Новый плейлист','<form onsubmit="event.preventDefault();make(this.nick.value,'+i+')"><input name="nick" required pattern=".*\\S.*" autofocus placeholder="Название" maxlength="50"><button class="cta">Создать</button></form>')}

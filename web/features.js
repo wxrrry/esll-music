@@ -26,7 +26,8 @@ function extraTools(i){
  let html='<button class="nav" onclick="like('+i+');pop.close()">'+ic('heart')+(state.fav.includes(i)?'Убрать из избранного':'В избранное')+'</button>'
  html+='<button class="nav" onclick="dislike('+i+');pop.close()">'+ic('heart-off')+(disliked?'Вернуть в рекомендации':'Не предлагать трек')+'</button>'
  if(t.source&&typeof networkTrackTools==='function')html+=networkTrackTools(i)
- if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button><button class="nav" onclick="artistPage('+i+',true)">'+ic('radio')+'Радио по треку</button>'
+ if(t.artist!=='Локальный файл')html+='<button class="nav" onclick="artistPage('+i+')">'+ic('user-round')+'Исполнитель</button>'
+ html+='<button class="nav" onclick="pop.close();trackWave('+i+')">'+ic('radio')+'Волна по треку</button>'
  if(target)html+='<a class="nav" target="_blank" rel="noopener noreferrer" href="'+esc(original(target))+'">'+ic('external-link')+'Открыть в '+esc(target.video?'YouTube':services[target.source])+'</a>'
  html+='<button class="nav" onclick="shareTrack('+i+')">'+ic('share-2')+'Поделиться карточкой</button>'
  if(t.key&&typeof offlineEntry==='function'){
@@ -166,10 +167,11 @@ function toggleQueueShuffle(){
   const tail=queue.slice(pos),remaining=new Set(tail)
   queue=[...queue.slice(0,pos),...originalOrder.filter(i=>remaining.delete(i)),...remaining]
  }
+ if(typeof waveAnchor!=='undefined')waveAnchor=queueUndo.anchor
  queueUndo=null
  syncQueueState();draw()
 }
-function checkpointQueue(){queueUndo={id,queue:queue.slice(),wave:typeof mix!=='undefined'&&mix}}
+function checkpointQueue(){queueUndo={id,queue:queue.slice(),wave:typeof mix!=='undefined'&&mix,anchor:typeof waveAnchor==='undefined'?-1:waveAnchor}}
 function undoQueue(){
  if(queueUndo?.id!==id)return
  queue=queueUndo.queue
@@ -257,6 +259,7 @@ function shuffleQueue(){
 }
 function clearQueue(){
  checkpointQueue()
+ if(typeof resetTrackWave==='function')resetTrackWave()
  if(typeof waitingWave!=='undefined')waitingWave=false
  if(typeof mix!=='undefined')mix=false
  queue=id>=0&&tracks[id]?queue.includes(id)?queue.slice(0,queue.indexOf(id)+1):[id]:[]
@@ -312,7 +315,10 @@ function renderQueueDrawer(){
  const artHtml=i=>typeof art==='function'?art(i):'<span class="art neutral">'+ic('music-2')+'</span>'
  const nowTrack=id>=0&&tracks[id]?tracks[id]:null
  const nowHtml=nowTrack?'<div class="qSection"><small class="qLabel">СЕЙЧАС ИГРАЕТ</small><div class="qNow">'+artHtml(id)+'<span class="cut"><b>'+esc(nowTrack.name)+'</b><small>'+esc(nowTrack.artist||'')+'</small></span></div></div>':''
- const listHtml=up.length?'<div class="qSection"><div class="qSectionHead"><small class="qLabel">ДАЛЕЕ В ОЧЕРЕДИ</small><small>'+up.length+'</small></div><div class="qList">'
+ const seed=typeof waveAnchor!=='undefined'?tracks[waveAnchor]:null
+ const pending=typeof waitingWave!=='undefined'&&waitingWave
+ const auto=nowTrack&&typeof singleTrackRadio==='function'&&singleTrackRadio()
+ const listHtml=up.length?'<div class="qSection"><div class="qSectionHead"><small class="qLabel">'+(seed?'Волна по треку «'+esc(seed.name)+'»':'ДАЛЕЕ В ОЧЕРЕДИ')+'</small><small>'+up.length+'</small></div><div class="qList">'
   +up.map((i,pos)=>{
    const t=tracks[i]
    return '<div class="qItem" draggable="true" ondragstart="onQDragStart(event,'+i+')" ondragover="onQDragOver(event)" ondragleave="onQDragLeave(event)" ondrop="onQDrop(event,'+i+')" ondragend="onQDragEnd()">'
@@ -323,6 +329,8 @@ function renderQueueDrawer(){
     +btn('x','Убрать из очереди','moveQueueTrack('+i+',0)')
     +'</div></div>'
   }).join('')+'</div></div>'
+  :pending?'<div class="qEmpty">'+ic('radio')+'<b>Подбираем похожие треки…</b><button class="glass" onclick="resetTrackWave();draw()">Отменить</button></div>'
+  :auto?'<div class="qEmpty">'+ic('radio')+'<b>Дальше — Волна по треку</b><small>Когда песня закончится, включим похожую.</small><button class="cta" onclick="trackWave(id)">Включить сейчас</button></div>'
   :'<div class="qEmpty">'+ic('list-music')+'<b>Очередь пуста</b><small>Добавляйте треки через меню «⋯» или запустите Мою волну.</small><button class="cta" onclick="toggleQueueDrawer(false);wave()">Включить Мою волну</button></div>'
  const seconds=up.reduce((sum,n)=>sum+(Number(tracks[n].d)||0),0)
  const duration=seconds?' · '+Math.ceil(seconds/60)+' мин':''
@@ -432,6 +440,20 @@ function renderAlbum(){
   +'</div></div></div></div>'
  view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
 }
+function artistLibrary(name,ids=[]){
+ const key=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').trim()
+ const artist=key(name),seen=new Set(ids.map(i=>key(tracks[i].name)))
+ const result=[...ids]
+ if(!artist||result.length>=20)return result
+ for(const i of [...state.fav,...state.recent,...state.lists.flatMap(list=>list.slice(1))]){
+  const t=tracks[i]
+  if(!t||t.removed||key(t.artist)!==artist||seen.has(key(t.name)))continue
+  if(t.video&&/\s[-–—]\s/.test(t.name)&&key(t.name.split(/\s[-–—]\s/)[0])!==artist)continue
+  result.push(i);seen.add(key(t.name))
+  if(result.length>=20)break
+ }
+ return result
+}
 async function openArtistCard(artistObj,radio=false){
  const token=++artistJob
  artistProfile={
@@ -444,14 +466,14 @@ async function openArtistCard(artistObj,radio=false){
  }
  artistName=artistProfile.name
  artistStatus='Загружаем карточку исполнителя…'
- artistTracks=[];artistAlbums=[]
+ artistTracks=artistLibrary(artistName);artistAlbums=[]
  go('artist')
  try{
   const data=await callApi('artist',{id:artistProfile.id,source:artistProfile.source,name:artistProfile.name})
   if(token!==artistJob||page!=='artist')return
   if(data.artist)artistProfile={...artistProfile,...data.artist}
   artistName=artistProfile.name
-  artistTracks=(data.tracks||[]).map(remember)
+  artistTracks=artistLibrary(artistName,(data.tracks||[]).map(remember))
   artistAlbums=data.albums||[]
   artistStatus=artistTracks.length?'':'Треки исполнителя не найдены'
   if(radio&&artistTracks.length){
@@ -460,7 +482,7 @@ async function openArtistCard(artistObj,radio=false){
   }
  }catch{
   if(token!==artistJob)return
-  artistStatus='Не удалось загрузить профиль исполнителя'
+  artistStatus=artistTracks.length?'Каталог недоступен. Показываем треки из вашей медиатеки.':'Не удалось загрузить профиль исполнителя'
  }
  if(page==='artist')draw()
 }

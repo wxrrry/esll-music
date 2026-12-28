@@ -22,7 +22,7 @@ async function callApi(route,params,signal=AbortSignal.timeout(32000)){
 }
 function remember(t){
  const old=tracks.findIndex(x=>x.key===t.key)
- if(old!==-1){const orig=tracks[old];if(t.ref&&!orig.ref)orig.ref=t.ref;if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.plays)orig.plays=t.plays;return old}
+ if(old!==-1){const orig=tracks[old];if(t.ref&&!orig.ref)orig.ref=t.ref;if(t.link)orig.link=t.link;if(t.cover)orig.cover=t.cover;if(t.access)orig.access=t.access;if(t.d)orig.d=t.d;if(t.genre)orig.genre=t.genre;if(t.bpm)orig.bpm=t.bpm;if(t.source==='dz'&&'clip' in t)orig.clip=t.clip;if(t.plays)orig.plays=t.plays;return old}
  return tracks.push(t)-1
 }
 let exactSelection=-1,foundArtists=[]
@@ -286,8 +286,8 @@ function choose(k){
  else playbackNote(chosenId,'Версия сохранена. Доступна на сайте площадки.')
 }
 function versionButton(i){
- const t=resolved(i)
- return '<span class="versionFlag">'+(t&&isFragment(t)?'Фрагмент':'')+'</span>'
+ const t=i===id&&!activeFile&&isPlaying()?resolved(i):null
+ return t&&isFragment(t)?'<span class="versionFlag">Фрагмент</span>':''
 }
 function isClip(){return !!resolved(id)?.clip}
 async function startClip(i,t,token){
@@ -367,6 +367,7 @@ function sourceCredit(i){
  if(i===id&&activeFile)return '<small class="sourceCredit">Мои файлы</small>'
  const t=resolved(i)
  if(audiusTrack(t))return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(t.link)+'">Audius</a>'
+ if(t?.clip&&!isPlaying())return ''
  if(t?.clip)return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">Deezer · Фрагмент</a>'
  if(!t||t.source!=='sc')return ''
  return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">SoundCloud · '+(t.access==='SNIP'?'Фрагмент':esc(t.artist))+'</a>'

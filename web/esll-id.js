@@ -82,6 +82,7 @@ function applyCloudSync(bundle){
      if(typeof loadedAudio!=='undefined'&&loadedAudio===old)loadedAudio=id
      if(typeof sessionListen!=='undefined'&&sessionListen)sessionListen.id=id
     }
+    if(typeof waveAnchor!=='undefined'&&waveAnchor>=0)waveAnchor=translate(waveAnchor)
     if(typeof waveIds!=='undefined')waveIds=waveIds.map(translate).filter(i=>i>=0)
    }
    const nextState={...state,version:2}
