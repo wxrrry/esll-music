@@ -182,12 +182,17 @@ function navForward(){if(navIndex>=navHistory.length-1)return;navigatingHistory=
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 tracks.push(...(state.remote||[]))
 if(state.noClips)for(const t of tracks)if(t.match&&isFragment(t.match))delete t.match
-const save=()=>{
+function persistLibrary(){
  const useful=new Set([...state.fav,...state.recent,...state.lists.flatMap(l=>l.slice(1))])
  const remote=[],map=new Map()
  tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
- try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});if(typeof scheduleEsllSync==='function')scheduleEsllSync()}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
+ try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});return true}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
+}
+const save=()=>{
+ if(!persistLibrary())return false
+ if(typeof scheduleEsllSync==='function')scheduleEsllSync()
+ return true
 }
 const icons=()=>lucide.createIcons(),ic=(n,c='')=>'<i data-lucide="'+n+'" class="'+c+'"></i>',btn=(n,t,fn,c='')=>'<button title="'+t+'" aria-label="'+t+'" class="'+c+'" onclick="'+fn+'">'+ic(n)+'</button>',art=i=>trackArt(tracks[i],i),time=d=>!d&&d!==0?'—':Math.floor(d/60)+':'+String(Math.floor(d%60)).padStart(2,'0'),info=i=>'<span class="cut"><b>'+esc(tracks[i].name)+'</b><small>'+esc(tracks[i].artist)+'</small></span>'
 const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['heart','Избранное'],recent:['history','Недавние'],local:['folder','Мои файлы'],queue:['list-music','Очередь'],search:['search','Результаты поиска']}
@@ -226,7 +231,7 @@ function go(p){
   if(navHistory.length>40)navHistory.shift()
   navIndex=navHistory.length-1
  }
- if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();document.querySelector('main').scrollTo(0,0);draw()
+ if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();view.scrollTop=0;draw()
 }
 function trackSig(t){
  if(!t)return ''
@@ -282,7 +287,7 @@ function like(i){
  scheduleWave()
 }
 let dragTrackIdx=-1
-function onRowDragStart(e,i){dragTrackIdx=i;e.dataTransfer.effectAllowed='move';e.currentTarget.classList.add('dragging')}
+function onRowDragStart(e,i){dragTrackIdx=i;e.dataTransfer.effectAllowed='copyMove';e.dataTransfer.setData('application/x-esll-track',String(i));e.currentTarget.classList.add('dragging')}
 function onRowDragOver(e){if(dragTrackIdx<0)return;e.preventDefault();e.currentTarget.classList.add('dragOver')}
 function onRowDragLeave(e){e.currentTarget.classList.remove('dragOver')}
 function onRowDrop(e,target){
@@ -308,8 +313,7 @@ function rowSource(i){
 }
 function rows(ids){
  shown=ids
- const canDrag=page==='queue'||typeof page==='number'
- return ids.map(i=>'<div class="row '+(id===i?'current':'')+'"'+(canDrag?' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"':'')+'><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button>'+rowSource(i)+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
+ return ids.map(i=>'<div data-track="'+i+'" class="row '+(id===i?'current':'')+'"'+' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button>'+rowSource(i)+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
 }
 const playerFooter=document.querySelector('footer')
 const playerHome=document.createComment('player')
@@ -338,7 +342,7 @@ side.innerHTML=[
  nav('fav'),
  nav('recent'),
  nav('local'),
- ...state.lists.map(([n,i],k)=>'<button title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+playlistArt(n,i)+'</button>'),
+ ...state.lists.map(([n,i],k)=>'<button data-list="'+k+'" title="'+esc(n)+'" class="nav pl '+(page===k?'active':'')+'" onclick="go('+k+')">'+playlistArt(n,i)+'</button>'),
  btn('plus','Создать плейлист','createList()','nav addTile'),
  '</div>',
  '<div class="railSpacer"></div>',
@@ -521,4 +525,5 @@ document.addEventListener('drop',e=>{
 audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initTelegramApp==='function')Promise.resolve(initTelegramApp()).finally(()=>{if(typeof initEsllId==='function')initEsllId()});else if(typeof initEsllId==='function')initEsllId()
 
 installStudio()
+installPlayerTools()
 installNetwork()

@@ -54,7 +54,8 @@ function playerHarness(callApi){
  return ctx
 }
 test('Запасная запись запускается после ошибки, без диалога',async()=>{
- const first={key:'sc:1',source:'sc'},second={key:'dz:2',source:'dz',clip:2}
+ const meta={artist:'Ashe',name:'Stop The Wedding!'}
+ const first={...meta,key:'sc:1',source:'sc'},second={...meta,key:'dz:2',source:'dz',clip:2}
  const ctx=playerHarness(async()=>({items:[first,second]}))
  await ctx.resolveBeforePlay(0,[0],false)
  assert.equal(ctx.started,'sc:1')
@@ -779,7 +780,7 @@ test('Jam запускает плееры по одному таймеру и п
  const code='AAA123',key='yt:aaaaaaaaaaa',room={code,track:{key},playing:true,startAt:12000,sampledAt:10000,position:0,duration:200}
  const events=[]
  function player(isHost,now){
-  const ctx={window:{addEventListener(){}},id:0,tracks:[{key}],starting:false,playerSeq:1,draw(){},Date:{now:()=>now},
+  const ctx={AbortSignal,window:{addEventListener(){}},id:0,tracks:[{key}],starting:false,playerSeq:1,draw(){},Date:{now:()=>now},
    setTimeout:(fn,delay)=>{now+=delay;fn()},audio:{currentTime:3.2,playbackRate:1},usingAudio:()=>true,isPlaying:()=>false,pop:{open:false},
    fetch:async()=>Response.json({room:{...room,playing:false,position:3.1,seekId:1,startAt:11000}}),jump:t=>events.push(t)}
   runInNewContext(readFileSync('web/party.js','utf8'),ctx)
@@ -1660,7 +1661,9 @@ test('Студия показывает доступные кнопки, выб�
  const ctx={tracks:[],id:-1,tempoMap:{},desktopMode:true,sleepAt:0,ic:()=>'',state:{banner:'#7850ed'},modal:(title,html)=>{ctx.html=html},setSleep:n=>{ctx.sleepChoice=n;ctx.sleepAt=n?Date.now()+n*60000:0},pop:{querySelector:()=>null}}
  runInNewContext(readFileSync('web/controls.js','utf8'),ctx)
  ctx.studioPanel()
- assert.equal((ctx.html.match(/class="studioAction"/g)||[]).length,7)
+ assert.equal((ctx.html.match(/class="studioAction"/g)||[]).length,9)
+ assert.match(ctx.html,/openAtmosphere/)
+ assert.match(ctx.html,/discoverDaily/)
  ctx.desktopMode=false
  ctx.chooseSleep(15)
  assert.match(ctx.html,/aria-pressed="true" aria-label="15 минут"/)
@@ -1946,4 +1949,76 @@ test('ESLL ID profile cover renders proxied in own profile, friend profile, and 
  ctx.renderFriendProfile()
  assert.match(view.innerHTML,/hasCoverImg/)
  assert.match(view.innerHTML,/\/api\/esll-id\/avatar\?url=https%3A%2F%2Fid\.esllstudio\.ru%2Fcovers%2Ffriend\.png/)
+})
+
+test('Выбор версии отличает песни одного артиста и предпочитает полную запись',()=>{
+ const ctx={}
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ const t={key:'a',name:'День рождения',artist:'Лина Лифонова',d:180}
+ const version={...t,key:'b'}
+ const list=[{...version,name:'Другая песня'},{...version,name:'День рождения (remix)'},{...version,access:'BLOCK'},{...version,clip:'sample'},version]
+ assert.deepEqual([...ctx.rankRecordings(t,list)],[version,list[3]])
+})
+
+test('Волна распределяет 20 песен по четырём группам, дубли не занимают места',()=>{
+ const c={setInterval(){}}
+ runInNewContext(readFileSync('web/wave.js','utf8'),c)
+ const rows=Array.from({length:80},(_,i)=>({i,bucket:i%4,artist:'a'+i,key:String(i),value:10}))
+ const out=[...c.balanceWave([...rows,...rows],20)]
+ assert.deepEqual([0,1,2,3].map(n=>out.filter(i=>i%4===n).length),[5,6,6,3])
+ assert.equal(c.balanceWave([rows[1],rows[1],rows[5]]).length,2)
+})
+
+test('Синхронизация не загружает файлы с диска и сохраняет очередь при получении настроек',()=>{
+ const ctx={window:{addEventListener(){}},localStorage:{},tracks:[{key:'local',localSaved:true,url:'private'},{source:'au',key:'au:1'}],state:{fav:[0,1],recent:[1],lists:[['Клуб',0,1]]},queue:[0,1],originalOrder:[1,0],id:0}
+ runInNewContext(readFileSync('web/esll-id.js','utf8'),ctx)
+ const snap=ctx.remoteLibrary({...ctx.state,remote:ctx.tracks})
+ assert.equal(JSON.stringify(snap.lists),'[["Клуб",0]]')
+ assert.doesNotMatch(JSON.stringify(snap),/private/)
+ ctx.applyCloudSync({state:{accent:'red'}})
+ assert.equal(ctx.state.accent,'red')
+ assert.equal(ctx.state.fav.length,2)
+ assert.equal(ctx.tracks[ctx.id].key,'local')
+ assert.equal(ctx.tracks[ctx.originalOrder[0]].key,'au:1')
+ assert.equal(ctx.tracks[ctx.queue[1]].key,'au:1')
+})
+
+test('Управление Jam требует разрешения, участия в комнате и актуального трека',()=>{
+ const ctx=networkClient()
+ ctx.partyState={isHost:true,members:['Юля','Аня']}
+ const send=(name,key)=>ctx.onJamEvent({kind:'control',name,at:Date.now(),data:{action:'next',key}})
+ send('Аня','au:1');assert.equal(ctx.stepBy,undefined)
+ runInNewContext('jamControlSince=Date.now()-50',ctx)
+ send('Аня','au:2');send('Пётр','au:1');assert.equal(ctx.stepBy,undefined)
+ send('Аня','au:1');assert.equal(ctx.stepBy,1)
+ ctx.partyState=null;ctx.watchJam()
+ assert.equal(runInNewContext('jamControlSince',ctx),0)
+})
+
+test('Удаление из Jam очищает предстоящий трек и исходный порядок',()=>{
+ const ctx=networkClient()
+ Object.assign(ctx,{partyState:{isHost:true},queue:[0,1,2],originalOrder:[0,2,1],syncQueueState(){},emitEvent(){},renderJamPanel(){}})
+ ctx.tracks.push({key:'au:2'},{key:'au:3'})
+ runInNewContext("jamChannel='jam-test';jamQueue=[{item:tracks[1]}]",ctx)
+ ctx.jamRemove('au:2')
+ assert.deepEqual(ctx.queue,[0,2]);assert.deepEqual(ctx.originalOrder,[0,2])
+ assert.equal(runInNewContext('jamQueue.length',ctx),0)
+})
+
+test('Discover исключает знакомые песни, Blend объединяет две медиатеки без дублей',async()=>{
+ const ctx={state:{fav:[0],recent:[1]},tracks:['A','B','C','C'].map((name,i)=>({name,key:'au:'+i,artist:'Band',source:'au'})),activeFriend:{accepted:true,favTracks:[1]},waveIds:[0,1,2,3],localStorage:{},isDisliked:()=>false,artistIdentity:t=>t.artist,friendTrackIds:a=>a,songFingerprint:t=>t.name,netTrack:i=>ctx.tracks[i],waveKey:i=>ctx.tracks[i].name}
+ runInNewContext(readFileSync('web/studio.js','utf8'),ctx)
+ ctx.showCollection=(name,ids)=>ctx.out=[...ctx.usableCollection(ids)]
+ await ctx.discoverDaily();assert.deepEqual(ctx.out,[2])
+ ctx.friendBlend();assert.deepEqual(ctx.out,[0,1,2])
+})
+
+test('Копия плейлиста сохраняет кириллицу и отбрасывает неподдерживаемые ссылки',()=>{
+ const ctx=networkClient()
+ Object.assign(ctx,{atob,btoa,TextDecoder,TextEncoder,friendTrackIds:a=>a,showCollection:(name,list)=>ctx.copy=[name,list[0].name],notice:()=>ctx.failed=true})
+ runInNewContext(readFileSync('web/features.js','utf8'),ctx)
+ ctx.openListCopy(ctx.encodeListCopy('Утро',ctx.tracks))
+ assert.deepEqual(ctx.copy,['Утро','Песня'])
+ ctx.openListCopy(ctx.encodeListCopy('Утро',[{name:'bad',key:'file:secret'}]))
+ assert.equal(ctx.failed,true)
 })

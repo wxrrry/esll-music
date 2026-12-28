@@ -11,18 +11,38 @@ function failedRecently(key){
 const successful=new Map()
 try{for(const [k,v] of JSON.parse(localStorage.esllPlayedVersions5||'[]'))successful.set(k,v)}catch{}
 function isValidTrackMatch(t,m){
- if(!t||!m||m.manual||m.key===t.key)return true
- const tokenize=s=>String(s||'').normalize('NFKD').toLowerCase().match(/[\p{L}\d]+/gu)||[]
+ if(!t||!m)return false
+ if(m.manual||t.key&&m.key===t.key)return true
+ if(m.access==='BLOCK')return false
+ const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е')
+   .replace(/\s*[(\[][^)\]]*(?:official|lyrics?|audio|клип|remaster|feat\.|prod\.)[^)\]]*[)\]]/gi,' ')
+   .replace(/\b(?:official|video|audio|lyrics?|hd|4k)\b/g,' ').match(/[\p{L}\d]+/gu)||[]
+ const a=clean(t.name),b=clean(m.name)
+ if(a.length&&!b.length)return false
+ if(a.length&&b.length){
+  const words=new Set(b)
+  if(a.filter(x=>words.has(x)).length/a.length<.8)return false
+  const allowed=new Set([...a,...clean(t.artist)])
+  if(b.filter(x=>!allowed.has(x)).length>Math.floor(a.length*.25))return false
+  for(const tag of ['cover','remix','кавер','ремикс','live','karaoke','sped','slowed','reverb','nightcore','instrumental','demo','acoustic','edit','минус','караоке']){
+   if(a.includes(tag)!==words.has(tag))return false
+  }
+ }
  const primaryArtist=String(t.artist||'').split(/,| & | feat\.? | ft\.? /i)[0].replace(/\s*-\s*Topic$/i,'').trim()
- const artistToks=tokenize(primaryArtist)
+ const artistToks=clean(primaryArtist)
  if(artistToks.length){
-  const targetToks=new Set(tokenize((m.artist||'')+' '+(m.name||'')))
+  const targetToks=new Set(clean((m.artist||'')+' '+(m.name||'')))
   const hits=artistToks.filter(tok=>targetToks.has(tok)).length
-  const needed=artistToks.length===1?1:Math.ceil(artistToks.length/2)
+  const needed=artistToks.length===1?1:Math.ceil(artistToks.length*.75)
   if(hits<needed)return false
  }
- if(t.d>0&&m.d>0&&Math.abs(t.d-m.d)>Math.max(25,t.d*.25))return false
+ if(t.d>0&&m.d>0&&Math.abs(t.d-m.d)>Math.max(10,t.d*.09))return false
  return true
+}
+function rankRecordings(t,list){
+ const score=x=>(isFragment(x)?-100:0)+(Number(x.rank)||0)*10+
+  (t.d&&x.d?Math.max(0,3-Math.abs(t.d-x.d)/3):0)+Math.min(1,(Number(x.kbps)||0)/320)
+ return list.filter(x=>isValidTrackMatch(t,x)&&x.access!=='BLOCK').sort((a,b)=>score(b)-score(a))
 }
 function localVersion(t){
  const normal=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
@@ -80,7 +100,7 @@ async function prepareOne(){
  try{
   const list=await recordings(i)
   const inWave=typeof mix!=='undefined'&&mix&&queue.includes(i)
-  const best=list.find(x=>!failedRecently(x.key)&&(!isFragment(x)||!state.noClips&&!inWave)&&(!state.audioOnly||x.source!=='yt')&&isValidTrackMatch(t,x)&&(!inWave||waveRecording(t,x)))
+  const best=rankRecordings(t,list).find(x=>!failedRecently(x.key)&&(!isFragment(x)||!state.noClips&&!inWave)&&(!state.audioOnly||x.source!=='yt')&&isValidTrackMatch(t,x)&&(!inWave||waveRecording(t,x)))
   if(inWave&&!best&&!resolved(i)&&tracks[i]===t&&i!==id&&queue.indexOf(i)>queue.indexOf(id)&&!offlineEntry(t)&&!localVersion(t)&&!queueUndo){
    failures.set(t.key,Date.now()+180000)
    queue=queue.filter(n=>n!==i)
@@ -106,11 +126,31 @@ function loadClip(clip){
  clipLinks.set(clip,{request,expires:Date.now()+60000})
  return request
 }
+const warmAudio=new Map()
+function warmQueue(ids){
+ if(typeof Audio==='undefined')return
+ const urls=new Set()
+ if(!navigator.connection?.saveData)for(const i of ids){
+  const t=tracks[i],off=t&&offlineEntry(t),v=resolved(i)
+  const url=off?'/api/offline/file/'+off.id:t&&!t.source?t.url:audiusTrack(v)?'https://api.audius.co/v1/tracks/'+v.ref+'/stream?app_name=esll-music':''
+  if(url)urls.add(url)
+ }
+ for(const [url,node] of warmAudio)if(!urls.has(url)){
+  node.removeAttribute('src');node.load();warmAudio.delete(url)
+ }
+ for(const url of urls)if(!warmAudio.has(url)){
+  const node=new Audio()
+  node.preload='metadata'
+  if(url.startsWith('https:'))node.crossOrigin='anonymous'
+  node.src=url;warmAudio.set(url,node)
+ }
+}
 function prepareNext(){
+ if(state.noAutoplay||repeat==='one'||repeat===true)warmQueue([])
  if(!state.noAutoplay&&repeat!=='one'&&repeat!==true){
   const k=queue.indexOf(id)
   const following=queue.slice(k+1,k+4)
-  prepare(following,true)
+  prepare(following,true);warmQueue(following)
   for(const i of following){
    const t=resolved(i)
    if(t?.clip&&!state.noClips)loadClip(t.clip).catch(()=>{})
@@ -133,7 +173,7 @@ async function resolveBeforePlay(i,ids,w){
  if(job!==resolveJob||i!==id||tracks[i]!==t)return
  const ytDown=typeof youtubeBlocked==='function'&&youtubeBlocked()
  const keepExactOnly=typeof exactSelection!=='undefined'&&exactSelection===i&&t.source==='yt'&&t.video&&!attempts.has(t.key)&&!ytDown
- const choices=list.filter(x=>(!w||waveRecording(t,x))&&(!(state.audioOnly||ytDown)||x.source!=='yt')&&!keepExactOnly&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
+ const choices=rankRecordings(t,list).filter(x=>(!w||waveRecording(t,x))&&(!(state.audioOnly||ytDown)||x.source!=='yt')&&!keepExactOnly&&x.key!==t.key&&!attempts.has(x.key)&&!failedRecently(x.key)&&(!(state.noClips||w)||!isFragment(x)))
  if(!(state.audioOnly||ytDown)&&t.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')&&!attempts.has(t.key)&&!failedRecently(t.key)){
   const {match,...own}=t
   const k=choices.findIndex(x=>isFragment(x)||x.source==='yt'&&(!t.video||x.video))

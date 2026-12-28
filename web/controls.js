@@ -10,6 +10,8 @@ function studioPanel(){
  row('palette','Оформление','customStudio()')+
  row('sliders-horizontal','Звук'+(bpm?' · '+bpm+' BPM':''),'openAudioFx()')+
  row('radio','Jam','openParty()')+row('users','Друзья и сообщения','socialHub()')+
+ row('sparkles','Discover','discoverDaily()')+row('radio','Atmosphere','openAtmosphere()')+
+ (typeof studioRead==='function'&&studioRead(privateStudioKey('deletedList'),null)?row('library','Вернуть плейлист','restoreDeletedList()'):'')+
  row('chart-no-axes-column','Итоги прослушиваний','openWrapped()')+
  '</div><div class="sleepLabel">'+ic('moon')+'Таймер сна<small aria-live="polite">'+(remaining?'Осталось '+remaining+' мин':'')+'</small></div><div class="studioTimer" role="group" aria-label="Таймер сна">'+timer+'</div>','studio')
 }
@@ -26,12 +28,23 @@ function selectBanner(button){
  for(const el of button.parentElement.children)el.setAttribute('aria-pressed',String(el===button))
  save();draw();publishMyProfileCard(true)
 }
+function homeSectionOrder(){
+ const keys=['homeMix','homeRelease','homeMood','homeAlbums','homeRecent']
+ const saved=Array.isArray(state.homeOrder)?state.homeOrder:[]
+ return [...new Set([...saved.filter(k=>keys.includes(k)),...keys])]
+}
+function moveHome(n,d){
+ const order=homeSectionOrder()
+ if(!order[n]||!order[n+d])return
+ ;[order[n],order[n+d]]=[order[n+d],order[n]]
+ state.homeOrder=order;save();draw();customStudio()
+}
 function customStudio(){
  const opts=[['onlineStatus','Показывать статус в профиле',false],['adaptive','Цвета обложки',true],['motionArt','Движение обложки',true],['homeMix','Ваши миксы',true],['homeRelease','Новинки',true],['homeMood','Жанры',true],['homeAlbums','Альбомы',true],['homeRecent','История',true]]
  const toggles=rows=>'<div class="studioGroup">'+rows.map(([k,label,def])=>'<label class="studioOption"><span>'+label+'</span><input type="checkbox" role="switch" data-key="'+k+'" '+((state[k]??def)?'checked':'')+' onchange="state[this.dataset.key]=this.checked;themeTrack=String(Math.random());save();if(this.dataset.key===&quot;onlineStatus&quot;)publishMyProfileCard(true);draw()"></label>').join('')+'</div>'
  const colors=[['#cb244b','Малиновый'],['#7850ed','Фиолетовый'],['#0b9187','Бирюзовый'],['#c85311','Оранжевый'],['#2456bf','Синий']]
  const palette=colors.map(([c,title])=>'<button type="button" title="'+title+'" aria-label="'+title+'" aria-pressed="'+((state.banner||colors[0][0])===c)+'" style="--swatch:'+c+'" data-color="'+c+'" onclick="selectBanner(this)">'+ic('check')+'</button>').join('')
- modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,3))+'<h3>Главная</h3>'+toggles(opts.slice(3))+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
+ modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,3))+'<h3>Главная</h3>'+homeSectionOrder().map((key,i,arr)=>'<div class="sectionOrder">'+toggles(opts.filter(o=>o[0]===key))+'<button aria-label="Выше" '+(!i?'disabled':'')+' onclick="moveHome('+i+',-1)">'+ic('chevron-up')+'</button><button aria-label="Ниже" '+(i===arr.length-1?'disabled':'')+' onclick="moveHome('+i+',1)">'+ic('chevron-down')+'</button></div>').join('')+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
 }
 function toggleMini(){
  if(!desktopMode)return
@@ -152,4 +165,94 @@ async function translateSong(form){
   nodes.forEach((el,k)=>{const sub=document.createElement('small');sub.className='translation';sub.textContent=translated[k];el.append(sub)})
   box.dataset.show='yes';box.classList.add('translated');pop.close()
  }catch(e){notice(e.message||'Перевод недоступен')}finally{engine?.destroy?.();form.querySelector('button').disabled=false}
+}
+
+function installPlayerTools(){
+ document.addEventListener('contextmenu',e=>{
+  const row=e.target.closest('[data-track],#song,.trackCaption')
+  if(!row||pop.open||e.target.closest('input,textarea,a'))return
+  const i=row.dataset.track===undefined?id:Number(row.dataset.track)
+  if(!tracks[i])return
+  e.preventDefault();options(i)
+ })
+ side.addEventListener('dragover',e=>{
+  if(dragTrackIdx<0||!e.target.closest('[data-list]'))return
+  e.preventDefault();e.dataTransfer.dropEffect='copy'
+ })
+ side.addEventListener('drop',e=>{
+  const dest=e.target.closest('[data-list]'),i=dragTrackIdx
+  if(!dest||i<0||!tracks[i])return
+  e.preventDefault();onRowDragEnd()
+  const list=state.lists[Number(dest.dataset.list)]
+  if(!list||list.includes(i))return notice('Трек уже в плейлисте')
+  list.push(i)
+  if(save()===false){list.pop();return}
+  draw();notice('Добавлено в «'+list[0]+'»')
+ })
+ setInterval(()=>{
+  pruneMetadata()
+  for(const [key,until] of failures)if(until<Date.now())failures.delete(key)
+  for(const [key,entry] of clipLinks)if(entry.expires<Date.now())clipLinks.delete(key)
+ },120000)
+}
+function openAtmosphere(){
+ if(!tracks[id])return notice('Сначала выберите трек')
+ modal('Atmosphere','<canvas id="sky"></canvas><div class="skyTrack"></div><div class="skyKeys">'+
+ btn('skip-back','Предыдущий','step(-1)')+btn('play','Пауза или воспроизведение','toggle()')+btn('skip-forward','Далее','step(1)')+'</div>','atmosphere')
+ const canvas=document.getElementById('sky'),g=canvas.getContext('2d'),label=pop.querySelector('.skyTrack')
+ const motion=matchMedia('(prefers-reduced-motion: reduce)')
+ let raf,last=-Infinity,phase=0
+ function paint(now){
+  if(!pop.open||!canvas.isConnected||document.hidden)return
+  raf=requestAnimationFrame(paint)
+  const still=state.still||motion.matches
+  if(now-last<(still||!isPlaying()?400:32))return
+  const dt=Math.min(80,now-last);last=now
+  const t=tracks[id],energy=getAudioEnergy(),level=energy?.level||0
+  if(!still&&isPlaying())phase+=dt*(.0007+level*.002)
+  const title=t?t.artist+' — '+t.name:''
+  if(label.textContent!==title)label.textContent=title
+  const w=Math.min(1920,canvas.clientWidth),h=Math.round(w*canvas.clientHeight/Math.max(1,canvas.clientWidth))
+  if(!w||!h)return
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+  g.clearRect(0,0,w,h)
+  const color=getComputedStyle(document.body).getPropertyValue('--album').trim()||'255 55 79'
+  for(let j=0;j<52;j++){
+   g.beginPath()
+   for(let p=0;p<=180;p++){
+    const u=p/180,k=Math.sin(u*Math.PI)
+    const y=Math.sin(u*9+phase+j*.037)*(.15+level*.2)+Math.cos(u*17-phase*.67-j*.081)*(.055+(energy?.bass||0)*.09)
+    g.lineTo(u*w,h*(.46+k*y))
+   }
+   g.strokeStyle='rgb('+color+' / '+(.14+j*.009)+')';g.stroke()
+  }
+ }
+ function resume(){cancelAnimationFrame(raf);paint(performance.now())}
+ document.addEventListener('visibilitychange',resume)
+ const cleanup=()=>{cancelAnimationFrame(raf);document.removeEventListener('visibilitychange',resume);observer.disconnect()}
+ const observer=new MutationObserver(()=>{if(!canvas.isConnected)cleanup()})
+ observer.observe(pop,{childList:true})
+ pop.addEventListener('close',cleanup,{once:true})
+ resume()
+}
+function trashList(){
+ const list=state.lists[page]
+ if(!list)return
+ const backup={name:list[0],items:list.slice(1).map(i=>({key:tracks[i]?.key,track:netTrack(i)}))}
+ if(!studioStore(privateStudioKey('deletedList'),backup))return notice('Не удалось создать копию. Плейлист сохранён.')
+ state.lists.splice(page,1)
+ if(save()===false){state.lists.splice(page,0,list);return}
+ go('home');notice('Вернуть плейлист можно в Студии')
+}
+function restoreDeletedList(){
+ const backup=studioRead(privateStudioKey('deletedList'),null)
+ if(!backup?.items)return
+ const ids=backup.items.map(x=>x.key?tracks.findIndex(t=>t.key===x.key&&!t.removed):-1)
+ backup.items.forEach((x,k)=>{if(ids[k]<0&&x.track)ids[k]=registerFriendTrack(x.track)})
+ let name=backup.name,n=1
+ while(state.lists.some(l=>l[0]===name))name=backup.name+' · '+(++n)
+ state.lists.push([name,...ids.filter(i=>i>=0)])
+ if(save()===false){state.lists.pop();return}
+ studioStore(privateStudioKey('deletedList'),null);go(state.lists.length-1)
+ if(ids.includes(-1))notice('Некоторые файлы больше недоступны')
 }

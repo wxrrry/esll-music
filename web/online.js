@@ -14,10 +14,26 @@ const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
 function sourceLabel(i){const t=tracks[i];return t.source?(t.video?'YouTube':services[t.source]):'Мои файлы'}
 function notice(msg){let b=document.createElement('div');b.className='toast';b.textContent=msg;document.body.appendChild(b);setTimeout(()=>b.remove(),3800)}
+const metadataCache=new Map()
+function pruneMetadata(now=Date.now()){
+ for(const [key,entry] of metadataCache)if(entry.expires<=now)metadataCache.delete(key)
+ if(typeof answers!=='undefined')for(const [key,entry] of answers)if(entry.expires<=now)answers.delete(key)
+}
 async function callApi(route,params,signal=AbortSignal.timeout(32000)){
- const r=await fetch('/api/'+route+'?'+new URLSearchParams(params),{signal})
+ const url='/api/'+route+'?'+new URLSearchParams(params)
+ const ttl={artists:60,search:60,lyrics:900,genius:900,album:300,artist:300}[route]
+ if(ttl&&!signal.aborted){
+  const hit=metadataCache.get(url)
+  if(hit?.expires>Date.now())return structuredClone(hit.data)
+ }
+ const r=await fetch(url,{signal})
  if(!r.headers.get('content-type')?.includes('json'))throw Error('Для поиска запустите сервер esll//music.')
  const data=await r.json();if(!r.ok||data.error)throw Error(data.error||'Ошибка сервиса')
+ if(ttl&&!data.offline&&!signal.aborted&&typeof structuredClone==='function'&&JSON.stringify(data).length<160000){
+  pruneMetadata()
+  if(metadataCache.size>=64)metadataCache.delete(metadataCache.keys().next().value)
+  metadataCache.set(url,{expires:Date.now()+ttl*1000,data:structuredClone(data)})
+ }
  return data
 }
 function remember(t){

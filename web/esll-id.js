@@ -9,7 +9,7 @@ let esllIdCloudVersion=0
 let esllIdLastFavCount=0
 
 const SYNC_FIELDS=[
- 'user','bio','fav','recent','lists','listMeta','remote','count','stats',
+ 'homeOrder','pinSong','pinAlbum','homeMix','homeRelease','homeMood','homeAlbums','homeRecent','user','bio','fav','recent','lists','listMeta','remote','count','stats',
  'trackPresets','banner','discovery','tempoWave','dayWave','waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
  'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
  'eqEnabled','eqGains','eqPreset','fxMode','waveHours','lessArtists','pan','mode8d','normalize','autoResume','audioOnly','noClips',
@@ -28,6 +28,17 @@ function esllCoverUrl(){
  return esllIdStatus?.user?.coverUrl||esllIdStatus?.user?.cover_url||(typeof accountData==='object'&&accountData?.profile?.coverUrl)||''
 }
 
+// Device-only files have no playable counterpart on another device.
+function remoteLibrary(snapshot){
+ const index=new Map(),remote=[]
+ for(const [i,t] of (snapshot.remote||[]).entries()){
+  if(!t?.source||t.localSaved)continue
+  index.set(i,remote.push(t)-1)
+ }
+ const pack=ids=>(ids||[]).filter(i=>index.has(i)).map(i=>index.get(i))
+ return {...snapshot,remote,fav:pack(snapshot.fav),recent:pack(snapshot.recent),
+  lists:(snapshot.lists||[]).filter(Array.isArray).map(([name,...ids])=>[name,...pack(ids)])}
+}
 function buildCloudSnapshot(){
  try{
   const saved=JSON.parse(localStorage.esll1||'{}')
@@ -36,7 +47,7 @@ function buildCloudSnapshot(){
    if(saved[k]!==undefined)out[k]=saved[k]
   }
   if(out.trackPresets)out.trackPresets=Object.fromEntries(Object.entries(out.trackPresets).filter(([key])=>key.startsWith('track:')))
-  return out
+  return Array.isArray(out.remote)?remoteLibrary(out):out
  }catch{
   return {}
  }
@@ -147,14 +158,19 @@ function applyCloudSync(bundle,opts={}){
   const rawCloud=bundle.state
   if(rawCloud&&typeof rawCloud==='object'&&Object.keys(rawCloud).length>0){
    let cloud=rawCloud
+   // Settings-only responses have no table for resolving track indices.
+   if(!Array.isArray(rawCloud.remote)){
+    cloud={...rawCloud,remote:tracks.slice(),fav:state.fav,recent:state.recent,lists:state.lists}
+   }
    if(opts.mergeLocal){
     const localSnap=buildCloudSnapshot()
     if(localSnap&&Object.keys(localSnap).length>0){
-     const m=mergeCloudWithLocal(rawCloud,localSnap)
+     const m=mergeCloudWithLocal(cloud,localSnap)
      cloud=m.state
      mergedChanged=m.changed
     }
    }
+   if(Array.isArray(cloud.remote))cloud=remoteLibrary(cloud)
    const before=tracks.slice()
    const localFiles=before.filter(t=>!t.source)
    const localFavRefs=new Set((Array.isArray(state.fav)?state.fav:[]).map(i=>before[i]).filter(t=>t&&!t.source))
@@ -228,9 +244,15 @@ function applyCloudSync(bundle,opts={}){
     }
     return [l[0],...ids]
    }):[]
+   for(const [name,refs] of localListRefs)if(!state.lists.some(l=>l[0]===name)){
+    state.lists.push([name,...refs.map(t=>tracks.indexOf(t)).filter(i=>i>=0)])
+   }
+   if(typeof collectionIds!=='undefined')collectionIds=collectionIds.map(translate).filter(i=>i>=0)
+   if(typeof originalOrder!=='undefined'&&Array.isArray(originalOrder))originalOrder=originalOrder.map(translate).filter(i=>i>=0)
    esllIdLastFavCount=Array.isArray(cloud.fav)?cloud.fav.length:state.fav.filter(i=>i<remote.length).length
    try{
-    localStorage.esll1=JSON.stringify({...state,remote,fav:state.fav.filter(i=>i<remote.length),recent:state.recent.filter(i=>i<remote.length),lists:state.lists.map(l=>[l[0],...l.slice(1).filter(i=>i<remote.length)])})
+    if(typeof persistLibrary==='function')persistLibrary()
+    else localStorage.esll1=JSON.stringify({...state,remote,fav:state.fav.filter(i=>i<remote.length),recent:state.recent.filter(i=>i<remote.length),lists:state.lists.map(l=>[l[0],...l.slice(1).filter(i=>i<remote.length)])})
    }catch{}
    if(typeof applyAppearance==='function')applyAppearance()
    if(typeof applyEq==='function'&&!audio.paused)applyEq()

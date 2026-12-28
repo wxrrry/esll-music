@@ -1,4 +1,12 @@
 let partyState=null,partyTimer=null,partySyncBusy=false
+let jamTiming={drift:null,rtt:null,retryAt:0,errors:0}
+function jamTimingLabel(){
+ if(partyState?.lost)return 'Связь потеряна · переподключение'
+ if(partyState?.isHost)return 'Ведущий · синхронизация включена'
+ if(jamTiming.drift===null)return 'Ожидаем воспроизведения'
+ const ms=Math.round(jamTiming.drift*1000)
+ return (Math.abs(ms)<100?'Синхронно':ms<0?'Отставание '+(-ms)+' мс':'Опережение '+ms+' мс')+' · RTT '+jamTiming.rtt+' мс'
+}
 let listenerBusy=false,partyPending=false,partyEventTimer,partyStart=0,partySeekId=0
 let partyCommand=0,partyCorrection=0,partyLoaded=false
 function partyPosition(room,now=Date.now()){
@@ -54,7 +62,7 @@ function partyInfo(){
  if(!partyState?.code)return undefined
  return {code:partyState.code,size:partyState.members?.length||1}
 }
-function stopPartyLoop(){clearTimeout(partyEventTimer);partyStart=0;partyLoaded=false;partyPending=false;partyCorrection=0;if(partyTimer){clearInterval(partyTimer);partyTimer=null}}
+function stopPartyLoop(){jamTiming={drift:null,rtt:null,retryAt:0,errors:0};clearTimeout(partyEventTimer);partyStart=0;partyLoaded=false;partyPending=false;partyCorrection=0;if(partyTimer){clearInterval(partyTimer);partyTimer=null}}
 function startPartyLoop(){
  stopPartyLoop()
  if(!partyState?.code)return
@@ -111,25 +119,28 @@ async function syncPartyHost(transfer){
    duration:Number.isFinite(dur)?dur:0,
    track:t?.source?{key,source:version?.source||t.source,name:t.name||'',artist:t.artist||'',cover:artUrl(t),d:Math.round(dur)}:null
   }
-  const r=await fetch('/api/party/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+  const r=await fetch('/api/party/sync',{signal:AbortSignal.timeout(8000),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
   const data=await r.json()
   if(partyState?.code!==payload.code)return
   if(!data.room)throw Error()
   relayState(false)
   partyState={...data.room,isHost:!(typeof transfer==='string'&&data.room.host===transfer)}
+  if(!partyState.isHost&&typeof watchJam==='function')watchJam()
  }catch{relayState(true);if(partyState?.isHost){clearTimeout(partyEventTimer);partyEventTimer=setTimeout(syncPartyHost,5000)}}finally{partySyncBusy=false;if(partyPending){partyPending=false;syncPartyHost()}}
 }
 async function pollPartyListener(){
- if(!partyState?.code||partyState.isHost||listenerBusy)return
+ if(!partyState?.code||partyState.isHost||listenerBusy||Date.now()<jamTiming.retryAt)return
  listenerBusy=true
  const code=partyState.code
  try{
   const sent=Date.now()
-  const r=await fetch('/api/party?code='+encodeURIComponent(partyState.code),{cache:'no-store'})
+  const r=await fetch('/api/party?code='+encodeURIComponent(partyState.code),{cache:'no-store',signal:AbortSignal.timeout(6000)})
   if(code!==partyState?.code)return
   if(!r.ok&&r.status!==404)throw Error()
   if(!r.ok){stopPartyLoop();partyState=null;applySpeed();refreshIntegration(true);draw();notice('Комната закрыта');return}
   const {room}=await r.json()
+  if(!room||partyState?.code!==code||partyState.isHost)return
+  jamTiming.rtt=Date.now()-sent;jamTiming.errors=0;jamTiming.retryAt=0
   if(room&&room.sampledAt){
    const half=Math.min(750,(Date.now()-sent)/2)
    const shift=Date.now()-half-room.sampledAt
@@ -171,13 +182,19 @@ async function pollPartyListener(){
    if(direct&&room.rate&&audio.playbackRate!==room.rate)audio.playbackRate=room.rate
    const target=partyPosition(room,now)
    const current=direct?audio.currentTime:Number(seek.value)*(tracks[id].d||room.duration)/1000
+   jamTiming.drift=Number.isFinite(current-target)?current-target:null
    if((force||now-partyCorrection>1000)&&Math.abs(current-target)>(force?.025:direct?.30:.8)){
     jump(target)
     partyCorrection=now
    }
   }else if(!rt&&partyLoaded&&isPlaying()&&!starting)toggle()
-  if(changed&&pop.open&&mode==='party'&&document.activeElement?.name!=='msg')openParty()
- }catch{if(code===partyState?.code)relayState(true)}finally{listenerBusy=false}
+  if(changed&&pop.open&&mode==='party'&&!pop.querySelector('input:focus'))openParty()
+ }catch{
+  if(code===partyState?.code){
+   jamTiming.retryAt=Date.now()+Math.min(8000,400*2**Math.min(5,jamTiming.errors++))
+   relayState(true)
+  }
+ }finally{listenerBusy=false}
 }
 async function copyPartyCode(){
  if(!partyState?.code)return

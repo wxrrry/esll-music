@@ -450,7 +450,7 @@ function renderProfile(){
  const linkEsllBtn=(!readyEsll&&(tgUser||(typeof isWebMode==='function'&&isWebMode())))?'<button class="cta" onclick="startEsllLogin()">'+ic('link')+'Подключить ESLL ID</button>':''
  const portraitAttr=readyEsll?' onclick="openEsllAccount()" title="Сменить аватар и обложку в ESLL ID"':''
  const myCoverHtml=readyEsll&&typeof esllCoverUrl==='function'?profileCoverBg(esllCoverUrl()):''
- view.innerHTML='<div class="profileCover'+(myCoverHtml?' hasCoverImg':'')+'">'+myCoverHtml+'<div class="portrait"'+portraitAttr+'>'+portrait()+'</div><div class="identity">'+metaRow+'<h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="studioPanel()">'+ic('sparkles')+'Студия</button><button onclick="openWrapped()">Итоги</button>'+linkEsllBtn+'<button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+(readyEsll?'<button onclick="manualEsllSync()">'+ic('refresh-cw')+'Синхронизировать</button><button onclick="openEsllAccount()">'+ic('external-link')+'Кабинет ESLL ID ↗</button><button onclick="logoutEsllId()">'+ic('log-out')+'Выйти</button>':'')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='stats'?'selected':'')+'" onclick="switchProfile(&quot;stats&quot;)">Итоги</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки'+(inc.length?' <span class="tabBadge">'+inc.length+'</span>':'')+'</button></div>'+content
+ view.innerHTML='<div class="profileCover'+(myCoverHtml?' hasCoverImg':'')+'">'+myCoverHtml+'<div class="portrait"'+portraitAttr+'>'+portrait()+'</div><div class="identity">'+metaRow+'<h1>'+esc(state.user)+'</h1>'+(state.bio?'<p>'+esc(state.bio)+'</p>':'')+'<div class="profileButtons"><button onclick="studioPanel()">'+ic('sparkles')+'Студия</button><button onclick="openWrapped()">Итоги</button>'+linkEsllBtn+'<button onclick="editProfile()">'+ic('pencil')+'Редактировать</button>'+btn('settings','Настройки','settings()')+(readyEsll?'<button onclick="manualEsllSync()">'+ic('refresh-cw')+'Синхронизировать</button><button onclick="openEsllAccount()">'+ic('external-link')+'Кабинет ESLL ID ↗</button><button onclick="logoutEsllId()">'+ic('log-out')+'Выйти</button>':'')+'</div></div></div><div class="stats">'+stats.map(([value,name,where])=>'<button onclick="'+(where==='library'||where==='friends'?'switchProfile(&quot;'+where+'&quot;)':'go(&quot;'+where+'&quot;)')+'"><b>'+value+'</b><small>'+name+'</small></button>').join('')+'</div><div class="profileTabs"><button class="'+(profilePane==='library'?'selected':'')+'" onclick="switchProfile(&quot;library&quot;)">Медиатека</button><button class="'+(profilePane==='stats'?'selected':'')+'" onclick="switchProfile(&quot;stats&quot;)">Итоги</button><button class="'+(profilePane==='friends'?'selected':'')+'" onclick="switchProfile(&quot;friends&quot;)">Друзья и заявки'+(inc.length?' <span class="tabBadge">'+inc.length+'</span>':'')+'</button></div>'+(profilePane==='library'?profilePins():profilePane==='friends'?'<button class="deviceAction" onclick="friendActivity()">Что слушают друзья</button>':'')+content
 }
 let newPhoto
 function editProfile(){
@@ -582,4 +582,46 @@ async function restoreLibrary(){
  }
  save();go('home');loadWave();notice('Медиатека обновлена')
  }catch(e){profileError(e)}
+}
+
+function pinTrack(i){
+ const item=netTrack(i)
+ if(!item)return
+ state.pinSong=item;save();pop.close();notice('Трек закреплён в вашем профиле')
+}
+function pinAlbum(){
+ if(!albumData?.id)return
+ const {id,title,artist,source}=albumData
+ state.pinAlbum={id,title,artist,source};save();notice('Альбом закреплён в вашем профиле')
+}
+function profilePins(){
+ const song=state.pinSong,album=state.pinAlbum
+ if(!song&&!album)return ''
+ const pin=(title,action,key)=>'<div class="spread"><button class="nav" onclick="'+action+'">'+ic('bookmark')+'<span class="cut">'+esc(title)+'</span></button>'+btn('x','Открепить','delete state.'+key+';save();draw()')+'</div>'
+ return '<div class="title"><h2>Закреплено</h2></div>'+
+ (song?pin(song.artist+' — '+song.name,'playPin()','pinSong'):'')+
+ (album?pin('Альбом · '+album.title,'openAppleAlbum(state.pinAlbum)','pinAlbum'):'')
+}
+function playPin(){
+ const i=registerFriendTrack(state.pinSong)
+ if(i>=0)start(i,[i])
+}
+async function friendActivity(){
+ const friends=linkedFriends().slice(0,24)
+ modal('Что слушают друзья','<p class="activityStatus">Загрузка…</p>','activity')
+ const box=pop.querySelector('.activityStatus')
+ const items=[]
+ for(let j=0;j<friends.length&&box.isConnected&&pop.open;j+=4){
+  await Promise.allSettled(friends.slice(j,j+4).map(async f=>{
+   const r=await fetch('/api/friend/card?code='+encodeURIComponent(f.code),{cache:'no-store',signal:AbortSignal.timeout(6000)})
+   if(!r.ok)return
+   const data=await r.json(),card=data.card||data
+   const live=card.onlineUntil>Date.now()&&card.nowPlaying
+   const t=safeTrack(live||card.recentTracks?.[0])
+   if(t)items.push({f,t,live:!!live,at:Number(card.updatedAt)||0})
+  }))
+ }
+ if(!pop.open||!box.isConnected)return
+ items.sort((a,b)=>Number(b.live)-Number(a.live)||b.at-a.at)
+ box.innerHTML=items.map(({f,t,live})=>'<button class="nav" data-code="'+esc(f.code)+'" onclick="pop.close();openFriendProfile(this.dataset.code)"><span class="cut"><b>'+esc(f.name)+' · '+(live?'Сейчас':'Недавно')+'</b><small>'+esc(t.artist+' — '+t.name)+'</small></span></button>').join('')||'Нет доступных прослушиваний друзей.'
 }

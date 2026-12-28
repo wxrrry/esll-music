@@ -126,6 +126,11 @@ if(typeof window!=='undefined'&&window.addEventListener){
  window.addEventListener('load',()=>{
   try{
    const u=new URL(location.href)
+   if(u.hash.startsWith('#playlist=')){
+    setTimeout(()=>openListCopy(u.hash),500)
+    history.replaceState(null,'',u.pathname+u.search)
+    return
+   }
    const tok=u.searchParams.get('track')
    if(tok){
     setTimeout(()=>openSharedTrack(tok),500)
@@ -326,7 +331,7 @@ function renderQueueDrawer(){
  const listHtml=up.length?'<div class="qSection"><div class="qSectionHead"><small class="qLabel">'+(seed?'Волна по треку «'+esc(seed.name)+'»':'ДАЛЕЕ В ОЧЕРЕДИ')+'</small><small>'+up.length+'</small></div><div class="qList">'
   +up.map((i,pos)=>{
    const t=tracks[i]
-   return '<div class="qItem" draggable="true" ondragstart="onQDragStart(event,'+i+')" ondragover="onQDragOver(event)" ondragleave="onQDragLeave(event)" ondrop="onQDrop(event,'+i+')" ondragend="onQDragEnd()">'
+   return '<div data-track="'+i+'" class="qItem" draggable="true" ondragstart="onQDragStart(event,'+i+')" ondragover="onQDragOver(event)" ondragleave="onQDragLeave(event)" ondrop="onQDrop(event,'+i+')" ondragend="onQDragEnd()">'
     +'<button class="qItemMain" onclick="start('+i+',queue,mix)">'+artHtml(i)+'<span class="cut"><b>'+esc(t.name)+'</b><small>'+esc(t.artist||'')+'</small></span></button>'
     +'<div class="qItemActions">'
     +(pos>0?btn('chevron-up','Выше','moveQueueTrack('+i+',-1)'):'')
@@ -356,7 +361,7 @@ function renderQueueDrawer(){
  el.scrollTop=offset||0
  if(typeof icons==='function')icons()
 }
-function manageList(){return '<div class="chips"><button onclick="collabSetup(page)">Слушать с другом</button><button onclick="editName()">Оформить</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
+function manageList(){return '<div class="chips"><button onclick="collabSetup(page)">Слушать с другом</button><button onclick="editName()">Оформить</button><button onclick="shareListCopy()">Поделиться копией</button><button onclick="exportList()">Скачать список</button><button onclick="removeList()">Удалить</button></div>'}
 let newPlCover=''
 function editName(){
  const oldName=state.lists[page][0]
@@ -393,7 +398,7 @@ function savePlaylistMeta(form){
  state.lists[page][0]=name
  save();pop.close();draw()
 }
-function removeList(){modal('Удалить плейлист?','<p>'+esc(state.lists[page][0])+'</p><div class="actions"><button onclick="pop.close()">Отмена</button><button class="cta" onclick="state.lists.splice(page,1);save();go(&quot;home&quot;)">Удалить</button></div>')}
+function removeList(){modal('Удалить плейлист?','<p>'+esc(state.lists[page][0])+'</p><div class="actions"><button onclick="pop.close()">Отмена</button><button class="cta" onclick="trashList()">Удалить</button></div>')}
 function exportList(){
  const [title,...ids]=state.lists[page]
  const text=ids.map(i=>tracks[i].artist+' — '+tracks[i].name+(resolved(i)?' '+original(resolved(i)):'')).join('\n')
@@ -440,7 +445,7 @@ function renderAlbum(){
   +'<div class="plHeadInfo"><small>АЛЬБОМ'+(a.releaseDate?' · '+esc(a.releaseDate):'')+'</small><h2>'+esc(a.title)+'</h2>'
   +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:albumData.artist,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
   +'<div class="actions" style="margin-top:14px">'
-  +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(albumTracks)">'+ic('radio')+'Волна по альбому</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button>':'')
+  +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(albumTracks)">'+ic('radio')+'Волна по альбому</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button><button class="glass artistRadioBtn" onclick="pinAlbum()">Закрепить в профиле</button>':'')
   +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">'+(a.source==='dz'?'Deezer':'Apple Music')+' ↗</a>':'')
   +'</div></div></div></div>'
  view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
@@ -693,6 +698,8 @@ async function lyrics(i){
  wordsHtml='<p>Ищем текст песни…</p>'
  if(page!=='words')previousPage=page
  go('words')
+ if(!state.still&&typeof view!=='undefined'&&view.animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  view.animate([{opacity:.55,transform:'translateY(12vh) scale(.93)'},{opacity:1,transform:'none'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'})
  if(!t.source&&state.disableFileCovers){wordSource='Локальный текст';wordsHtml='<p>Выберите файл .lrc или .txt с текстом песни.</p>';draw();return}
  const off=typeof offlineEntry==='function'?offlineEntry(t):null
  if(off?.hasLyrics){
@@ -725,4 +732,33 @@ function setSleep(minutes){
  clearTimeout(sleepTimer);sleepChoice=minutes;sleepAt=0
  if(minutes){sleepAt=Date.now()+minutes*60000;sleepTimer=setTimeout(()=>{if(isPlaying())toggle();sleepAt=0;if(pop.open&&mode==='studio')studioPanel();notice('Таймер сна завершён')},minutes*60000)}
  draw()
+}
+
+function encodeListCopy(name,items){
+ const bytes=new TextEncoder().encode(JSON.stringify([String(name).slice(0,50),...items]))
+ return '#playlist='+btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+}
+function shareListCopy(){
+ const [name,...ids]=state.lists[page]
+ const items=ids.map(netTrack).map(safeTrack).filter(Boolean)
+ if(!items.length||items.length>30)return notice('Выберите плейлист с 1–30 сетевыми треками')
+ const token=encodeListCopy(name,items)
+ const value=location.protocol==='https:'?location.origin+location.pathname+token:token
+ modal('Поделиться копией','<p>В копии '+items.length+' из '+ids.length+' треков. Личные файлы не передаются. Любой, у кого есть код, сможет сохранить копию. Вставьте его в разделе «Совместные плейлисты».</p><input class="shareLinkBox" readonly value="'+esc(value)+'" onclick="this.select()"><button class="cta" onclick="copyListCode(this.previousElementSibling)">Скопировать</button>')
+}
+async function copyListCode(input){
+ try{await navigator.clipboard.writeText(input.value);notice('Скопировано')}
+ catch{input.select();notice('Скопируйте выделенный код')}
+}
+function openListCopy(value){
+ try{
+  const token=value.trim().match(/#playlist=([a-zA-Z0-9_-]{1,65536})$/)?.[1]
+  if(!token)throw Error()
+  const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+  const list=JSON.parse(new TextDecoder().decode(bytes))
+  if(!Array.isArray(list)||typeof list[0]!=='string'||list.length<2||list.length>31)throw Error()
+  const items=list.slice(1).map(safeTrack)
+  if(items.some(t=>!t))throw Error()
+  showCollection(list[0].trim().slice(0,50)||'Плейлист',friendTrackIds(items),'Копия плейлиста. Ваши изменения останутся у вас.')
+ }catch{notice('Не удалось прочитать копию плейлиста')}
 }

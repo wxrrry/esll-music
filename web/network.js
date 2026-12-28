@@ -55,7 +55,7 @@ function qrImage(text){
  return '<div class="studioQR">'+qr.createSvgTag({cellSize:4,margin:16,scalable:true})+'</div>'
 }
 function networkTrackTools(i){
- return '<button class="nav" onclick="whyTrack('+i+')">'+ic('sparkles')+'Почему этот трек?</button>'+
+ return (netTrack(i)?'<button class="nav" onclick="pinTrack('+i+')">'+ic('bookmark')+'Закрепить в профиле</button>':'')+'<button class="nav" onclick="whyTrack('+i+')">'+ic('sparkles')+'Почему этот трек?</button>'+
  '<button class="nav" onclick="sendToFriend('+i+')">'+ic('send')+'Отправить другу</button>'+
  (partyState?'<button class="nav" onclick="jamAdd('+i+')">'+ic('list-plus')+'В очередь Jam</button>':'')+
  (sharedList?'<button class="nav" onclick="listAdd('+i+')">'+ic('users')+'В совместный плейлист</button>':'')
@@ -89,7 +89,7 @@ function openConnect(){
   return
  }
  const code=connect.key.slice(5)
- modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(connect.host?'<p>Источник · скопируйте ключ на второе устройство</p><button class="secretKey" onclick="navigator.clipboard.writeText(this.textContent).then(()=>notice(&quot;Ключ скопирован&quot;))">'+code+'</button>'+qrImage(code):'<div id="remoteNow"></div><p id="remoteClock"></p><div class="remoteKeys">'+btn('skip-back','Предыдущий','remoteCommand(&quot;prev&quot;)')+btn('play','Пауза или воспроизведение','remoteCommand(&quot;toggle&quot;)')+btn('skip-forward','Далее','remoteCommand(&quot;next&quot;)')+'</div><label>Громкость<input type="range" min="0" max="100" value="70" id="pairVolume" onchange="remoteCommand(&quot;volume&quot;,+this.value)"></label><label>Позиция<input type="range" id="pairSeek" min="0" max="1000" onchange="remoteCommand(&quot;seek&quot;,+this.value)"></label><button class="deviceAction" onclick="takePlayback()">Перенести сюда</button><button class="nav" onclick="copyPairSound()">Применить звук источника</button><div id="pairQueue"></div>')+
+ modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(connect.host?'<p>Источник · скопируйте ключ на второе устройство</p><button class="secretKey" onclick="navigator.clipboard.writeText(this.textContent).then(()=>notice(&quot;Ключ скопирован&quot;))">'+code+'</button>'+qrImage(code):'<div id="remoteNow"></div><p id="remoteClock"></p><div class="remoteKeys">'+btn('skip-back','Предыдущий','remoteCommand(&quot;prev&quot;)')+btn('play','Пауза или воспроизведение','remoteCommand(&quot;toggle&quot;)')+btn('skip-forward','Далее','remoteCommand(&quot;next&quot;)')+'</div><label>Громкость<input type="range" min="0" max="100" value="70" id="pairVolume" onchange="remoteCommand(&quot;volume&quot;,+this.value)"></label><label>Позиция<input type="range" id="pairSeek" min="0" max="1000" onchange="remoteCommand(&quot;seek&quot;,+this.value)"></label><label>Скорость <output id="pairRateLabel"></output><input type="range" min="0.8" max="2" step="0.05" id="pairRate" onchange="remoteCommand(&quot;speed&quot;,+this.value)"></label><button class="deviceAction" onclick="takePlayback()">Перенести сюда</button><button class="nav" onclick="copyPairSound()">Применить звук источника</button><div id="pairQueue"></div>')+
  '<p id="pairStatus">Ожидаем подключения…</p><button class="nav" onclick="rememberPair()">'+(connect.saved?'Забыть пару':'Запомнить пару здесь')+'</button><button class="deviceAction disconnect" onclick="endConnect()">Отключить</button></div>','connect')
  renderPair()
 }
@@ -127,7 +127,7 @@ function pairTick(){
  if(!c)return
  if(c.peer&&Date.now()-c.lastSeen>45000){healthEvent('pair');c.peer='';c.snapshot=null}
  if(c.host&&c.peer&&Date.now()-c.last>14000)broadcastPair()
- if(!c.host&&(!c.peer||Date.now()-c.lastSeen>18000))emitEvent(c.key,'hello')
+ if(!c.host&&(!c.peer||Date.now()-c.lastSeen>18000)&&Date.now()-(c.hello||0)>5000){c.hello=Date.now();emitEvent(c.key,'hello')}
  if(!c.host&&c.peer&&Date.now()-(c.ping||0)>15000){c.ping=Date.now();emitEvent(c.key,'ping')}
  renderPair()
 }
@@ -157,6 +157,8 @@ function renderPair(){
  const position=pairPosition(s)
  document.getElementById('remoteClock').textContent=(s.playing?'Играет':'Пауза')+' · '+time(Math.min(position,s.current?.d||position))+' / '+time(s.current?.d||0)
  const volume=document.getElementById('pairVolume'),pos=document.getElementById('pairSeek')
+ const rate=document.getElementById('pairRate')
+ if(rate&&document.activeElement!==rate){rate.value=s.rate||1;document.getElementById('pairRateLabel').textContent=rate.value+'×'}
  if(document.activeElement!==volume)volume.value=100*s.volume
  if(document.activeElement!==pos)pos.value=1000*position/(s.current?.d||1)
 }
@@ -205,7 +207,8 @@ function receivePair(e){
     if(to!==undefined)reorderQueueTrack(ids[k],to)
    }
   }
-  if(d.op==='seek'&&d.current&&d.current!==tracks[id]?.key)return broadcastPair()
+  if(['seek','toggle','next','prev','speed'].includes(d.op)&&d.current&&d.current!==tracks[id]?.key)return broadcastPair()
+  if(d.op==='speed'&&Number.isFinite(d.value))setSpeed(Math.max(.8,Math.min(2,d.value)))
   if(d.op==='prev')step(-1)
   if(d.op==='next')step(1)
   if(d.op==='toggle')toggle()
@@ -306,7 +309,7 @@ function friendExtras(f){
  const common=[...mine].filter(a=>theirs.has(a)).length
  const match=mine.size&&theirs.size?Math.round(200*common/(mine.size+theirs.size))+'% совпадения по любимым артистам':'Для сравнения нужны любимые артисты'
  const active=Number(f.onlineUntil)>Date.now()
- return '<div class="compat"><span>'+(active?'● В сети':'Статус скрыт или не в сети')+'</span><b>'+match+'</b><button onclick="socialHub()">Сообщения</button></div>'
+ return '<div class="compat"><span>'+(active?'● В сети':'Статус скрыт или не в сети')+'</span><b>'+match+'</b><button onclick="friendBlend()">Blend</button><button onclick="socialHub()">Сообщения</button></div>'
 }
 function linkedFriends(){return (accountData?.links||[]).filter(f=>f.accepted&&/^[a-f0-9]{12}$/i.test(f.code))}
 async function sendToFriend(i){
@@ -376,7 +379,7 @@ function collabSetup(index){
  const history=studioRead('lists',[])
  modal('Совместные плейлисты','<p>Участники с ключом могут добавлять и удалять треки. Список хранится на устройстве. Сервер передаёт изменения за последние 12 часов.</p>'+
  '<button class="cta" onclick="newShared('+(Number.isInteger(index)?index:-1)+')">'+(Number.isInteger(index)?'Открыть доступ к копии':'Создать плейлист')+'</button>'+
- '<form class="accountForm" onsubmit="event.preventDefault();joinShared(this.code.value)"><input required name="code" placeholder="Ключ плейлиста"><button>Открыть</button></form>'+
+ '<form class="accountForm" onsubmit="event.preventDefault();joinShared(this.code.value)"><input required name="code" placeholder="Ключ или код копии"><button>Открыть</button></form>'+
  history.map(l=>'<button class="nav" data-key="'+esc(l.key)+'" onclick="joinShared(this.dataset.key)">'+ic('list-music')+esc(l.name)+'</button>').join(''))
 }
 async function newShared(index){
@@ -386,6 +389,7 @@ async function newShared(index){
  if(await emitEvent(key,'create',{name,items}))joinShared(key)
 }
 function joinShared(key){
+ if(key.includes('#playlist='))return openListCopy(key)
  if(!/^list-[a-f0-9]{32}$/.test(key))return notice('Проверьте ключ плейлиста')
  if(sharedList)cancelRead(sharedList.key)
  sharedList=studioRead(key,{name:'Вместе',key,items:[],seen:[]})
@@ -437,22 +441,46 @@ async function updateMembers(){
   const {room}=await res.json()
   if(!partyState?.isHost||code!==partyState.code||!room||JSON.stringify(room.members)===JSON.stringify(partyState.members))return
   partyState.members=room.members;partyState.size=room.size
-  if(pop.open&&mode==='party'&&document.activeElement?.name!=='msg')openParty()
+  if(pop.open&&mode==='party'&&!pop.querySelector('input:focus'))openParty()
  }catch{}finally{hostPollBusy=false}
 }
 let jamSince=0,jamQueue=[],jamSearchResults=[],jamSearchBusy=false,jamSearchError='',lastVoteKey='',lastPairKey=''
+let jamControlSince=0,lastJamCommand=0
+function allowJamControl(){
+ if(!partyState?.isHost)return
+ jamControlSince=jamControlSince?0:Date.now()
+ openParty()
+}
+function jamReaction(text){
+ if(!['🔥','❤️','👏'].includes(text)||document.hidden||state.still||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+ const surface=pop.open?pop:document.querySelector('.sleeve')||document.getElementById('song')
+ if(!surface||surface.querySelectorAll('.jamSpark').length>=4)return
+ const emoji=document.createElement('span')
+ emoji.className='jamSpark';emoji.textContent=text;emoji.setAttribute('aria-hidden','true')
+ surface.append(emoji);setTimeout(()=>emoji.remove(),1600)
+}
 function watchJam(){
  const key=partyState?'jam-'+partyState.code:null
+ if(!partyState?.isHost)jamControlSince=0
  if(key===jamChannel)return
  if(jamChannel)cancelRead(jamChannel)
- jamChannel=key;jamEvents=[];jamVotes.clear();jamQueue=[];jamSearchResults=[];jamSearchError='';jamSince=Date.now()-4000
+ jamControlSince=0;lastJamCommand=0;jamChannel=key;jamEvents=[];jamVotes.clear();jamQueue=[];jamSearchResults=[];jamSearchError='';jamSince=Date.now()-4000
  if(key)watchChannel(key,onJamEvent,1050)
 }
 function onJamEvent(e){
  if(!partyState||Date.now()-e.at>7200000||e.at>Date.now()+60000)return
  const d=e.data,name=String(e.name||'Участник').slice(0,32)
  const current=partyState.track?.key||tracks[id]?.key
+ if(e.kind==='control'){
+  if(!partyState.isHost||!partyState.members?.includes(name)||!jamControlSince||e.at<jamControlSince||Date.now()-e.at>5000||e.at>Date.now()+500||e.at-lastJamCommand<900||d.key!==current||!current)return
+  lastJamCommand=e.at
+  if(d.action==='toggle')toggle()
+  else if(d.action==='next')step(1)
+  else if(d.action==='prev')step(-1)
+  return
+ }
  if(e.kind==='message'||e.kind==='reaction'){
+  if(e.kind==='reaction'&&Date.now()-e.at<3500)jamReaction(d.text)
   jamEvents.push({name,text:String(d.text||'').slice(0,240)})
   jamEvents=jamEvents.slice(-35)
  }else if(e.kind==='queue'){
@@ -554,14 +582,19 @@ function jamAdd(i){
 }
 function jamRemove(key){
  if(!partyState?.isHost||!jamChannel||!key)return
+ if(!jamQueue.some(x=>x.item.key===key))return
  jamQueue=jamQueue.filter(x=>x.item.key!==key)
+ const pos=queue.findIndex((i,k)=>k>queue.indexOf(id)&&tracks[i]?.key===key)
+ if(pos>=0){queue.splice(pos,1);originalOrder=originalOrder.filter(i=>tracks[i]?.key!==key);syncQueueState()}
  renderJamPanel()
  emitEvent(jamChannel,'played',{key})
 }
 function jamPanel(){
  const members=partyState.members||[]
  const canAddCurrent=!!netTrack(id)
- return '<div class="chips"><button onclick="showJamQR()">QR-код</button><button onclick="emitEvent(jamChannel,&quot;vote&quot;,{key:partyState.track?.key||tracks[id]?.key,round:partyState.seekId})">Пропустить</button>'+
+ const controls=partyState.isHost?'<button class="deviceAction" onclick="allowJamControl()">'+(jamControlSince?'Отключить управление для гостей':'Разрешить гостям паузу и переключение')+'</button>':
+ '<details><summary>Управление с разрешения ведущего</summary><div class="chips">'+[['prev','Назад'],['toggle','Пауза / играть'],['next','Далее']].map(([op,title])=>'<button data-op="'+op+'" onclick="emitEvent(jamChannel,&quot;control&quot;,{action:this.dataset.op,key:partyState.track?.key})">'+title+'</button>').join('')+'</div></details>'
+ return '<small id="jamTiming">'+jamTimingLabel()+'</small>'+controls+'<div class="chips"><button onclick="showJamQR()">QR-код</button><button onclick="emitEvent(jamChannel,&quot;vote&quot;,{key:partyState.track?.key||tracks[id]?.key,round:partyState.seekId})">Пропустить</button>'+
  (canAddCurrent?'<button onclick="jamAddCurrent()">+ Текущий трек</button>':'')+
  ['🔥','❤️','👏'].map(v=>'<button onclick="emitEvent(jamChannel,&quot;reaction&quot;,{text:this.textContent})">'+v+'</button>').join('')+'</div>'+
  '<div id="jamActivity"></div>'+
@@ -586,6 +619,8 @@ function installNetwork(){
  }catch{}
  setInterval(()=>{
   watchJam()
+  const timing=document.getElementById('jamTiming')
+  if(timing&&partyState)timing.textContent=jamTimingLabel()
   updateMembers()
   if(partyState){
    const key=tracks[id]?.key
