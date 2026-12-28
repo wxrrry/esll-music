@@ -19,6 +19,7 @@ const DATA_DIR = process.env.DATA_DIR || 'private-data'
 const ESLL_ID_URL = String(process.env.ESLL_ID_URL || DEFAULT_ESLL_ID_URL).replace(/\/+$/, '')
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex')
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
+const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 
 const types = {
   html: 'text/html; charset=utf-8',
@@ -267,6 +268,41 @@ createServer(async (req, res) => {
     }
 
     if (url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/api/tg-webhook' && req.method === 'POST') {
+        if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_WEBHOOK_SECRET) return sendJson(res, { error: 'not_configured' }, 404)
+        if (req.headers['x-telegram-bot-api-secret-token'] !== TELEGRAM_WEBHOOK_SECRET) {
+          return sendJson(res, { error: 'forbidden' }, 403)
+        }
+        const update = await readJson(req, 64000)
+        const msg = update?.message
+        const chatId = msg?.chat?.id
+        const text = String(msg?.text || '').trim()
+        if (chatId && text) {
+          const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase()
+          const webUrl = `${base}/`
+          const replyMarkup = {
+            inline_keyboard: [
+              [{ text: '▶ Открыть ESLL // MUSIC', web_app: { url: webUrl } }],
+              [{ text: 'ESLL ID — аккаунт', url: `${ESLL_ID_URL}/` }],
+            ],
+          }
+          let reply = 'Нажмите кнопку ниже, чтобы открыть музыкальный плеер ESLL // MUSIC.'
+          if (cmd === '/start') {
+            reply = 'Добро пожаловать в **ESLL // MUSIC**.\n\nОткрывайте плеер прямо в Telegram или на телефоне. Лайки, плейлисты, друзья и параметры волны синхронизируются через **ESLL ID**.'
+          } else if (cmd === '/id') {
+            reply = `Единый аккаунт ESLL ID: ${ESLL_ID_URL}/`
+          } else if (cmd === '/help') {
+            reply = 'Команды:\n/start — открыть плеер\n/id — управление аккаунтом ESLL ID\n/help — справка'
+          }
+          fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: replyMarkup }),
+            signal: AbortSignal.timeout(8000),
+          }).catch(() => {})
+        }
+        return sendJson(res, { ok: true })
+      }
       if(url.pathname==='/api/channel'){
         if(req.method!=='POST'||req.headers['content-type']!=='application/json'||!getSessionRow(getSid(req)))return sendJson(res,{error:'Сначала войдите в профиль'},403)
         try{return sendJson(res,await exchangeChannel(await readJson(req,45000)))}
