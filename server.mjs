@@ -28,6 +28,7 @@ const JAM_RELAY_MAX_TOPICS = 200
 const JAM_RELAY_MAX_EVENTS = 120
 const JAM_TOPIC_RE = /^esll-music-jam-v1-[A-Z0-9]{6}$/
 const jamRelayTopics = new Map()
+const jamRelaySubs = new Map()
 
 function pruneJamRelay(topic) {
   const cutoff = Date.now() - JAM_RELAY_TTL
@@ -764,6 +765,13 @@ createServer(async (req, res) => {
           if (list.length > JAM_RELAY_MAX_EVENTS) list.splice(0, list.length - JAM_RELAY_MAX_EVENTS)
           jamRelayTopics.set(topic, list)
           const { at, ...pub } = envelope
+          const subs = jamRelaySubs.get(topic)
+          if (subs?.size) {
+            const line = JSON.stringify(pub) + '\n'
+            for (const subRes of [...subs]) {
+              try { subRes.write(line) } catch { subs.delete(subRes) }
+            }
+          }
           return sendJson(res, pub, 200)
         }
         if (req.method === 'GET' && parts.length === 2 && parts[1] === 'json') {
@@ -772,8 +780,27 @@ createServer(async (req, res) => {
           res.writeHead(200, {
             'Content-Type': 'application/x-ndjson; charset=utf-8',
             'Cache-Control': 'no-store',
+            'X-Accel-Buffering': 'no',
           })
-          return res.end(body ? body + '\n' : '')
+          if (url.searchParams.get('poll') === '1') {
+            return res.end(body ? body + '\n' : '')
+          }
+          res.write(body ? body + '\n' : JSON.stringify({ event: 'open', topic }) + '\n')
+          let subs = jamRelaySubs.get(topic)
+          if (!subs) { subs = new Set(); jamRelaySubs.set(topic, subs) }
+          subs.add(res)
+          const keepAlive = setInterval(() => {
+            try { res.write(JSON.stringify({ event: 'keepalive', topic }) + '\n') } catch { cleanup() }
+          }, 25000)
+          keepAlive.unref()
+          const cleanup = () => {
+            clearInterval(keepAlive)
+            subs.delete(res)
+            if (!subs.size) jamRelaySubs.delete(topic)
+          }
+          req.on('close', cleanup)
+          res.on('close', cleanup)
+          return
         }
         return sendJson(res, { error: 'Not found' }, 404)
       }
