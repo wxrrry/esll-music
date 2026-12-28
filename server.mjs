@@ -448,6 +448,12 @@ createServer(async (req, res) => {
         }
         res.setHeader('Set-Cookie', createSessionCookie({ sid }, SESSION_SECRET, { secure: isSecureBase(base) }))
         const fresh = getSessionRow(sid)
+        if (fresh?.esll && body?.initData) {
+          esllApiCall(sid, '/api/telegram/link-by-bearer', {
+            method: 'POST',
+            body: { initData: body.initData },
+          }).catch(() => {})
+        }
         return sendJson(res, {
           ok: true,
           user: verified.user,
