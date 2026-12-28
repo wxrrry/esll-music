@@ -251,8 +251,14 @@ async function startEsllLogin(){
   const data=await r.json().catch(()=>({}))
   if(!r.ok)throw Error(data.error||'Не удалось начать вход через ESLL ID')
   if(!data.opened&&data.authUrl){
-   if(typeof isTelegramApp==='function'&&isTelegramApp()&&window.Telegram?.WebApp?.openLink)window.Telegram.WebApp.openLink(data.authUrl)
-   else window.open(data.authUrl,'_blank','noopener')
+   if(typeof isTelegramApp==='function'&&isTelegramApp()&&window.Telegram?.WebApp?.openLink){
+    window.Telegram.WebApp.openLink(data.authUrl)
+   }else if(typeof isWebMode==='function'&&isWebMode()){
+    window.location.assign(data.authUrl)
+    return
+   }else{
+    window.open(data.authUrl,'_blank','noopener')
+   }
   }
   esllIdStatus={...esllIdStatus,pending:true,error:''}
   renderEsllAuthGate('Завершите вход в открывшемся окне браузера…',false)
@@ -263,13 +269,24 @@ async function startEsllLogin(){
  }
 }
 
+function navigateEsllExternal(targetUrl){
+ if(typeof isTelegramApp==='function'&&isTelegramApp()&&window.Telegram?.WebApp?.openLink){
+  window.Telegram.WebApp.openLink(targetUrl)
+ }else if(typeof isWebMode==='function'&&isWebMode()){
+  window.location.assign(targetUrl)
+ }else{
+  window.open(targetUrl,'_blank','noopener')
+ }
+}
+
 async function openEsllRegister(){
+ const fallback='https://id.esllstudio.ru/?mode=new'
  try{
   const r=await fetch('/api/esll-id/open-register',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
   const data=await r.json().catch(()=>({}))
-  if(!data.opened&&data.url)window.open(data.url,'_blank','noopener')
+  if(!data.opened)navigateEsllExternal(data.url||fallback)
  }catch{
-  window.open('https://id.esllstudio.ru/?mode=new','_blank','noopener')
+  navigateEsllExternal(fallback)
  }
 }
 
@@ -278,9 +295,9 @@ async function openEsllAccount(){
  try{
   const r=await fetch('/api/esll-id/open-account',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
   const data=await r.json().catch(()=>({}))
-  if(!data.opened)window.open(data.url||fallback,'_blank','noopener')
+  if(!data.opened)navigateEsllExternal(data.url||fallback)
  }catch{
-  window.open(fallback,'_blank','noopener')
+  navigateEsllExternal(fallback)
  }
 }
 

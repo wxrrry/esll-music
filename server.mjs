@@ -344,8 +344,9 @@ createServer(async (req, res) => {
           } : null,
           savedAt: Date.now(),
         })
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-        return res.end(callbackHtml({ ok: true, title: 'Вход выполнен', message: 'ESLL ID успешно привязан. Вернитесь в приложение — профиль обновится автоматически.' }))
+        res.setHeader('Set-Cookie', createSessionCookie({ sid: flow.sid }, SESSION_SECRET, { secure: isSecureBase(base) }))
+        res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' })
+        return res.end()
       } catch (e) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
         return res.end(callbackHtml({ ok: false, title: 'Ошибка входа', message: e.message || 'Не удалось завершить вход через ESLL ID.' }))

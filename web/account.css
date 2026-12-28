@@ -10,10 +10,10 @@ body{font:450 16px/1.35 Inter,Arial,sans-serif;letter-spacing:-.02em;--soft:colo
 
 .preview{padding:0;list-style:none}.preview li{display:flex;align-items:center;gap:12px;padding:8px 0}.preview li .art{width:42px;border-radius:8px}.preview li .cut{flex:1}.preview li b{font-size:14px}.preview li small{font-size:13px}.sourceCredit{line-height:1.15}.settingsContent .setting button:not(.switch){max-width:100%}.art.badge{aspect-ratio:1}.track .art{overflow:hidden}.hitMain .art{object-fit:cover}.avatar img,.portrait img{aspect-ratio:1}.choice:focus-visible,button:focus-visible{outline:2px solid var(--red);outline-offset:2px}.artists button{display:flex;flex-direction:column;justify-content:center;align-items:center}.artists .art{aspect-ratio:1;width:min(100%,125px);height:auto}.less #ribbon{filter:none}
 /* ESLL ID startup authentication gate */
-body.authLocked{overflow:hidden}
-#esllAuthGate{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse 65% 55% at 50% 0%,color-mix(in srgb,var(--red,#ff3549) 22%,transparent),transparent),rgba(5,5,7,.96);backdrop-filter:blur(18px)}
+body.authLocked{overflow:hidden;position:fixed;inset:0;width:100%}
+#esllAuthGate{position:fixed;inset:0;z-index:9999;box-sizing:border-box;display:flex;align-items:center;justify-content:center;width:100%;height:100dvh;min-height:100svh;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom));background:radial-gradient(ellipse 65% 55% at 50% 0%,color-mix(in srgb,var(--red,#ff3549) 22%,transparent),transparent),rgba(5,5,7,.96);backdrop-filter:blur(18px)}
 #esllAuthGate[hidden]{display:none!important}
-.authGateCard{width:min(460px,100%);background:#101013;border:1px solid #ffffff1c;border-radius:26px;padding:clamp(26px,4vw,42px);text-align:center;box-shadow:0 28px 90px #000c}
+.authGateCard{box-sizing:border-box;width:100%;max-width:440px;margin:auto;background:#101013;border:1px solid #ffffff1c;border-radius:26px;padding:clamp(26px,4vw,42px);text-align:center;box-shadow:0 28px 90px #000c}
 .authGateMark{font:700 22px/1 Inter,Arial,sans-serif;letter-spacing:-.04em;color:#fff;margin-bottom:14px}
 .authGateMark em{font-style:normal;color:var(--red,#ff3549)}
 .authGateBadge{display:inline-block;padding:5px 11px;border-radius:999px;border:1px solid #ffffff1c;background:#ffffff08;font:11px monospace;letter-spacing:1.2px;color:#d6d6de;margin-bottom:18px}
@@ -26,6 +26,11 @@ body.authLocked{overflow:hidden}
 .authGateStatus{margin-top:16px;font-size:13px;color:#b7ecc2;line-height:1.45}
 .authGateStatus.err{color:#ffaaaa}
 .authGateNote{display:block;margin-top:16px;font-size:12px;color:#7d7d88;line-height:1.45}
+@media (max-width:520px){
+ .authGateCard{padding:24px 18px;border-radius:20px}
+ .authGateCard h1{font-size:24px}
+ .authGateCard p{font-size:14px;margin-bottom:18px}
+}
 .esllSyncBtn{background:#ffffff12;color:#fff;border-radius:9px;padding:7px 12px;font-size:13px}
 .esllSyncBtn:hover{background:#ffffff20}
 /* ESLL ID Profile & Friends Hub */
