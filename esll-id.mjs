@@ -288,8 +288,11 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return bundle
  }
 
- async function pushSync(state){
-  return apiCall('/api/apps/esll-music/sync',{method:'PUT',body:{state}})
+ async function pushSync(state,opts={}){
+  const body={state}
+  if(Number.isInteger(opts.baseVersion))body.baseVersion=opts.baseVersion
+  if(opts.allowShrink===true)body.allowShrink=true
+  return apiCall('/api/apps/esll-music/sync',{method:'PUT',body})
  }
 
  async function friendAction(payload){

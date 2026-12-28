@@ -237,8 +237,11 @@ createServer(async(req,res)=>{
    if(req.method==='POST'){
     if(req.headers.origin!=='http://'+host||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403);return res.end()}
     const body=await readJson(req,2100000)
-    try{result=Response.json(await esllId.pushSync(body.state||{}))}
-    catch(e){result=Response.json({error:e.message},{status:e.status||502})}
+    try{result=Response.json(await esllId.pushSync(body.state||{},{baseVersion:body.baseVersion,allowShrink:body.allowShrink}))}
+    catch(e){
+     if(e.status===409&&e.data)result=Response.json(e.data,{status:409})
+     else result=Response.json({error:e.message},{status:e.status||502})
+    }
    }else{
     try{result=Response.json(await esllId.pullSync())}
     catch(e){result=Response.json({error:e.message},{status:e.status||502})}

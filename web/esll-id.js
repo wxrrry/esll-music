@@ -4,6 +4,9 @@ let esllIdSyncTimer=null
 let esllIdSyncing=false
 let esllIdLastSyncAt=0
 let esllIdHydrating=false
+let esllIdPulled=false
+let esllIdCloudVersion=0
+let esllIdLastFavCount=0
 
 const SYNC_FIELDS=[
  'user','bio','fav','recent','lists','listMeta','remote','count','stats',
@@ -48,17 +51,122 @@ function hasLocalMusicData(){
  }
 }
 
-function applyCloudSync(bundle){
- if(!bundle)return
+function trackSyncKey(t){
+ if(!t||typeof t!=='object')return ''
+ if(t.key)return String(t.key)
+ return String(t.source||'')+':'+String(t.name||'').trim().toLowerCase()+':'+String(t.artist||'').trim().toLowerCase()
+}
+
+function mergeCloudWithLocal(cloud,local){
+ const cloudRemote=Array.isArray(cloud?.remote)?cloud.remote:[]
+ const localRemote=Array.isArray(local?.remote)?local.remote:[]
+ const mergedRemote=[]
+ const keyToNew=new Map()
+ const cloudMap=new Map()
+ const localMap=new Map()
+ let changed=false
+
+ cloudRemote.forEach((t,i)=>{
+  const k=trackSyncKey(t)
+  if(k&&keyToNew.has(k)){cloudMap.set(i,keyToNew.get(k));return}
+  const idx=mergedRemote.push(t)-1
+  if(k)keyToNew.set(k,idx)
+  cloudMap.set(i,idx)
+ })
+ localRemote.forEach((t,i)=>{
+  if(!t||typeof t!=='object'||(!t.source&&!t.localSaved))return
+  const k=trackSyncKey(t)
+  if(k&&keyToNew.has(k)){localMap.set(i,keyToNew.get(k));return}
+  const idx=mergedRemote.push(t)-1
+  if(k)keyToNew.set(k,idx)
+  localMap.set(i,idx)
+  changed=true
+ })
+
+ const unionIds=(cArr,lArr,limit=0)=>{
+  const out=[],seen=new Set()
+  const add=(v,map)=>{
+   if(!Number.isInteger(v)||!map.has(v))return false
+   const ni=map.get(v)
+   if(seen.has(ni))return false
+   seen.add(ni);out.push(ni);return true
+  }
+  if(Array.isArray(cArr))for(const v of cArr)add(v,cloudMap)
+  let addedFromLocal=false
+  if(Array.isArray(lArr))for(const v of lArr){if(add(v,localMap))addedFromLocal=true}
+  if(addedFromLocal)changed=true
+  return limit>0?out.slice(0,limit):out
+ }
+
+ const fav=unionIds(cloud?.fav,local?.fav)
+ const recent=unionIds(cloud?.recent,local?.recent,100)
+
+ const listMap=new Map()
+ const listOrder=[]
+ const addList=(entry,map,isLocal)=>{
+  if(!Array.isArray(entry)||!entry.length)return
+  const name=String(entry[0]||'').trim()
+  if(!name)return
+  let rec=listMap.get(name)
+  if(!rec){
+   rec={name,ids:[],seen:new Set()}
+   listMap.set(name,rec)
+   listOrder.push(name)
+   if(isLocal)changed=true
+  }
+  for(const rawIdx of entry.slice(1)){
+   if(!Number.isInteger(rawIdx)||!map.has(rawIdx))continue
+   const ni=map.get(rawIdx)
+   if(!rec.seen.has(ni)){
+    rec.seen.add(ni);rec.ids.push(ni)
+    if(isLocal)changed=true
+   }
+  }
+ }
+ if(Array.isArray(cloud?.lists))for(const l of cloud.lists)addList(l,cloudMap,false)
+ if(Array.isArray(local?.lists))for(const l of local.lists)addList(l,localMap,true)
+ const lists=listOrder.map(name=>[name,...listMap.get(name).ids])
+
+ return {
+  state:{...cloud,remote:mergedRemote,fav,recent,lists},
+  changed,
+ }
+}
+
+function applyCloudSync(bundle,opts={}){
+ if(!bundle)return false
  esllIdHydrating=true
+ let mergedChanged=false
  try{
   if(bundle.user){
    esllIdStatus={...esllIdStatus,authenticated:true,user:bundle.user}
   }
-  const cloud=bundle.state
-  if(cloud&&typeof cloud==='object'&&Object.keys(cloud).length>0){
+  if(Number.isInteger(bundle.version)&&bundle.version>=0){
+   esllIdCloudVersion=bundle.version
+  }
+  const rawCloud=bundle.state
+  if(rawCloud&&typeof rawCloud==='object'&&Object.keys(rawCloud).length>0){
+   let cloud=rawCloud
+   if(opts.mergeLocal){
+    const localSnap=buildCloudSnapshot()
+    if(localSnap&&Object.keys(localSnap).length>0){
+     const m=mergeCloudWithLocal(rawCloud,localSnap)
+     cloud=m.state
+     mergedChanged=m.changed
+    }
+   }
    const before=tracks.slice()
    const localFiles=before.filter(t=>!t.source)
+   const localFavRefs=new Set((Array.isArray(state.fav)?state.fav:[]).map(i=>before[i]).filter(t=>t&&!t.source))
+   const localRecentRefs=(Array.isArray(state.recent)?state.recent:[]).map(i=>before[i]).filter(t=>t&&!t.source)
+   const localListRefs=new Map()
+   if(Array.isArray(state.lists)){
+    for(const l of state.lists){
+     if(!Array.isArray(l)||!l.length)continue
+     const refs=l.slice(1).map(i=>before[i]).filter(t=>t&&!t.source)
+     if(refs.length)localListRefs.set(l[0],refs)
+    }
+   }
    tracks.length=0
    const remote=Array.isArray(cloud.remote)?cloud.remote:[]
    tracks.push(...remote)
@@ -97,11 +205,32 @@ function applyCloudSync(bundle){
    if(bundle.profile?.bio!==undefined&&!cloud.bio)nextState.bio=bundle.profile.bio
    nextState.trackPresets={...state.trackPresets,...nextState.trackPresets}
    state=nextState
-   state.fav=Array.isArray(state.fav)?state.fav.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
-   state.recent=Array.isArray(state.recent)?state.recent.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
-   state.lists=Array.isArray(state.lists)?state.lists.map(l=>[l[0],...l.slice(1).filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length)]):[]
+   const favBase=Array.isArray(state.fav)?state.fav.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
+   const favSeen=new Set(favBase)
+   for(const ref of localFavRefs){
+    const idx=ref.key&&byKey.has(ref.key)?byKey.get(ref.key):tracks.indexOf(ref)
+    if(idx>=0&&!favSeen.has(idx)){favSeen.add(idx);favBase.push(idx)}
+   }
+   state.fav=favBase
+   const recentBase=Array.isArray(state.recent)?state.recent.filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length):[]
+   const recentSeen=new Set(recentBase)
+   for(const ref of localRecentRefs){
+    const idx=ref.key&&byKey.has(ref.key)?byKey.get(ref.key):tracks.indexOf(ref)
+    if(idx>=0&&!recentSeen.has(idx)){recentSeen.add(idx);recentBase.push(idx)}
+   }
+   state.recent=recentBase.slice(0,100)
+   state.lists=Array.isArray(state.lists)?state.lists.map(l=>{
+    const ids=l.slice(1).filter(i=>Number.isInteger(i)&&i>=0&&i<remote.length)
+    const seen=new Set(ids)
+    for(const ref of localListRefs.get(l[0])||[]){
+     const idx=ref.key&&byKey.has(ref.key)?byKey.get(ref.key):tracks.indexOf(ref)
+     if(idx>=0&&!seen.has(idx)){seen.add(idx);ids.push(idx)}
+    }
+    return [l[0],...ids]
+   }):[]
+   esllIdLastFavCount=Array.isArray(cloud.fav)?cloud.fav.length:state.fav.filter(i=>i<remote.length).length
    try{
-    localStorage.esll1=JSON.stringify({...state,remote})
+    localStorage.esll1=JSON.stringify({...state,remote,fav:state.fav.filter(i=>i<remote.length),recent:state.recent.filter(i=>i<remote.length),lists:state.lists.map(l=>[l[0],...l.slice(1).filter(i=>i<remote.length)])})
    }catch{}
    if(typeof applyAppearance==='function')applyAppearance()
    if(typeof applyEq==='function'&&!audio.paused)applyEq()
@@ -118,13 +247,14 @@ function applyCloudSync(bundle){
   }
   if(typeof draw==='function')draw()
   if(typeof loadWave==='function')loadWave(true)
+  return mergedChanged
  }finally{
   esllIdHydrating=false
  }
 }
 
 function scheduleEsllSync(immediate=false){
- if(esllIdHydrating||!isEsllIdReady())return
+ if(esllIdHydrating||!isEsllIdReady()||!esllIdPulled)return
  clearTimeout(esllIdSyncTimer)
  if(immediate){pushEsllSync();return}
  esllIdSyncTimer=setTimeout(()=>pushEsllSync(),2500)
@@ -147,15 +277,18 @@ async function verifyEsllAuthAfter401(){
  }
 }
 
-async function pushEsllSync(keepalive=false){
- if(!isEsllIdReady()||esllIdSyncing)return
+async function pushEsllSync(keepalive=false,retried=false){
+ if(!isEsllIdReady()||!esllIdPulled||esllIdSyncing)return
  esllIdSyncing=true
+ let retryConflict=null
  try{
   const snapshot=buildCloudSnapshot()
+  const nextFavCount=Array.isArray(snapshot.fav)?snapshot.fav.length:0
+  const allowShrink=esllIdLastFavCount>0&&nextFavCount<esllIdLastFavCount&&(esllIdLastFavCount-nextFavCount)<=3
   const r=await fetch('/api/esll-id/sync',{
    method:'POST',
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({state:snapshot}),
+   body:JSON.stringify({state:snapshot,baseVersion:esllIdCloudVersion,allowShrink}),
    keepalive,
   })
   if(r.status===401){
@@ -163,13 +296,23 @@ async function pushEsllSync(keepalive=false){
    return
   }
   const data=await r.json().catch(()=>({}))
+  if(r.status===409&&!retried&&!keepalive&&data?.state){
+   retryConflict=data
+   return
+  }
   if(r.ok&&data.ok){
+   if(Number.isInteger(data.version)&&data.version>=0)esllIdCloudVersion=data.version
+   esllIdLastFavCount=nextFavCount
    esllIdLastSyncAt=data.saved||Date.now()
    if(accountData?.profile)accountData.profile.saved=esllIdLastSyncAt
    if(page==='settings'&&typeof draw==='function')draw()
   }
  }catch{}finally{
   esllIdSyncing=false
+ }
+ if(retryConflict){
+  applyCloudSync({state:retryConflict.state,version:retryConflict.version},{mergeLocal:true})
+  await pushEsllSync(false,true)
  }
 }
 
@@ -181,8 +324,10 @@ async function pullEsllSync(){
  }
  if(!r.ok)throw Error('Не удалось загрузить профиль из ESLL ID')
  const bundle=await r.json()
- applyCloudSync(bundle)
- if((!bundle.state||!Object.keys(bundle.state).length)&&hasLocalMusicData()){
+ const firstPull=!esllIdPulled
+ const mergedChanged=applyCloudSync(bundle,{mergeLocal:firstPull&&hasLocalMusicData()})
+ esllIdPulled=true
+ if(mergedChanged||((!bundle.state||!Object.keys(bundle.state).length)&&hasLocalMusicData())){
   await pushEsllSync()
  }
  return bundle
@@ -329,6 +474,9 @@ async function logoutEsllId(){
  }catch{}
  clearTimeout(esllIdSyncTimer)
  clearInterval(esllIdPollTimer)
+ esllIdPulled=false
+ esllIdCloudVersion=0
+ esllIdLastFavCount=0
  esllIdStatus={...esllIdStatus,authenticated:false,pending:false,user:null,error:''}
  accountData=null
  renderEsllAuthGate()

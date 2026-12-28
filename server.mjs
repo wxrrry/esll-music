@@ -559,8 +559,12 @@ createServer(async (req, res) => {
         if (req.method === 'POST') {
           const body = await readJson(req, 2100000)
           try {
-            return sendJson(res, await esllApiCall(sid, '/api/apps/esll-music/sync', { method: 'PUT', body: { state: body.state || {} } }))
+            const payload = { state: body.state || {} }
+            if (Number.isInteger(body.baseVersion)) payload.baseVersion = body.baseVersion
+            if (body.allowShrink === true) payload.allowShrink = true
+            return sendJson(res, await esllApiCall(sid, '/api/apps/esll-music/sync', { method: 'PUT', body: payload }))
           } catch (e) {
+            if (e.status === 409 && e.data) return sendJson(res, e.data, 409)
             return sendJson(res, { error: e.message }, e.status || 502)
           }
         }
