@@ -193,7 +193,28 @@ const icons=()=>lucide.createIcons(),ic=(n,c='')=>'<i data-lucide="'+n+'" class=
 const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['heart','Избранное'],recent:['history','Недавние'],local:['folder','Мои файлы'],queue:['list-music','Очередь'],search:['search','Результаты поиска']}
 
 function nav(p){return btn(pages[p][0],pages[p][1],"go('"+p+"')","nav "+p+(p===page?" active":""))}
-function library(){modal('Медиатека','<button class="nav" onclick="go(&quot;fav&quot;)">'+ic('heart')+'Любимые</button><button class="nav" onclick="go(&quot;recent&quot;)">'+ic('history')+'История</button><button class="nav" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'+state.lists.map(([n,i],k)=>'<button class="nav pl" onclick="go('+k+')">'+art(i)+'<span class="cut">'+esc(n)+'</span></button>').join('')+'<button class="nav" onclick="createList()">'+ic('plus')+'Создать плейлист</button>')}
+function library(){
+ const favCount=state.fav.length
+ const recentCount=state.recent.length
+ const showFiles=!(typeof isWebMode==='function'&&isWebMode())||offlineMap.size>0
+ const filesCount=tracks.filter(t=>!t.source).length+offlineMap.size
+ const listsHtml=state.lists.length
+  ?'<div class="libLists">'+state.lists.map(([n,i,...rest],k)=>'<button class="libRow" onclick="go('+k+')">'+playlistArt(n,i)+'<span class="cut"><b>'+esc(n)+'</b><small>Треков · '+(i===undefined?0:rest.length+1)+'</small></span>'+ic('chevron-right','libArrow')+'</button>').join('')+'</div>'
+  :'<div class="libEmpty">'+ic('list-music')+'<b>Плейлистов пока нет</b><small>Создайте подборку или импортируйте ссылку из Spotify, Apple Music или Яндекс Музыки.</small></div>'
+ modal('Медиатека','<div class="libSheet">'
+  +'<div class="libQuick">'
+   +'<button class="libTile fav" onclick="go(&quot;fav&quot;)"><span class="libIcon">'+ic('heart')+'</span><span class="cut"><b>Любимые</b><small>Треков · '+favCount+'</small></span></button>'
+   +'<button class="libTile" onclick="go(&quot;recent&quot;)"><span class="libIcon">'+ic('history')+'</span><span class="cut"><b>История</b><small>Треков · '+recentCount+'</small></span></button>'
+   +(showFiles?'<button class="libTile wide" onclick="go(&quot;local&quot;)"><span class="libIcon">'+ic('folder')+'</span><span class="cut"><b>Мои файлы и офлайн</b><small>Сохранено · '+filesCount+'</small></span>'+ic('chevron-right','libArrow')+'</button>':'')
+  +'</div>'
+  +'<div class="libHead"><b>Плейлисты</b><span class="libCount">'+state.lists.length+'</span></div>'
+  +listsHtml
+  +'<div class="libActions">'
+   +'<button class="cta" onclick="createList()">'+ic('plus')+'Создать плейлист</button>'
+   +'<button class="libSecBtn" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'
+  +'</div>'
+ +'</div>','library')
+}
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
 function go(p){
  if(page!==p&&!state.still&&typeof view.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches)view.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:210,easing:'ease-out'})
