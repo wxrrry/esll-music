@@ -2,7 +2,7 @@ let partyState=null,partyTimer=null,partySyncBusy=false
 let jamTiming={drift:null,rtt:null,retryAt:0,errors:0}
 function jamTimingLabel(){
  if(partyState?.lost)return 'Связь потеряна · переподключение'
- if(partyState?.isHost)return 'Ведущий · синхронизация включена'
+ if(partyState?.isHost)return 'Ведущий · синхронизация включена'+(typeof jamReady!=='undefined'&&partyState.track?.key?' · Готовы '+(partyState.members||[]).filter(n=>jamReady.get(n)===partyState.track.key).length+' из '+Math.max(0,(partyState.members?.length||1)-1):'')
  if(jamTiming.drift===null)return 'Ожидаем воспроизведения'
  const ms=Math.round(jamTiming.drift*1000)
  return (Math.abs(ms)<100?'Синхронно':ms<0?'Отставание '+(-ms)+' мс':'Опережение '+ms+' мс')+' · RTT '+jamTiming.rtt+' мс'
@@ -21,6 +21,7 @@ function partyChanged(seeked=false){
 }
 function partyPrepare(track){
  if(!partyState?.isHost)return
+ if(typeof jamReady!=='undefined')jamReady.clear()
  partyStart=track.source?Date.now()+2400:0
  partySeekId++
  partyChanged()
@@ -36,8 +37,23 @@ async function partyLaunch(play){
  const wait=Math.max(0,Math.min(5000,partyDeadline()-Date.now()))
  if(wait){
   if(typeof audio!=='undefined'&&usingAudio())audio.preload='auto'
+  if(!partyState.isHost&&typeof jamChannel!=='undefined'&&jamChannel){
+   const key=partyState.track?.key
+   const ready=()=>{if(partyState?.code===code&&key===partyState.track?.key)emitEvent(jamChannel,'ready',{key})}
+   if(usingAudio()&&audio.readyState<3)audio.addEventListener('canplay',ready,{once:true})
+   else ready()
+  }
   starting=true;draw()
-  await new Promise(resolve=>setTimeout(resolve,wait))
+  // A single extension gives slow connections time to buffer without an indefinite wait.
+  if(partyState.isHost&&wait>1100&&partyState.members?.length>1&&typeof jamReady!=='undefined'){
+   await new Promise(resolve=>setTimeout(resolve,wait-1000))
+   if(seq!==playerSeq||track!==id||partyState?.code!==code)return
+   if(partyState.isHost&&partyStart&&partyState.members?.some(m=>m!==partyState.host&&jamReady.get(m)!==partyState.track?.key)){
+    partyStart+=1800;partyChanged()
+   }
+  }
+  await new Promise(resolve=>setTimeout(resolve,Math.min(5000,Math.max(0,partyDeadline()-Date.now()))))
+  if(!partyState?.isHost&&partyState?.code===code&&partyDeadline()>Date.now()+25)await new Promise(resolve=>setTimeout(resolve,Math.min(2400,partyDeadline()-Date.now())))
  }
  if(seq!==playerSeq||track!==id)return
  if(!partyState||partyState.code!==code){starting=false;draw();return}
@@ -62,6 +78,11 @@ function partyInfo(){
  if(!partyState?.code)return undefined
  return {code:partyState.code,size:partyState.members?.length||1}
 }
+let jamMember=''
+function memberLabel(){
+ if(!jamMember)jamMember=String(state.user||'Слушатель').trim().slice(0,20)+' · '+Array.from(crypto.getRandomValues(new Uint8Array(4)),x=>x.toString(16).padStart(2,'0')).join('')
+ return jamMember
+}
 function stopPartyLoop(){jamTiming={drift:null,rtt:null,retryAt:0,errors:0};clearTimeout(partyEventTimer);partyStart=0;partyLoaded=false;partyPending=false;partyCorrection=0;if(partyTimer){clearInterval(partyTimer);partyTimer=null}}
 function startPartyLoop(){
  stopPartyLoop()
@@ -72,8 +93,9 @@ function startPartyLoop(){
  },partyState.isHost?45000:180)
 }
 async function createParty(){
+ jamMember=''
  try{
-  const r=await fetch('/api/party/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:state.user||'Слушатель'})})
+  const r=await fetch('/api/party/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:memberLabel()})})
   const data=await r.json()
   if(!r.ok||!data.room)throw Error(data.error||'Не удалось создать комнату')
   partyState={...data.room,isHost:true}
@@ -82,10 +104,11 @@ async function createParty(){
  }catch(e){notice(e.message||'Ошибка комнаты')}
 }
 async function joinParty(code){
+ jamMember=''
  const clean=String(code||'').trim().toUpperCase()
  if(clean.length!==6)return notice('Введите 6-значный код комнаты')
  try{
-  const r=await fetch('/api/party/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:clean,name:state.user||'Гость'})})
+  const r=await fetch('/api/party/join',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:clean,name:memberLabel()})})
   const data=await r.json()
   if(!r.ok||!data.room)throw Error(data.error||'Комната не найдена')
   partyState={...data.room,isHost:false}
@@ -95,9 +118,14 @@ async function joinParty(code){
 }
 async function leaveParty(){
  if(!partyState?.code)return
+ if(partyState.isHost&&partyState.members?.length>1){
+  const next=partyState.members.find(m=>m!==partyState.host)
+  if(next&&!partySyncBusy)await syncPartyHost(next)
+  if(partyState?.isHost)return notice('Дождитесь передачи управления или выберите ведущего вручную')
+ }
  const old=partyState
  stopPartyLoop();partyState=null;applySpeed()
- try{await fetch('/api/party/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:old.code,name:state.user||'Слушатель'})})}catch{}
+ try{await fetch('/api/party/leave',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:old.code,name:memberLabel()})})}catch{}
  refreshIntegration(true);pop.close();draw()
  notice('Вы вышли из Jam-комнаты')
 }
@@ -149,7 +177,7 @@ async function pollPartyListener(){
   }
   if(code!==partyState?.code||!room) return
   relayState(false)
-  if(room.host!==partyState.host&&room.host===state.user){
+  if(room.host!==partyState.host&&room.host===(jamMember||state.user)){
    partyState={...room,isHost:true};startPartyLoop();syncPartyHost();notice('Теперь вы ведущий Jam')
    if(pop.open&&mode==='party')openParty()
    return
@@ -179,10 +207,15 @@ async function pollPartyListener(){
    }
    const direct=usingAudio()
    if(!direct&&changed&&room.rate)remote?.setPlaybackRate?.(room.rate)
-   if(direct&&room.rate&&audio.playbackRate!==room.rate)audio.playbackRate=room.rate
+   if(direct&&room.rate&&!room.playing&&audio.playbackRate!==room.rate)audio.playbackRate=room.rate
    const target=partyPosition(room,now)
    const current=direct?audio.currentTime:Number(seek.value)*(tracks[id].d||room.duration)/1000
    jamTiming.drift=Number.isFinite(current-target)?current-target:null
+   if(direct&&room.playing){
+    const adjust=!force&&Math.abs(jamTiming.drift)>.06&&Math.abs(jamTiming.drift)<=.30?Math.sign(jamTiming.drift)*.035:0
+    const rate=Math.max(.8,Math.min(2,(room.rate||1)-adjust))
+    if(Math.abs(audio.playbackRate-rate)>.001)audio.playbackRate=rate
+   }
    if((force||now-partyCorrection>1000)&&Math.abs(current-target)>(force?.025:direct?.30:.8)){
     jump(target)
     partyCorrection=now

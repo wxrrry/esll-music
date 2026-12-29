@@ -348,6 +348,7 @@ function setReverb(val){
  document.querySelectorAll('.fxModeChip').forEach(b=>b.classList.remove('selected'))
 }
 function setCrossfade(sec){
+ state.autoFade=false
  state.crossfade=clampCrossfade(sec)
  if(!state.crossfade&&crossfadeActive){stopOverlap();clearInterval(fadeTimer);fadeTimer=null;audio.volume=Number(localStorage.volume??.7);crossfadeActive=false}
  save()
@@ -389,6 +390,8 @@ function setEqBand(index,val){
  state.eqPreset='custom'
  if(!state.eqEnabled)state.eqEnabled=true
  save();applyEq()
+ const graph=document.getElementById('eqGraph')
+ if(graph)graph.outerHTML=curveHtml()
  const readout=document.getElementById('eqVal'+index)
  if(readout)readout.textContent=(gains[index]>0?'+':'')+Math.round(gains[index])
  document.querySelectorAll('.eqPreset').forEach(b=>b.classList.remove('selected'))
@@ -473,8 +476,16 @@ function runFadeIn(){
   audio.volume=target*p
  },60)
 }
+function transitionTime(){
+ const fallback=clampCrossfade(state.crossfade??0)
+ if(!state.autoFade||typeof queue==='undefined')return fallback
+ const n=queue[queue.indexOf(id)+1]
+ if(!tracks[n]||!tracks[id])return 0
+ const a=songTempo(id),b=songTempo(n)
+ return a&&b?(Math.abs(a-b)<10?6:Math.abs(a-b)>26?2:4):4
+}
 function handleCrossfadeTail(){
- const sec=clampCrossfade(state.crossfade??0)
+ const sec=transitionTime()
  if(!sec||fadeTimer||typeof audio==='undefined'||!audio.duration||audio.paused)return
  const left=audio.duration-audio.currentTime
  if(left>0&&left<=sec){
@@ -520,13 +531,13 @@ function openAudioFx(){
  const curMode=state.fxMode||''
  const modeChips=Object.entries(FX_MODES).map(([k,m])=>'<button type="button" class="fxModeChip '+(curMode===k?'selected':'')+'" onclick="setFxMode(&quot;'+k+'&quot;)">'+m.name+'</button>').join('')
  const speedChips=[0.8,1,1.25,1.5,2].map(r=>'<button type="button" class="speedChip '+(Math.abs(speed-r)<0.01?'selected':'')+'" data-rate="'+r+'" onclick="setSpeed('+r+')">'+r+'×</button>').join('')
- const cfChips=[0,2,4,6,8,10].map(s=>'<button type="button" class="'+(cf===s?'selected':'')+'" onclick="setCrossfade('+s+')">'+(s?s+'с':'Выкл')+'</button>').join('')
+ const cfChips=[0,2,4,6,8,10].map(s=>'<button type="button" class="'+(!state.autoFade&&cf===s?'selected':'')+'" onclick="setCrossfade('+s+')">'+(s?s+'с':'Выкл')+'</button>').join('')
  const presetChips=Object.entries(EQ_PRESETS).map(([k,p])=>'<button type="button" class="eqPreset '+(preset===k&&enabled?'selected':'')+'" onclick="applyEqPreset(&quot;'+k+'&quot;)">'+p.name+'</button>').join('')
  const bands=EQ_BANDS.map((freq,k)=>{
   const g=gains[k]
   return '<div class="eqBand"><span class="eqDb" id="eqVal'+k+'">'+(g>0?'+':'')+Math.round(g)+'</span><div class="eqTrack"><input type="range" min="-12" max="12" step="0.5" value="'+g+'" aria-label="'+EQ_LABELS[k]+' Гц" oninput="setEqBand('+k+',this.value)"></div><small>'+EQ_LABELS[k]+'</small></div>'
  }).join('')
- const html='<div class="fxSection">'
+ const html=soundInspector()+'<div class="fxSection">'
   +'<div class="fxHead"><b>Режимы звучания</b></div>'
   +'<div class="chips">'+modeChips+'</div>'+soundShelfHtml()
   +'</div>'
@@ -539,7 +550,7 @@ function openAudioFx(){
   +'<div class="fxHead" style="margin-top:14px"><b>Реверберация (Reverb)</b><span class="fxBadge" id="reverbVal">'+Math.round(rev*100)+'%</span></div>'
   +'<input type="range" id="reverbRange" min="0" max="0.8" step="0.02" value="'+rev+'" style="--v:'+(rev/0.8*100)+'%" aria-label="Реверберация" oninput="setReverb(this.value)">'
   +'<div class="fxHead" style="margin-top:14px"><b>Кроссфейд переходов</b></div>'
-  +'<div class="chips">'+cfChips+'</div>'
+  +'<div class="chips">'+cfChips+'<button class="'+(state.autoFade?'selected':'')+'" onclick="state.autoFade=true;state.crossfade=4;save();openAudioFx()">Авто · по темпу</button></div>'
   +'<div class="fxToggle"><span>Нормализация громкости</span><button type="button" class="switch '+(state.normalize?'checked':'')+'" role="switch" aria-checked="'+!!state.normalize+'" onclick="toggleNormalize()"><i></i></button></div>'
   +'<div class="fxToggle"><span>8D-эффект (вращение звука)</span><button type="button" class="switch '+(state.mode8d?'checked':'')+'" role="switch" aria-checked="'+!!state.mode8d+'" onclick="toggle8d()"><i></i></button></div>'
   +'<div class="fxHead" style="margin-top:12px"><b>Баланс L / R</b><span class="fxBadge" id="panVal">'+(clampPan(state.pan??0)===0?'C':(clampPan(state.pan??0)<0?'L '+Math.round(Math.abs(clampPan(state.pan??0))*100)+'%':'R '+Math.round(clampPan(state.pan??0)*100)+'%'))+'</span></div>'
@@ -548,7 +559,7 @@ function openAudioFx(){
   +'<div class="fxSection">'
   +'<div class="fxHead"><b>Эквалайзер</b><button type="button" class="switch '+(enabled?'checked':'')+'" role="switch" aria-label="Включить эквалайзер" aria-checked="'+enabled+'" onclick="toggleEq()"><i></i></button></div>'
   +'<div class="chips eqPresets">'+presetChips+'</div>'
-  +'<div class="eqGrid">'+bands+'</div>'
+  +curveHtml()+'<div class="eqGrid">'+bands+'</div>'
   +'<small class="fxNote">'+esc(eqStatusNote())+'</small>'
   +'</div>'
   +'<div class="fxFooter"><button type="button" onclick="resetAudioFx()">'+ic('rotate-ccw')+'Сбросить</button><button type="button" class="cta" onclick="pop.close()">Готово</button></div>'
@@ -570,3 +581,15 @@ function initAudioFx(){
  updateFxButton()
 }
 window.addEventListener('load',initAudioFx)
+
+function curveHtml(){
+ const points=getEqGains().map((g,k)=>(15+k*30)+','+(28-2*g)).join(' ')
+ return '<svg id="eqGraph" viewBox="0 0 300 56" style="width:100%;height:64px" preserveAspectRatio="none" aria-label="Усиление по частотам"><path stroke="#ffffff30" d="M0 28H300"/><polyline fill="none" stroke="#ff465a" stroke-linejoin="round" stroke-width="2" points="'+points+'"/></svg>'
+}
+function soundInspector(){
+ const t=tracks[id],v=t&&resolved(id)
+ const off=t&&offlineEntry(t),local=off||activeFile||(!t?.source?t:null)
+ const kb=local?.size&&audio.duration>0?Math.round(local.size*8/audio.duration/1000):Number(v?.bitrateKbps||v?.kbps)
+ const info=[local&&!local.ytDirect?'На устройстве':v?provider(v):'',kb>0?kb+' кбит/с':'',local?.codec||v?.codec,eqCtx?.sampleRate?'Вывод '+eqCtx.sampleRate+' Гц':''].filter(Boolean)
+ return '<div class="fxSection"><b>Качество записи</b><div class="chips">'+[['auto','Авто'],['economy','Экономия'],['high','Высокое'],['max','Максимум']].map(([key,title])=>'<button class="'+((state.quality||'auto')===key?'selected':'')+'" data-quality="'+key+'" onclick="state.quality=this.dataset.quality;save();openAudioFx()">'+title+'</button>').join('')+'</div><small>Предпочтение при подборе версии с известным битрейтом. Экономия отключает загрузку аудио наперёд.</small>'+(info.length?'<p>'+esc(info.join(' · '))+'</p>':'')+'</div>'
+}

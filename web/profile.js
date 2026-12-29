@@ -505,6 +505,7 @@ function textSettings(){settingsPane='text';go('settings')}
 function applyAppearance(){
  const css=document.body.style
  css.setProperty('--red',state.accent||'#ff3549')
+ css.setProperty('--panelWidth',Math.max(60,Math.min(96,Number(state.panelWidth)||68))+'px')
  css.setProperty('--wordSize',state.wordsSize?state.wordsSize+'px':'clamp(20px,1.74vw,34px)')
  css.setProperty('--wordAlign',state.centerWords?'center':'left')
  css.setProperty('--wordWeight',state.boldWords?'800':'620')
@@ -563,7 +564,7 @@ async function accountAction(action,value){
 }
 async function backup(){
  try{
- save();const {remote,lists,recent,fav}=JSON.parse(localStorage.esll1)
+ save();const {remote,lists,recent,fav}=JSON.parse(localStorage[libraryKey('esll1')])
  await profileApi({action:'backup',snapshot:JSON.stringify({remote,lists,recent,fav})})
  await getAccount()
  }catch(e){profileError(e)}
@@ -616,6 +617,7 @@ async function friendActivity(){
    const r=await fetch('/api/friend/card?code='+encodeURIComponent(f.code),{cache:'no-store',signal:AbortSignal.timeout(6000)})
    if(!r.ok)return
    const data=await r.json(),card=data.card||data
+   if(Array.isArray(card.favTracks))f.favTracks=card.favTracks.map(safeTrack).filter(Boolean)
    const live=card.onlineUntil>Date.now()&&card.nowPlaying
    const t=safeTrack(live||card.recentTracks?.[0])
    if(t)items.push({f,t,live:!!live,at:Number(card.updatedAt)||0})

@@ -98,11 +98,21 @@ export function verifySetup(bytes,release){
  return bytes.length===release.size&&release.digest==='sha256:'+createHash('sha256').update(bytes).digest('hex')
 }
 
-export async function downloadAndInstall(version){
+export function previousStable(releases,current=currentVersion()){
+ if(!Array.isArray(releases))return null
+ return releases.map(r=>shapeUpdate(r,current)).filter(r=>r.downloadUrl&&/^sha256:[a-f0-9]{64}$/.test(r.digest)&&r.size>0&&compareSemver(r.latest,current)<0)
+ .sort((a,b)=>compareSemver(b.latest,a.latest))[0]||null
+}
+export async function rollbackCandidate(){
+ const response=await fetch('https://api.github.com/repos/'+REPO+'/releases?per_page=20',{headers:{'User-Agent':'esll-music/'+currentVersion()},signal:AbortSignal.timeout(6000)})
+ if(!response.ok)throw Error('Не удалось получить предыдущий выпуск')
+ return previousStable(await response.json())
+}
+export async function downloadAndInstall(version,rollback=false){
  const releaseUrl='https://github.com/'+REPO+'/releases/latest'
  if(process.platform!=='win32'||!process.env.ESLL_ENGINE)return {started:false,releaseUrl}
- const release=await checkUpdate(true)
- if(!release.available||release.latest!==version||!release.downloadUrl||!release.digest)
+ const release=rollback?await rollbackCandidate():await checkUpdate(true)
+ if(!release||(!rollback&&!release.available)||release.latest!==version||!release.downloadUrl||!release.digest)
   return {started:false,releaseUrl,error:'Не удалось подтвердить версию или контрольную сумму обновления'}
  const r=await fetch(release.downloadUrl,{
   headers:{'User-Agent':'esll-music/'+currentVersion()},

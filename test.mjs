@@ -1516,7 +1516,7 @@ test('Очередь перемешивается один раз, ручной 
 test('После перезапуска восстанавливаются и треки вне медиатеки за пределами первых 40',()=>{
  const app=readFileSync('web/app.js','utf8')
  const tracks=Array.from({length:66},(_,i)=>({key:'au:'+i,source:'au',ref:String(i),name:'Трек '+i}))
- const ctx={tracks,id:42,queue:tracks.map((_,i)=>i),shuffle:false,mix:false,repeat:'off',state:{},localStorage:{},usingAudio:()=>false,seek:{value:0},lastResumeSave:0,
+ const ctx={libraryKey:key=>key,tracks,id:42,queue:tracks.map((_,i)=>i),shuffle:false,mix:false,repeat:'off',state:{},localStorage:{},usingAudio:()=>false,seek:{value:0},lastResumeSave:0,
   remember(t){let n=ctx.tracks.findIndex(x=>x.key===t.key);return n<0?ctx.tracks.push(t)-1:n}}
  runInNewContext(app.slice(app.indexOf('function saveResume('),app.indexOf('function offlineSectionHtml')),ctx)
  ctx.saveResume(true)
@@ -2021,4 +2021,109 @@ test('Копия плейлиста сохраняет кириллицу и о�
  assert.deepEqual(ctx.copy,['Утро','Песня'])
  ctx.openListCopy(ctx.encodeListCopy('Утро',[{name:'bad',key:'file:secret'}]))
  assert.equal(ctx.failed,true)
+})
+
+test('Метки версий остаются значимыми внутри служебных скобок',()=>{
+ const ctx={state:{quality:'max'}}
+ runInNewContext(readFileSync('web/engine.js','utf8'),ctx)
+ const song={artist:'Лина Лифонова',name:'День рождения',key:'a',d:180}
+ const copy={...song,key:'b'}
+ for(const suffix of [' (Official Remix)',' (Live Audio)',' [Official Nightcore]',' (демо)'])assert.equal(ctx.isValidTrackMatch(song,{...copy,name:song.name+suffix}),false)
+ assert.equal(ctx.isValidTrackMatch(song,{...copy,name:song.name+' (Official Audio)'}),true)
+ const versions=[{...copy,kbps:128},{...copy,kbps:320}]
+ assert.equal(ctx.rankRecordings(song,versions)[0].kbps,320)
+ ctx.state.quality='economy'
+ assert.equal(ctx.rankRecordings(song,versions)[0].kbps,128)
+})
+test('Миксы одной даты не повторяются, недоступные треки исключаются',()=>{
+ const tracks=Array.from({length:13},(_,i)=>({key:'au:'+i,name:'song'+i,artist:'band',genre:'pop'}))
+ tracks[12].access='BLOCK'
+ const c={tracks,state:{recent:[0],fav:[1]},waveIds:tracks.map((_,i)=>i),isDisliked:()=>false,songFingerprint:t=>t.name}
+ runInNewContext(readFileSync('web/studio.js','utf8'),c)
+ const groups=c.dailyGroups(),all=groups.flatMap(g=>g.ids)
+ assert.equal(groups.length,3);assert.equal(new Set(all).size,12);assert.equal(all.length,12)
+ assert.deepEqual(groups,c.dailyGroups());assert(!all.includes(12))
+})
+test('Дневник и итоги разделены по владельцам, смена владельца не стирает историю',()=>{
+ const data=new Map(),ctx={localStorage:{getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)},id:0,state:{},tracks:[{artist:'A',name:'B',album:'C'}]}
+ runInNewContext(readFileSync('web/studio.js','utf8'),ctx)
+ ctx.switchJournal({id:'alex'});ctx.startJournal()
+ runInNewContext('sessionListen.event.seconds=55',ctx)
+ ctx.switchJournal({id:'maria'});assert.equal(ctx.journalStats(7).seconds,0)
+ ctx.switchJournal({id:'alex'});assert.equal(ctx.journalStats(7).seconds,55)
+ assert.equal(ctx.journalStats(7).albums[0][0],'C')
+})
+test('Правила плейлиста учитывают период, число прослушиваний, пропуски и жанр',()=>{
+ const tracks=['A','B','C'].map(name=>({name,genre:'Поп',artist:'Группа'}))
+ const c={tracks,state:{fav:[0,1,2],recent:[0],lists:[]},isDisliked:()=>false,waveKey:i=>tracks[i].name,songFingerprint:t=>t.name,
+ journal:['A','A','B','B','C'].map((name,i)=>({name,seconds:60,at:Date.now(),skip:i===2}))}
+ runInNewContext(readFileSync('web/features.js','utf8'),c)
+ assert.deepEqual([...c.smartTracks({genre:'поп',plays:2,days:7,clean:true})],[0])
+ assert.deepEqual([...c.smartTracks({genre:'рок',plays:0,days:0})],[])
+})
+test('Разные участники Jam с одинаковыми именами получают разные метки',()=>{
+ const participant=()=>{const c={window:{addEventListener(){}},crypto:globalThis.crypto,state:{user:'Юля'}};runInNewContext(readFileSync('web/party.js','utf8'),c);return c}
+ const first=participant(),second=participant()
+ assert.notEqual(first.memberLabel(),second.memberLabel())
+ assert.equal(first.memberLabel(),first.memberLabel())
+})
+test('В Jam голос за композицию меняет реальный порядок и учитывается один раз',()=>{
+ const c=networkClient()
+ Object.assign(c,{partyState:{isHost:true,members:['Юля','Гость']},queue:[0,1,2],registerFriendTrack:t=>c.tracks.indexOf(t),syncQueueState(){},renderJamPanel(){}})
+ c.tracks.push({key:'au:2'},{key:'au:3'})
+ runInNewContext('jamQueue=[{item:tracks[1]},{item:tracks[2]}]',c)
+ for(let n=0;n<2;n++)c.onJamEvent({kind:'choose',name:'Гость',at:Date.now(),data:{key:'au:3'}})
+ assert.deepEqual([...c.queue],[0,2,1]);assert.equal(runInNewContext('jamChoices.size',c),1)
+})
+
+test('Откат предлагает ближайший предыдущий стабильный выпуск с контрольной суммой',async()=>{
+ const {previousStable}=await import('./update.mjs')
+ const release=v=>{const name='esll-music-'+v+'-Setup.exe';return {tag_name:'v'+v,assets:[{name,digest:'sha256:'+'1'.repeat(64),size:5,browser_download_url:'https://github.com/wxrrry/esll-music/releases/download/v'+v+'/'+name}]}}
+ const candidates=['2.2.0','3.0.0','3.1.0','4.0.0'].map(release)
+ assert.equal(previousStable(candidates,'3.1.0').latest,'3.0.0')
+ candidates[1].prerelease=true
+ assert.equal(previousStable(candidates,'3.1.0').latest,'2.2.0')
+ candidates[0].assets[0].digest=''
+ assert.equal(previousStable(candidates,'3.1.0'),null)
+})
+
+test('Повторный вход хранит медиатеку и устройства в отдельных пространствах имён',()=>{
+ const storage={},create=()=>{
+  const ctx={window:{addEventListener(){}},clearTimeout,localStorage:storage,location:{reload(){ctx.reloading=true}}}
+  runInNewContext(readFileSync('web/esll-id.js','utf8'),ctx)
+  return ctx
+ }
+ const a=create()
+ assert.equal(a.activateOwner({id:'alpha'}),true)
+ assert.equal(a.libraryKey('esll1'),'esll1')
+ assert.equal(a.activateOwner({id:'beta'}),false);assert.equal(a.reloading,true)
+ const b=create()
+ assert.equal(b.activateOwner({id:'beta'}),true)
+ assert.notEqual(a.libraryKey('esll1'),b.libraryKey('esll1'))
+ assert.notEqual(a.libraryKey('esllPair'),b.libraryKey('esllPair'))
+})
+test('Корзина очищает просроченные записи и хранит несколько плейлистов',()=>{
+ let entries=[{at:Date.now()-31*86400000},{at:Date.now()-1000},{at:Date.now()}]
+ const c={privateStudioKey:k=>k,studioRead:k=>k==='trash'?entries:null,studioStore:(k,x)=>{entries=x}}
+ runInNewContext(readFileSync('web/controls.js','utf8'),c)
+ assert.equal(c.deletedLists().length,2);assert.equal(entries.length,2)
+})
+test('Изменение доли открытий сдвигает баланс к незнакомым трекам',()=>{
+ const c={setInterval(){}}
+ runInNewContext(readFileSync('web/wave.js','utf8'),c)
+ const rows=Array.from({length:160},(_,i)=>({i,bucket:i%4,artist:'a'+i,key:String(i),value:10}))
+ const count=d=>c.balanceWave(rows,40,d).filter(i=>i%4>=2).length
+ assert(count(0)<count(50)&&count(50)<count(100))
+})
+
+test('Восстановление копии объединяет медиатеку и сохраняет правила и текущие настройки',async()=>{
+ const ctx={state:{lists:[['Микс',0]],fav:[0],listMeta:{Микс:{pin:true}}},privateStudioKey:k=>k,isEsllIdReady:()=>true,remember:()=>1,go(){},save:()=>true,notice(){}}
+ runInNewContext(readFileSync('web/controls.js','utf8'),ctx)
+ ctx.archiveOp=async()=>[{at:5,snapshot:{remote:[{key:'au:1'}],fav:[0],lists:[['Микс',0],['Умный']],listMeta:{Микс:{pin:false},Умный:{rule:{plays:2}}}}}]
+ await ctx.restoreArchive(5);await ctx.restoreArchive(5)
+ assert.deepEqual([...ctx.state.fav],[0,1])
+ assert.deepEqual([...ctx.state.lists[0]],['Микс',0,1])
+ assert.equal(ctx.state.lists.length,2)
+ assert.equal(ctx.state.listMeta.Микс.pin,true)
+ assert.equal(ctx.state.listMeta.Умный.rule.plays,2)
 })

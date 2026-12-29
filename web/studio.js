@@ -1,16 +1,28 @@
 // Local listening journal. No audio, file paths or playback URLs are stored.
 const dayKey=date=>[date.getFullYear(),date.getMonth()+1,date.getDate()].map(n=>String(n).padStart(2,'0')).join('-')
+let journalOwner='local'
+function journalKey(key){return ['journal','weekly','tempo'].includes(key)?key+'.'+journalOwner:key}
+function switchJournal(user){
+ const owner=String(user?.id||user?.sub||'local')
+ if(owner===journalOwner)return
+ if(sessionListen)endJournal()
+ journalOwner=owner
+ journal=studioRead('journal',[])
+ tempoMap=studioRead('tempo',{})
+ if(typeof waveMemory!=='undefined')waveMemory.length=0
+ if(typeof lastCounted!=='undefined')lastCounted=-1
+}
 function studioRead(key,empty){
- try{return JSON.parse(localStorage.getItem('studio.'+key))??empty}catch{return empty}
+ try{return JSON.parse(localStorage.getItem('studio.'+journalKey(key)))??empty}catch{return empty}
 }
 function studioStore(key,value){
- try{localStorage.setItem('studio.'+key,JSON.stringify(value));return true}catch{return false}
+ try{localStorage.setItem('studio.'+journalKey(key),JSON.stringify(value));return true}catch{return false}
 }
 let journal=studioRead('journal',[]),sessionListen=null,tempoMap=studioRead('tempo',{})
 function startJournal(){
  if(state.noPlays||!tracks[id])return
  const t=tracks[id]
- const event={key:t.source?String(t.key||'').slice(0,164):'',at:Date.now(),day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||(typeof songStyle==='function'?songStyle(id):'')).slice(0,32),seconds:0,length:Number(t.d)||0}
+ const event={album:String(t.album?.title||t.album||'').slice(0,120),key:t.source?String(t.key||'').slice(0,164):'',at:Date.now(),day:dayKey(new Date()),hour:new Date().getHours(),artist:String(t.artist||'').slice(0,70),name:String(t.name).slice(0,96),genre:String(t.genre||(typeof songStyle==='function'?songStyle(id):'')).slice(0,32),seconds:0,length:Number(t.d)||0}
  sessionListen={id,event}
  journal.push(event)
  if(journal.length>6500)journal=journal.slice(-6000)
@@ -29,23 +41,40 @@ function journalStats(days,now=new Date()){
  const start=new Date(now)
  start.setDate(now.getDate()-days+1)
  const since=dayKey(start)
- const bins=new Map(),artists=new Map(),songs=new Map(),genres=new Map()
+ const bins=new Map(),artists=new Map(),songs=new Map(),genres=new Map(),albums=new Map(),hours=new Map(),known=new Set()
+ for(const e of journal)if(e.day<since&&!e.skip&&e.seconds>0)known.add(e.artist+' — '+e.name)
  let seconds=0,count=0
  for(const e of journal){
   if(e.day<since||e.day>dayKey(now)||e.skip||e.seconds<1)continue
   seconds+=e.seconds;count++
   if(e.genre)genres.set(e.genre,(genres.get(e.genre)||0)+e.seconds)
   const title=e.artist+' — '+e.name
+  if(e.album)albums.set(e.album,(albums.get(e.album)||0)+e.seconds)
+  if(Number.isInteger(e.hour))hours.set(e.hour,(hours.get(e.hour)||0)+e.seconds)
   bins.set(e.day,(bins.get(e.day)||0)+e.seconds)
   artists.set(e.artist,(artists.get(e.artist)||0)+e.seconds)
   songs.set(title,(songs.get(title)||0)+1)
  }
  const top=map=>[...map].sort((a,b)=>b[1]-a[1]).slice(0,5)
- return {count,seconds,bins,genres:top(genres),artists:top(artists),songs:top(songs)}
+ return {count,seconds,bins,first:[...songs.keys()].filter(k=>!known.has(k)).length,peak:top(hours)[0]?.[0],albums:top(albums),genres:top(genres),artists:top(artists),songs:top(songs)}
 }
 function wrappedTime(seconds){
  const m=Math.floor(seconds/60)
  return m>=60?Math.floor(m/60)+' ч '+m%60+' мин':m?m+' мин':seconds+' с'
+}
+function legacyJournal(){
+ if(typeof localStorage==='undefined'||!journalOwner||journalOwner==='local'||journalOwner!==localStorage.esllFirstOwner||localStorage.journalImported)return []
+ try{
+  const entries=JSON.parse(localStorage.getItem('studio.journal')||'[]')
+  return Array.isArray(entries)?entries.filter(e=>e&&typeof e.name==='string'&&typeof e.day==='string'):[]
+ }catch{return []}
+}
+function importLegacyJournal(){
+ const entries=legacyJournal()
+ if(!entries.length)return
+ const next=[...entries,...journal].slice(-6500)
+ if(!studioStore('journal',next))return notice('Недостаточно места для импорта')
+ localStorage.journalImported='1';journal=next;openWrapped()
 }
 function openWrapped(days=30){
  const info=journalStats(days),now=new Date()
@@ -58,8 +87,8 @@ function openWrapped(days=30){
  const tabs=[[7,'Неделя'],[30,'30 дней'],[365,'Год']].map(([n,label])=>'<button aria-pressed="'+(n===days)+'" onclick="openWrapped('+n+')">'+label+'</button>').join('')
  const leader=info.artists[0]?.[0]
  modal('ESLL // Wrapped','<div class="replay"><div class="studioTimer">'+tabs+'</div><div class="wrapped"><i class="vinyl"></i><small>ESLL // REPLAY &nbsp; '+now.getFullYear()+'</small><strong>'+wrappedTime(info.seconds)+'</strong><b>Прослушиваний — '+info.count+' · Дней с музыкой — '+info.bins.size+'</b>'+(leader?'<p>Артист № 1</p><h3>'+esc(leader)+'</h3>':'')+'</div>'+
- (info.count?'<div class="replayTops">'+top('Артисты',info.artists,true)+top('Треки',info.songs,false)+top('Жанры',info.genres,true)+'</div><div class="replayDays"><h3>Активность</h3><div class="calendar" style="--cols:'+Math.ceil(days/7)+'">'+calendar+'</div></div><button class="deviceAction" onclick="openReplay('+days+')">Replay · слушать лучшие треки</button><button class="deviceAction" onclick="exportWrapped('+days+')">'+ic('share-2')+'Поделиться карточкой</button>':'<p>Включите музыку, чтобы увидеть итоги. Дневник хранится на этом устройстве.</p>')+
- '<button class="replayClear" onclick="clearJournal()">Очистить дневник</button></div>','wrapped')
+ (info.count?'<p>Впервые в дневнике · '+info.first+(info.peak!=null?' &nbsp; Пик · '+info.peak+':00':'')+'</p>'+activityGraph(info,days)+'<div class="replayTops">'+top('Артисты',info.artists,true)+top('Треки',info.songs,false)+top('Жанры',info.genres,true)+top('Альбомы',info.albums,true)+'</div><div class="replayDays"><h3>Активность</h3><div class="calendar" style="--cols:'+Math.ceil(days/7)+'">'+calendar+'</div></div><button class="deviceAction" onclick="openReplay('+days+')">Replay · слушать лучшие треки</button><button class="deviceAction" onclick="exportWrapped('+days+')">'+ic('share-2')+'Поделиться карточкой</button>':'<p>Включите музыку, чтобы увидеть итоги. Дневник хранится на этом устройстве.</p>')+
+ (legacyJournal().length?'<button class="deviceAction" onclick="importLegacyJournal()">Добавить старый дневник этого компьютера в текущий профиль</button>':'')+'<button class="replayClear" onclick="clearJournal()">Очистить дневник</button></div>','wrapped')
 }
 function clearJournal(){
  modal('Очистить дневник?','<p>История итогов и предпочтений на этом устройстве будет удалена.</p><div class="chips"><button onclick="openWrapped()">Назад</button><button onclick="journal=[];sessionListen=null;studioStore(&quot;journal&quot;,[]);studioStore(&quot;weekly&quot;,{});openWrapped()">Очистить</button></div>')
@@ -102,6 +131,9 @@ function listeningModel(hour=new Date().getHours()){
 function whyTrack(i){
  const t=tracks[i],model=listeningModel()
  const reasons=[]
+ if(state.waveFeedback?.[waveKey(i)]===1)reasons.push('Вы попросили больше похожих песен.')
+ if(state.waveMode==='friends'&&friendsTaste().has(artistIdentity(t)))reasons.push('Этот артист есть в любимых у ваших друзей.')
+ if(state.waveMode==='night'&&songTempo(i)&&Math.abs(songTempo(i)-75)<20)reasons.push('Темп подходит для ночной подборки.')
  if(t.reason==='song')reasons.push('Каталог предложил эту песню как похожую на одну из прослушанных.')
  if(t.reason==='artist')reasons.push('Песня есть в подборке по вашему артисту.')
  if(state.fav.some(n=>artistOf(tracks[n])===artistOf(t)))reasons.push('Вы добавляли этого артиста в любимые.')
@@ -115,18 +147,37 @@ function waveControls(){
  return '<div class="waveOptGroup"><b>Открытия · <span id="discoveryValue">'+(state.discovery??50)+'%</span></b><input class="explore" type="range" min="0" max="100" step="5" aria-label="Доля открытий" value="'+(state.discovery??50)+'" oninput="state.discovery=+this.value;document.getElementById(&quot;discoveryValue&quot;).textContent=this.value+&quot;%&quot;" onchange="save()"><div class="spread"><small>Знакомое</small><small>Новые имена</small></div></div>'+
  '<div class="chips">'+[['dayWave','Время суток',true],['tempoWave','Похожий BPM',false]].map(([key,title,def])=>'<button class="'+((state[key]??def)?'selected':'')+'" data-key="'+key+'" onclick="state[this.dataset.key]=!this.classList.contains(&quot;selected&quot;);save();tune()">'+title+'</button>').join('')+'</div>'
 }
-function dailyMix(k){
- const pool=[...new Set([...waveIds,...state.fav,...state.recent])].filter(i=>tracks[i]&&!tracks[i].removed&&!isDisliked(i))
- const genres=new Map()
- for(const i of pool){const g=tracks[i].genre;if(g)genres.set(g,(genres.get(g)||0)+1)}
- const genre=[...genres].sort((a,b)=>b[1]-a[1])[k]?.[0]
- const date=dayKey(new Date())
- const hash=i=>{let n=0;for(const c of date+k+(tracks[i].key||i))n=(Math.imul(n,31)+c.charCodeAt(0))>>>0;return n}
- const sorted=pool.map(i=>({i,h:hash(i)})).sort((a,b)=>a.h-b.h).map(x=>x.i)
- const first=genre?sorted.filter(i=>tracks[i].genre===genre):sorted.filter((_,idx)=>idx%5===k)
- return {genre,ids:[...new Set([...first,...sorted])].slice(0,15)}
+function dailyGroups(){
+ const seen=new Set(),pool=[]
+ for(const i of [...waveIds,...state.fav,...state.recent]){
+  const t=tracks[i]
+  if(!t||t.removed||isDisliked(i)||state.blockedArtists?.includes(artistIdentity(t))||t.access==='BLOCK'||t.access==='SNIP'||t.clip)continue
+  const key=songFingerprint(t)
+  if(!seen.has(key)){seen.add(key);pool.push(i)}
+ }
+ const seed=dayKey(new Date())
+ const hash=i=>{let h=17;for(const c of seed+tracks[i].key)h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0}
+ const byGenre=new Map()
+ for(const i of pool.sort((a,b)=>hash(a)-hash(b))){
+  const key=tracks[i].genre||''
+  if(!byGenre.has(key))byGenre.set(key,[])
+  byGenre.get(key).push(i)
+ }
+ const count=Math.min(8,Math.ceil(pool.length/5))
+ const groups=Array.from({length:count},()=>({ids:[]}))
+ for(const ids of [...byGenre.values()].sort((a,b)=>b.length-a.length)){
+  for(const i of ids){
+   const g=groups.find(g=>g.ids.length<Math.min(15,Math.ceil(pool.length/count)))
+   if(g)g.ids.push(i)
+  }
+ }
+ return groups.filter(g=>g.ids.length).map((g,k)=>{
+  const genres=new Set(g.ids.map(i=>tracks[i].genre))
+  const genre=genres.size===1&&tracks[g.ids[0]].genre
+  return {...g,genre:genre?genre+' · '+(k+1):'Микс '+(k+1)}
+ })
 }
-
+function dailyMix(k){return dailyGroups()[k]||{ids:[]}}
 let collectionIds=[],collectionName=''
 function usableCollection(ids){
  const seen=new Set()
@@ -170,7 +221,7 @@ function openReplay(days){
  showCollection('Replay · '+days+' дн.',ids,'Самые частые треки за выбранный период, до 50 записей.')
 }
 function privateStudioKey(key){
- const user=typeof esllIdStatus==='undefined'?null:esllIdStatus.user
+ const user=typeof esllIdStatus==='undefined'?null:esllIdStatus.user||(typeof telegramOwner==='function'?telegramOwner():null)
  return key+'.'+(user?.id||user?.sub||'local')
 }
 async function discoverDaily(retry=true){
@@ -206,4 +257,17 @@ function friendBlend(){
  const ids=priority.slice(0,4)
  for(let k=0;k<Math.max(a.length,b.length)&&ids.length<50;k++)ids.push(a[k],b[k])
  showCollection('Blend · '+String(f.name||'Вместе').slice(0,28),ids,common.length?'Общие артисты · '+common.join(', '):'По очереди из ваших любимых треков. Общих артистов пока нет.')
+}
+
+function activityGraph(info,days){
+ const step=Math.ceil(days/31),data=[]
+ for(let i=days-1;i>=0;i-=step){
+  let seconds=0
+  const d=new Date();d.setDate(d.getDate()-i)
+  const label=dayKey(d)
+  for(let n=0;n<step&&n<=i;n++){seconds+=info.bins.get(dayKey(d))||0;d.setDate(d.getDate()+1)}
+  data.push({label,seconds})
+ }
+ const peak=Math.max(1,...data.map(x=>x.seconds))
+ return '<div class="playGraph" aria-label="Прослушивания по периодам">'+data.map(x=>'<i title="'+x.label+' · '+wrappedTime(x.seconds)+'" style="height:'+Math.max(3,100*x.seconds/peak)+'%"></i>').join('')+'</div>'
 }

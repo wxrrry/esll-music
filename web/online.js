@@ -238,7 +238,7 @@ function commitList(){
 }
 function listTools(ids){
  const missing=ids.filter(i=>tracks[i].source&&!resolved(i))
- const radio=ids.length?'<div class="chips"><button onclick="station(state.lists[page].slice(1))">Волна по плейлисту</button></div>':''
+ const radio=ids.length?'<div class="chips"><button onclick="station(shown.slice())">Волна по плейлисту</button></div>':''
  return radio+(missing.length?'<div class="chips"><button class="selected" onclick="batchMatch()">Повторить поиск · '+missing.length+'</button><span>Другую запись можно выбрать в меню трека</span></div>':'')
 }
 let versionQuery='',versionJob=0

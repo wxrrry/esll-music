@@ -11,7 +11,7 @@ function studioPanel(){
  row('sliders-horizontal','Звук'+(bpm?' · '+bpm+' BPM':''),'openAudioFx()')+
  row('radio','Jam','openParty()')+row('users','Друзья и сообщения','socialHub()')+
  row('sparkles','Discover','discoverDaily()')+row('radio','Atmosphere','openAtmosphere()')+
- (typeof studioRead==='function'&&studioRead(privateStudioKey('deletedList'),null)?row('library','Вернуть плейлист','restoreDeletedList()'):'')+
+ (typeof studioRead==='function'&&deletedLists().length?row('library','Корзина','openTrash()'):'')+
  row('chart-no-axes-column','Итоги прослушиваний','openWrapped()')+
  '</div><div class="sleepLabel">'+ic('moon')+'Таймер сна<small aria-live="polite">'+(remaining?'Осталось '+remaining+' мин':'')+'</small></div><div class="studioTimer" role="group" aria-label="Таймер сна">'+timer+'</div>','studio')
 }
@@ -44,7 +44,7 @@ function customStudio(){
  const toggles=rows=>'<div class="studioGroup">'+rows.map(([k,label,def])=>'<label class="studioOption"><span>'+label+'</span><input type="checkbox" role="switch" data-key="'+k+'" '+((state[k]??def)?'checked':'')+' onchange="state[this.dataset.key]=this.checked;themeTrack=String(Math.random());save();if(this.dataset.key===&quot;onlineStatus&quot;)publishMyProfileCard(true);draw()"></label>').join('')+'</div>'
  const colors=[['#cb244b','Малиновый'],['#7850ed','Фиолетовый'],['#0b9187','Бирюзовый'],['#c85311','Оранжевый'],['#2456bf','Синий']]
  const palette=colors.map(([c,title])=>'<button type="button" title="'+title+'" aria-label="'+title+'" aria-pressed="'+((state.banner||colors[0][0])===c)+'" style="--swatch:'+c+'" data-color="'+c+'" onclick="selectBanner(this)">'+ic('check')+'</button>').join('')
- modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3>'+toggles(opts.slice(0,3))+'<h3>Главная</h3>'+homeSectionOrder().map((key,i,arr)=>'<div class="sectionOrder">'+toggles(opts.filter(o=>o[0]===key))+'<button aria-label="Выше" '+(!i?'disabled':'')+' onclick="moveHome('+i+',-1)">'+ic('chevron-up')+'</button><button aria-label="Ниже" '+(i===arr.length-1?'disabled':'')+' onclick="moveHome('+i+',1)">'+ic('chevron-down')+'</button></div>').join('')+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
+ modal('Оформление',studioBack()+'<div class="studioPrefs"><h3>Плеер и профиль</h3><label class="studioOption">Ширина панели<input type="range" min="60" max="96" step="4" value="'+(Number(state.panelWidth)||68)+'" oninput="state.panelWidth=+this.value;applyAppearance()" onchange="save()"></label>'+toggles(opts.slice(0,3))+'<h3>Главная</h3>'+homeSectionOrder().map((key,i,arr)=>'<div class="sectionOrder">'+toggles(opts.filter(o=>o[0]===key))+'<button aria-label="Выше" '+(!i?'disabled':'')+' onclick="moveHome('+i+',-1)">'+ic('chevron-up')+'</button><button aria-label="Ниже" '+(i===arr.length-1?'disabled':'')+' onclick="moveHome('+i+',1)">'+ic('chevron-down')+'</button></div>').join('')+'<h3>Баннер профиля</h3><div class="studioColors" role="group" aria-label="Цвет баннера">'+palette+'</div><p>Этот цвет увидят друзья в вашем профиле.</p></div>','appearance')
 }
 function toggleMini(){
  if(!desktopMode)return
@@ -168,6 +168,9 @@ async function translateSong(form){
 }
 
 function installPlayerTools(){
+ setInterval(()=>{
+  if(!document.hidden&&Date.now()-studioRead(privateStudioKey('library')+'.time',0)>86400000)saveArchive()
+ },60000)
  document.addEventListener('contextmenu',e=>{
   const row=e.target.closest('[data-track],#song,.trackCaption')
   if(!row||pop.open||e.target.closest('input,textarea,a'))return
@@ -185,6 +188,8 @@ function installPlayerTools(){
   e.preventDefault();onRowDragEnd()
   const list=state.lists[Number(dest.dataset.list)]
   if(!list||list.includes(i))return notice('Трек уже в плейлисте')
+  if(listMetaOf(list[0]).rule)return notice('Состав задаётся правилами')
+  recordList(list)
   list.push(i)
   if(save()===false){list.pop();return}
   draw();notice('Добавлено в «'+list[0]+'»')
@@ -235,24 +240,103 @@ function openAtmosphere(){
  pop.addEventListener('close',cleanup,{once:true})
  resume()
 }
+function deletedLists(){
+ const old=studioRead(privateStudioKey('deletedList'),null)
+ if(old?.items&&studioStore(privateStudioKey('trash'),[...studioRead(privateStudioKey('trash'),[]),{...old,at:Date.now()}]))studioStore(privateStudioKey('deletedList'),null)
+ const all=studioRead(privateStudioKey('trash'),[])
+ const valid=all.filter(x=>x.at>Date.now()-30*86400000)
+ if(valid.length!==all.length)studioStore(privateStudioKey('trash'),valid)
+ return valid
+}
+function openTrash(){
+ const entries=deletedLists()
+ modal('Корзина','<p>Плейлисты хранятся 30 дней на этом устройстве.</p>'+entries.map(x=>'<button class="nav" onclick="restoreDeletedList('+x.at+')">'+ic('undo')+esc(x.name)+' · '+x.items.length+' · '+new Date(x.at).toLocaleDateString('ru')+'</button>').join(''))
+}
 function trashList(){
  const list=state.lists[page]
  if(!list)return
- const backup={name:list[0],items:list.slice(1).map(i=>({key:tracks[i]?.key,track:netTrack(i)}))}
- if(!studioStore(privateStudioKey('deletedList'),backup))return notice('Не удалось создать копию. Плейлист сохранён.')
+ const backup={at:Date.now(),meta:listMetaOf(list[0]),name:list[0],items:list.slice(1).map(i=>({key:tracks[i]?.key,track:netTrack(i)}))}
+ if(!studioStore(privateStudioKey('trash'),[backup,...deletedLists()]))return notice('Не удалось создать копию. Плейлист сохранён.')
  state.lists.splice(page,1)
- if(save()===false){state.lists.splice(page,0,list);return}
+ if(state.listMeta)delete state.listMeta[list[0]]
+ if(save()===false){state.lists.splice(page,0,list);(state.listMeta??={})[list[0]]=backup.meta;studioStore(privateStudioKey('trash'),deletedLists().slice(1));return}
  go('home');notice('Вернуть плейлист можно в Студии')
 }
-function restoreDeletedList(){
- const backup=studioRead(privateStudioKey('deletedList'),null)
+function restoreDeletedList(at){
+ const backup=deletedLists().find(x=>x.at===at)
  if(!backup?.items)return
  const ids=backup.items.map(x=>x.key?tracks.findIndex(t=>t.key===x.key&&!t.removed):-1)
  backup.items.forEach((x,k)=>{if(ids[k]<0&&x.track)ids[k]=registerFriendTrack(x.track)})
  let name=backup.name,n=1
  while(state.lists.some(l=>l[0]===name))name=backup.name+' · '+(++n)
  state.lists.push([name,...ids.filter(i=>i>=0)])
- if(save()===false){state.lists.pop();return}
- studioStore(privateStudioKey('deletedList'),null);go(state.lists.length-1)
+ ;(state.listMeta??={})[name]=backup.meta||{}
+ if(save()===false){state.lists.pop();delete state.listMeta[name];return}
+ studioStore(privateStudioKey('trash'),deletedLists().filter(x=>x.at!==at));go(state.lists.length-1)
  if(ids.includes(-1))notice('Некоторые файлы больше недоступны')
+}
+
+// Only library references and preferences are archived, never device keys or login sessions.
+let archiveDb
+function openArchive(){
+ if(!archiveDb)archiveDb=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('esll-library',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('snapshots')
+  req.onerror=()=>reject(req.error);req.onsuccess=()=>resolve(req.result)
+ })
+ return archiveDb
+}
+async function archiveOp(owner,entry){
+ const db=await openArchive()
+ return new Promise((ok,fail)=>{
+  const tx=db.transaction('snapshots',entry?'readwrite':'readonly')
+  const store=tx.objectStore('snapshots')
+  const req=store.get(owner)
+  let result
+  req.onsuccess=()=>{
+   result=req.result||[]
+   if(entry){result=[entry,...result].slice(0,7);store.put(result,owner)}
+  }
+  tx.oncomplete=()=>ok(result)
+  tx.onabort=()=>fail(tx.error)
+ })
+}
+async function saveArchive(manual=false){
+ if((!isEsllIdReady()||!esllIdPulled||esllIdHydrating)&&!telegramOwner())return manual&&notice('Дождитесь синхронизации аккаунта')
+ const owner=privateStudioKey('library')
+ try{
+  const snapshot=buildCloudSnapshot()
+  if(!snapshot?.remote)return
+  await archiveOp(owner,{at:Date.now(),snapshot})
+  studioStore(owner+'.time',Date.now())
+  if(manual)archivePanel()
+ }catch{if(manual)notice('Хранилище недоступно')}
+}
+async function archivePanel(){
+ const owner=privateStudioKey('library')
+ try{
+  const entries=await archiveOp(owner)
+  if(owner!==privateStudioKey('library'))return
+  modal('Резервные копии','<p>Последние семь копий на этом устройстве. Восстановление объединяет сетевые треки и плейлисты с текущими. Аудиофайлы не копируются.</p><button class="cta" onclick="saveArchive(true)">Создать копию</button>'+entries.map(x=>'<button class="nav" onclick="restoreArchive('+x.at+')">'+new Date(x.at).toLocaleString('ru')+' · '+x.snapshot.lists.length+' пл.</button>').join(''))
+ }catch{notice('Хранилище недоступно')}
+}
+async function restoreArchive(at){
+ const owner=privateStudioKey('library')
+ try{
+  const entry=(await archiveOp(owner)).find(x=>x.at===at)
+  if(!entry||owner!==privateStudioKey('library')||(!isEsllIdReady()&&!telegramOwner()))return
+  const {remote,fav,lists,listMeta={},follows=[],albums=[]}=entry.snapshot
+  const ids=remote.map(t=>remember(t)),map=a=>a.map(i=>ids[i]).filter(i=>i>=0)
+  const before=state
+  state={...state,fav:[...new Set([...state.fav,...map(fav)])],lists:state.lists.map(l=>l.slice()),
+   listMeta:{...listMeta,...state.listMeta},follows:[...new Set([...(state.follows||[]),...follows])],
+   albums:[...new Map([...albums,...(state.albums||[])].map(a=>[a.name,a])).values()]}
+  for(const [name,...items] of lists){
+   const old=state.lists.find(l=>l[0]===name)
+   if(old)old.push(...map(items).filter(i=>!old.includes(i)))
+   else state.lists.push([name,...map(items)])
+  }
+  if(!save()){state=before;return}
+  go('home');notice('Медиатека восстановлена')
+ }catch{notice('Копия недоступна')}
 }

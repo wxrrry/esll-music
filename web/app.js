@@ -1,13 +1,13 @@
 const tracks=[]
 function readLibrary(){
  try{
-  const s=JSON.parse(localStorage.esll1||'null')
+  const s=JSON.parse(localStorage[libraryKey('esll1')]||'null')
   if(!s||typeof s!=='object'||Array.isArray(s))return null
   for(const field of ['fav','recent','remote','lists'])if(!Array.isArray(s[field]))s[field]=[]
   s.lists=s.lists.filter(Array.isArray)
   return s
  }catch{
-  try{localStorage.esllRecovery=localStorage.esll1}catch{}
+  try{localStorage.esllRecovery=localStorage[libraryKey('esll1')]}catch{}
   return null
  }
 }
@@ -29,7 +29,7 @@ function cycleRepeat(){
  saveResume(true);draw()
  notice(repeat==='one'?'Повтор трека':repeat==='all'?'Повтор очереди':'Повтор выключен')
 }
-function listMetaOf(name){return (state.listMeta&&state.listMeta[name])||{}}
+function listMetaOf(name){return state.listMeta&&Object.hasOwn(state.listMeta,name)?state.listMeta[name]||{}:{}}
 function playlistArt(name,firstTrackIdx){
  const meta=listMetaOf(name)
  if(meta.cover?.startsWith('data:image/'))return '<img class="art" alt="" src="'+esc(meta.cover)+'">'
@@ -103,11 +103,11 @@ function saveResume(force=false){
   anchor:mix&&typeof waveAnchor!=='undefined'&&tracks[waveAnchor]?.source?tracks[waveAnchor]:null,
   mix,shuffle,repeat,savedAt:now
  }
- try{localStorage.esllResume=JSON.stringify(data)}catch{}
+ try{localStorage[libraryKey('esllResume')]=JSON.stringify(data)}catch{}
 }
 function restoreResume(){
  try{
-  const data=JSON.parse(localStorage.esllResume||'null')
+  const data=JSON.parse(localStorage[libraryKey('esllResume')]||'null')
   if(!data)return
   shuffle=!!data.shuffle;repeat=data.repeat===true?'one':['off','all','one'].includes(data.repeat)?data.repeat:'off'
   if(data.track?.key){
@@ -187,7 +187,7 @@ function persistLibrary(){
  const remote=[],map=new Map()
  tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
- try{localStorage.esll1=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});return true}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
+ try{localStorage[libraryKey('esll1')]=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});return true}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
 }
 const save=()=>{
  if(!persistLibrary())return false
@@ -213,6 +213,7 @@ function library(){
    +(showFiles?'<button class="libTile wide" onclick="go(&quot;local&quot;)"><span class="libIcon">'+ic('folder')+'</span><span class="cut"><b>Мои файлы и офлайн</b><small>Сохранено · '+filesCount+'</small></span>'+ic('chevron-right','libArrow')+'</button>':'')
   +'</div>'
   +'<div class="libHead"><b>Плейлисты</b><span class="libCount">'+state.lists.length+'</span></div>'
+  +'<div class="chips"><button onclick="smartEditor()">Умный плейлист</button><button onclick="shelf()">Папки и подписки</button><button onclick="openTrash()">Корзина</button><button onclick="archivePanel()">Копии</button></div>'
   +listsHtml
   +'<div class="libActions">'
    +'<button class="cta" onclick="createList()">'+ic('plus')+'Создать плейлист</button>'
@@ -222,6 +223,7 @@ function library(){
 }
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
 function go(p){
+ if(p!==page)resetListView()
  if(page!==p&&!state.still&&typeof view.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches)view.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:210,easing:'ease-out'})
  if(p==='queue')return toggleQueueDrawer(true)
  if(queueDrawerOpen)toggleQueueDrawer(false)
@@ -297,6 +299,8 @@ function onRowDrop(e,target){
  const isPl=typeof page==='number'
  const arr=page==='queue'?queue:isPl?state.lists[page]:null
  if(!arr)return
+ if(isPl&&listMetaOf(arr[0]).rule)return
+ if(isPl)recordList(arr)
  const offsetIdx=isPl?1:0
  const fromPos=arr.indexOf(from,offsetIdx)
  const toPos=arr.indexOf(target,offsetIdx)
@@ -313,7 +317,33 @@ function rowSource(i){
 }
 function rows(ids){
  shown=ids
- return ids.map(i=>'<div data-track="'+i+'" class="row '+(id===i?'current':'')+'"'+' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"><button class="track" onclick="selectTrack('+i+')">'+art(i)+info(i)+'</button>'+rowSource(i)+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
+ if(ids.length>160){
+  requestAnimationFrame(refreshLongTracks)
+  return '<div id="longTracks" data-from="0">'+rowBatch(ids.slice(0,80))+'</div>'
+ }
+ return rowBatch(ids)
+}
+function refreshLongTracks(){
+ const root=document.getElementById('longTracks')
+ if(!root||!root.firstElementChild)return
+ const h=root.firstElementChild.getBoundingClientRect().height
+ if(!h)return
+ const delta=view.getBoundingClientRect().top-root.getBoundingClientRect().top
+ const from=Math.min(Math.max(0,shown.length-80),Math.max(0,Math.floor(delta/h)-20))
+ const to=Math.min(shown.length,from+Math.max(80,Math.ceil(view.clientHeight/h)+40))
+ root.style.paddingTop=from*h+'px'
+ root.style.paddingBottom=(shown.length-to)*h+'px'
+ if(+root.dataset.from===from&&root.childElementCount===to-from)return
+ root.dataset.from=from
+ root.innerHTML=rowBatch(shown.slice(from,to))
+ icons()
+}
+let scrollFrame=0
+view.addEventListener('scroll',()=>{
+ if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;refreshLongTracks()})
+},{passive:true})
+function rowBatch(ids){
+ return ids.map(i=>'<div data-track="'+i+'" class="row '+(id===i?'current':'')+(selectedRows.has(i)?' picked':'')+'"'+' draggable="true" ondragstart="onRowDragStart(event,'+i+')" ondragover="onRowDragOver(event)" ondragleave="onRowDragLeave(event)" ondrop="onRowDrop(event,'+i+')" ondragend="onRowDragEnd(event)"><button class="track" onclick="pickRow(event,'+i+')">'+art(i)+info(i)+'</button>'+rowSource(i)+versionButton(i)+orderTools(i)+heart(i)+dislikeBtn(i)+'<small>'+(tracks[i].d?time(tracks[i].d):'—')+'</small>'+btn('ellipsis','Управление треком','options('+i+')')+'</div>').join('')||'<p>Здесь пока нет треков.</p>'
 }
 const playerFooter=document.querySelector('footer')
 const playerHome=document.createComment('player')
@@ -371,16 +401,18 @@ else if(page==='wave')view.innerHTML='<div class="title"><h2>Моя волна</
 
 else{
 let list=state.lists[page],ids=list?list.slice(1):({all,fav:state.fav,recent:state.recent,local:all.filter(i=>!tracks[i].source&&!tracks[i].removed),queue,search:all.filter(i=>!tracks[i].removed&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(query.value.toLowerCase().trim()))})[page]
+if(list&&listMetaOf(list[0]).rule)ids=smartTracks(listMetaOf(list[0]).rule)
+ if(list||page==='fav')ids=filteredTracks(ids)
 const plMeta=list?listMetaOf(list[0]):null
-const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · '+(ids.length)+' треков</small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
-view.innerHTML=plHead+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':page==='queue'&&queue.length?'<div class="chips"><button onclick="shuffleQueue()">Перемешать</button><button onclick="saveQueueAsPlaylist()">Сохранить в плейлист</button><button onclick="clearQueue()">Очистить</button></div>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+(list&&!ids.length?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))}
+const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · <span id="listCount">'+(ids.length)+'</span></small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
+view.innerHTML=plHead+(list||page==='fav'?listBar(list):'')+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':page==='queue'&&queue.length?'<div class="chips"><button onclick="shuffleQueue()">Перемешать</button><button onclick="saveQueueAsPlaylist()">Сохранить в плейлист</button><button onclick="clearQueue()">Очистить</button></div>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+'<div id="trackResults">'+(list&&!ids.length&&!listTerm&&!plMeta.rule?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))+'</div>'}
 song.innerHTML=id<0?'<button onclick="findTracks()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)+dislikeBtn(id)+(typeof isTelegramApp==='function'&&isTelegramApp()?btn('send','Отправить в чат Telegram','sendTrackToTelegram('+id+')'):'')+btn('share-2','Поделиться треком','shareTrack('+id+')')
 const rm=repeatMode()
 buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
-function shiftCards(d){if(!waveIds.length)return;offset=(offset+d+waveIds.length)%waveIds.length;draw()}
+function shiftCards(d){const n=dailyGroups().length;if(!n)return;offset=(offset+d+n)%n;draw()}
 let mobileAudioUnlocked=false
 function unlockMobileAudio(){
  if(mobileAudioUnlocked||typeof audio==='undefined')return
@@ -411,7 +443,7 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  audio.pause();closeOnline()
  waitingWave=false
  queue=buildQueue(i,ids,retry||automatic)
- mix=w;id=i;lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
+ mix=w;id=i;if(!retry)lastCounted=-1;starting=!!tracks[i].source;loadedAudio=-1
  const track=tracks[i]
  if(typeof selectTrackSound==='function')selectTrackSound(track)
  const guest=typeof partyState!=='undefined'&&partyState&&!partyState.isHost&&partyState.track?.key===track.key
@@ -478,10 +510,10 @@ function step(d,automatic=false){
 function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();syncTelegramBackButton();icons()}
 function expand(){if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
 function createList(i=-1){modal('Новый плейлист','<form onsubmit="event.preventDefault();make(this.nick.value,'+i+')"><input name="nick" required pattern=".*\\S.*" autofocus placeholder="Название" maxlength="50"><button class="cta">Создать</button></form>')}
-function make(n,i){state.lists.push(i<0?[n]:[n,i]);save();go(state.lists.length-1)}
+function make(n,i){n=n.trim();if(!n||Object.hasOwn(Object.prototype,n)||state.lists.some(l=>l[0]===n))return notice('Выберите другое название');state.lists.push(i<0?[n]:[n,i]);save();go(state.lists.length-1)}
 function options(i){menuQueue=!results.hidden?[...resultIds]:[...shown];if(!menuQueue.includes(i))menuQueue=[i];modal('Трек',trackTools(i)+'<p>Добавить в плейлист</p>'+state.lists.map(([n,...ids],k)=>'<button class="nav" onclick="editList('+k+','+i+')">'+ic(ids.includes(i)?'minus-circle':'plus-circle')+esc(n)+'</button>').join('')+'<button class="nav" onclick="createList('+i+')">'+ic('plus')+'Новый плейлист</button><button class="nav" onclick="enqueue('+i+')">'+ic('list-plus')+'Играть следующим</button><button class="nav" onclick="enqueueLast('+i+')">'+ic('list-end')+'Добавить в конец очереди</button>')}
 function enqueue(i){if(typeof enqueueNext==='function')return enqueueNext(i);if(i!==id){queue=queue.filter(x=>x!==i);queue.splice(queue.indexOf(id)+1,0,i)}pop.close();go('queue')}
-function editList(k,i){let l=state.lists[k];if(l.includes(i))l.splice(l.indexOf(i),1);else l.push(i);save();pop.close();draw()}
+function editList(k,i){let l=state.lists[k];if(listMetaOf(l[0]).rule)return notice('Состав задаётся правилами');recordList(l);if(l.includes(i))l.splice(l.indexOf(i),1);else l.push(i);save();pop.close();draw()}
 files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
 query.onfocus=showFinder;query.onclick=showFinder;query.oninput=typeSearch;query.onkeydown=finderKey
 document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.classList.remove('open')})

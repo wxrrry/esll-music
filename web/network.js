@@ -19,7 +19,7 @@ async function channel(key,body){
 }
 async function emitEvent(key,kind,data={}){
  try{
-  await channel(key,{send:{kind,data,sender:clientKey,name:state.user,at:Date.now(),uid:deviceKey()}})
+  await channel(key,{send:{kind,data,sender:clientKey,name:key===jamChannel&&typeof memberLabel==='function'?memberLabel():state.user,at:Date.now(),uid:deviceKey()}})
   return true
  }catch(e){notice(e.message||'Ошибка отправки');return false}
 }
@@ -55,7 +55,7 @@ function qrImage(text){
  return '<div class="studioQR">'+qr.createSvgTag({cellSize:4,margin:16,scalable:true})+'</div>'
 }
 function networkTrackTools(i){
- return (netTrack(i)?'<button class="nav" onclick="pinTrack('+i+')">'+ic('bookmark')+'Закрепить в профиле</button>':'')+'<button class="nav" onclick="whyTrack('+i+')">'+ic('sparkles')+'Почему этот трек?</button>'+
+ return (typeof feedbackHtml==='function'?feedbackHtml(i):'')+(netTrack(i)?'<button class="nav" onclick="pinTrack('+i+')">'+ic('bookmark')+'Закрепить в профиле</button>':'')+'<button class="nav" onclick="whyTrack('+i+')">'+ic('sparkles')+'Почему этот трек?</button>'+
  '<button class="nav" onclick="sendToFriend('+i+')">'+ic('send')+'Отправить другу</button>'+
  (partyState?'<button class="nav" onclick="jamAdd('+i+')">'+ic('list-plus')+'В очередь Jam</button>':'')+
  (sharedList?'<button class="nav" onclick="listAdd('+i+')">'+ic('users')+'В совместный плейлист</button>':'')
@@ -81,23 +81,23 @@ function pairState(page=0){
   const k='track:'+t.key,s=state.trackPresets?.[k]
   if(s?.items[s.active])presets[k]=s.items[s.active]
  }
- return {current,items,presets,page,total:all.length,rev,sound:typeof soundSnapshot==='function'?soundSnapshot():null,playing:!!current&&isPlaying(),position:currentPosition(),volume:audio.volume,rate:audio.playbackRate}
+ return {device:deviceName(),current,items,presets,page,total:all.length,rev,sound:typeof soundSnapshot==='function'?soundSnapshot():null,playing:!!current&&isPlaying(),position:currentPosition(),volume:audio.volume,rate:audio.playbackRate}
 }
 function openConnect(){
  if(!connect){
-  modal('ESLL Connect',studioBack()+'<div class="deviceSetup"><h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, сетевой очереди и настройкам звука. Пару можно запомнить на доверенных устройствах. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
+  modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+deviceList()+'<h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, сетевой очереди и настройкам звука. Пару можно запомнить на доверенных устройствах. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
   return
  }
  const code=connect.key.slice(5)
  modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(connect.host?'<p>Источник · скопируйте ключ на второе устройство</p><button class="secretKey" onclick="navigator.clipboard.writeText(this.textContent).then(()=>notice(&quot;Ключ скопирован&quot;))">'+code+'</button>'+qrImage(code):'<div id="remoteNow"></div><p id="remoteClock"></p><div class="remoteKeys">'+btn('skip-back','Предыдущий','remoteCommand(&quot;prev&quot;)')+btn('play','Пауза или воспроизведение','remoteCommand(&quot;toggle&quot;)')+btn('skip-forward','Далее','remoteCommand(&quot;next&quot;)')+'</div><label>Громкость<input type="range" min="0" max="100" value="70" id="pairVolume" onchange="remoteCommand(&quot;volume&quot;,+this.value)"></label><label>Позиция<input type="range" id="pairSeek" min="0" max="1000" onchange="remoteCommand(&quot;seek&quot;,+this.value)"></label><label>Скорость <output id="pairRateLabel"></output><input type="range" min="0.8" max="2" step="0.05" id="pairRate" onchange="remoteCommand(&quot;speed&quot;,+this.value)"></label><button class="deviceAction" onclick="takePlayback()">Перенести сюда</button><button class="nav" onclick="copyPairSound()">Применить звук источника</button><div id="pairQueue"></div>')+
- '<p id="pairStatus">Ожидаем подключения…</p><button class="nav" onclick="rememberPair()">'+(connect.saved?'Забыть пару':'Запомнить пару здесь')+'</button><button class="deviceAction disconnect" onclick="endConnect()">Отключить</button></div>','connect')
+ '<p id="pairStatus">Ожидаем подключения…</p>'+deviceList()+'<button class="nav" onclick="rememberPair()">'+(connect.saved?'Забыть пару':'Запомнить пару здесь')+'</button><button class="deviceAction disconnect" onclick="endConnect()">Отключить</button></div>','connect')
  renderPair()
 }
 function rememberPair(){
  if(!connect)return
  try{
-  if(connect.saved)localStorage.removeItem('esllPair')
-  else localStorage.setItem('esllPair',JSON.stringify({key:connect.key.slice(5),host:connect.host}))
+  if(connect.saved){localStorage.removeItem(libraryKey('esllPair'));localStorage[libraryKey('esllDevices')]=JSON.stringify(savedDevices().filter(x=>'pair-'+x.key!==connect.key))}
+  else rememberDevice()
   connect.saved=!connect.saved
   openConnect()
   if(connect.saved)notice('Для автоподключения запомните пару на обоих устройствах')
@@ -105,7 +105,7 @@ function rememberPair(){
 }
 function endConnect(unload=false){
  if(!unload&&connect){
-  if(connect.saved)try{localStorage.removeItem('esllPair')}catch{}
+  if(connect.saved)try{revokeDevice(connect.key)}catch{}
   if(connect.peer)emitEvent(connect.key,'bye')
  }
  handOff=null
@@ -118,7 +118,7 @@ function beginConnect(code,restoreHost=false,saved=false){
  const key='pair-'+(code?.trim()||deviceKey())
  connect={host:!code||restoreHost,key,since:Date.now(),peer:'',snapshot:null,last:0,saved,page:0,lastSeen:Date.now()}
  watchChannel(key,receivePair,900)
- if(!connect.host)emitEvent(key,'hello')
+ if(!connect.host)emitEvent(key,'hello',{device:deviceName()})
  connect.timer=setInterval(pairTick,5000)
  if(!saved)openConnect()
 }
@@ -127,7 +127,7 @@ function pairTick(){
  if(!c)return
  if(c.peer&&Date.now()-c.lastSeen>45000){healthEvent('pair');c.peer='';c.snapshot=null}
  if(c.host&&c.peer&&Date.now()-c.last>14000)broadcastPair()
- if(!c.host&&(!c.peer||Date.now()-c.lastSeen>18000)&&Date.now()-(c.hello||0)>5000){c.hello=Date.now();emitEvent(c.key,'hello')}
+ if(!c.host&&(!c.peer||Date.now()-c.lastSeen>18000)&&Date.now()-(c.hello||0)>5000){c.hello=Date.now();emitEvent(c.key,'hello',{device:deviceName()})}
  if(!c.host&&c.peer&&Date.now()-(c.ping||0)>15000){c.ping=Date.now();emitEvent(c.key,'ping')}
  renderPair()
 }
@@ -143,7 +143,7 @@ function renderPair(){
  const status=document.getElementById('pairStatus')
  if(!status||!connect)return
  const c=connect,s=c.snapshot
- status.textContent=readers.get(c.key)?.online===false?'Переподключение…':c.peer?'Подключено':'Ожидаем подключения…'
+ status.textContent=readers.get(c.key)?.online===false?'Переподключение…':c.peer?'Подключено · '+(c.label||'Устройство'):'Ожидаем подключения…'
  if(!s||c.host)return
  document.getElementById('remoteNow').textContent=s.current?s.current.artist+' — '+s.current.name:'Выберите сетевой трек на источнике'
  const panel=document.getElementById('pairQueue')
@@ -175,8 +175,9 @@ function receivePair(e){
  if(!c||e.sender===clientKey||e.at<c.since-15000||Date.now()-e.at>90000||c.peer&&c.peer!==e.sender)return
  if(e.at>Date.now()+15000)return
  if(e.at<c.since&&c.saved&&!c.peer)return
+ if(['hello','snapshot'].includes(e.kind)&&typeof d?.device==='string')c.label=d.device.slice(0,45)
  c.lastSeen=Date.now()
- if(c.peer&&e.kind==='bye'){if(c.saved)try{localStorage.removeItem('esllPair')}catch{};endConnect(true);notice('Устройство отключилось');return}
+ if(c.peer&&e.kind==='bye'){if(c.saved)try{revokeDevice(c.key)}catch{};endConnect(true);notice('Устройство отключилось');return}
  if(c.host&&e.kind==='ping')return
  if(!c.host&&e.kind==='taken'&&c.peer&&d.key===c.taking){
   c.taking=null;changeSource(true);return
@@ -273,7 +274,7 @@ async function takePlayback(){
 function changeSource(host){
  if(!connect)return
  connect.host=host;connect.snapshot=null;connect.page=0
- if(connect.saved)try{localStorage.setItem('esllPair',JSON.stringify({key:connect.key.slice(5),host}))}catch{}
+ if(connect.saved)try{rememberDevice()}catch{}
  if(host){
   broadcastPair()
  }
@@ -309,7 +310,7 @@ function friendExtras(f){
  const common=[...mine].filter(a=>theirs.has(a)).length
  const match=mine.size&&theirs.size?Math.round(200*common/(mine.size+theirs.size))+'% совпадения по любимым артистам':'Для сравнения нужны любимые артисты'
  const active=Number(f.onlineUntil)>Date.now()
- return '<div class="compat"><span>'+(active?'● В сети':'Статус скрыт или не в сети')+'</span><b>'+match+'</b><button onclick="friendBlend()">Blend</button><button onclick="socialHub()">Сообщения</button></div>'
+ return '<div class="compat"><span>'+(active?'● В сети':'Статус скрыт или не в сети')+'</span><b>'+match+'</b><button onclick="friendBlend()">Blend</button><button onclick="sendJamInvite()">Пригласить в Jam</button><button onclick="socialHub()">Сообщения</button></div>'
 }
 function linkedFriends(){return (accountData?.links||[]).filter(f=>f.accepted&&/^[a-f0-9]{12}$/i.test(f.code))}
 async function sendToFriend(i){
@@ -343,8 +344,9 @@ async function loadSocial(){
    const f=friends.find(x=>x.code===e.data.from)
    if(!f||Date.now()-e.at>43200000)return
    const item=safeTrack(e.data.item)
-   if(!item&&!/^list-[a-f0-9]{32}$/.test(e.data.list))return
-   inbox.unshift({item,list:e.data.list,name:f.name})
+   const room=/^[A-Z0-9]{6}$/.test(e.data.room)?e.data.room:''
+   if(!item&&!room&&!/^list-[a-f0-9]{32}$/.test(e.data.list))return
+   inbox.unshift({item,room,list:e.data.list,name:f.name})
    renderMail()
   },4000)
   pop.addEventListener('close',()=>cancelRead(key),{once:true})
@@ -367,11 +369,12 @@ async function loadSocial(){
 function renderMail(){
  const el=document.getElementById('mailItems')
  if(!el)return
- el.innerHTML=inbox.map((m,k)=>'<button class="nav" onclick="openMail('+k+')">'+esc(m.name)+' · '+(m.item?esc(m.item.artist+' — '+m.item.name):'Совместный плейлист')+'</button>').join('')||'<p>Новых сообщений пока нет</p>'
+ el.innerHTML=inbox.map((m,k)=>'<button class="nav" onclick="openMail('+k+')">'+esc(m.name)+' · '+(m.room?'Войти в Jam · '+m.room:m.item?esc(m.item.artist+' — '+m.item.name):'Совместный плейлист')+'</button>').join('')||'<p>Новых сообщений пока нет</p>'
 }
 function openMail(k){
  const m=inbox[k]
  if(!m)return
+ if(m.room){if(partyState)return notice('Сначала выйдите из текущей комнаты');return joinParty(m.room)}
  if(m.item)options(registerFriendTrack(m.item))
  else joinShared(m.list)
 }
@@ -384,7 +387,7 @@ function collabSetup(index){
 }
 async function newShared(index){
  const key='list-'+deviceKey(),[name,...ids]=state.lists[index]||['Вместе']
- const items=ids.map(netTrack).filter(Boolean)
+ const items=(index>=0&&listMetaOf(name).rule?smartTracks(listMetaOf(name).rule):ids).map(netTrack).filter(Boolean)
  if(items.length>30)return notice('Для первого обмена выберите плейлист до 30 сетевых треков')
  if(await emitEvent(key,'create',{name,items}))joinShared(key)
 }
@@ -459,11 +462,13 @@ function jamReaction(text){
  emoji.className='jamSpark';emoji.textContent=text;emoji.setAttribute('aria-hidden','true')
  surface.append(emoji);setTimeout(()=>emoji.remove(),1600)
 }
+let jamHistory=[],jamDj='',jamChoices=new Map(),jamReady=new Map()
 function watchJam(){
  const key=partyState?'jam-'+partyState.code:null
- if(!partyState?.isHost)jamControlSince=0
+ if(!partyState?.isHost){jamControlSince=0;jamDj=''}
  if(key===jamChannel)return
  if(jamChannel)cancelRead(jamChannel)
+ jamHistory=[];jamDj='';jamChoices.clear();jamReady.clear()
  jamControlSince=0;lastJamCommand=0;jamChannel=key;jamEvents=[];jamVotes.clear();jamQueue=[];jamSearchResults=[];jamSearchError='';jamSince=Date.now()-4000
  if(key)watchChannel(key,onJamEvent,1050)
 }
@@ -471,8 +476,20 @@ function onJamEvent(e){
  if(!partyState||Date.now()-e.at>7200000||e.at>Date.now()+60000)return
  const d=e.data,name=String(e.name||'Участник').slice(0,32)
  const current=partyState.track?.key||tracks[id]?.key
+ if(e.kind==='ready'&&d.key===current&&partyState.members?.includes(name)&&Date.now()-e.at<8000){jamReady.set(name,d.key);return}
+ if(e.kind==='choose'&&e.at>=jamSince&&partyState.members?.includes(name)&&jamQueue.some(x=>x.item.key===d.key)){
+  jamChoices.set(name,d.key)
+  const votes=k=>[...jamChoices.values()].filter(key=>key===k).length
+  jamQueue.sort((a,b)=>votes(b.item.key)-votes(a.item.key))
+  if(partyState.isHost){
+   const next=jamQueue.map(x=>registerFriendTrack(x.item)).filter(i=>i>=0&&i!==id)
+   queue=queue.filter(n=>!next.includes(n))
+   queue.splice(queue.indexOf(id)+1,0,...next);syncQueueState()
+  }
+  renderJamPanel();return
+ }
  if(e.kind==='control'){
-  if(!partyState.isHost||!partyState.members?.includes(name)||!jamControlSince||e.at<jamControlSince||Date.now()-e.at>5000||e.at>Date.now()+500||e.at-lastJamCommand<900||d.key!==current||!current)return
+  if(!partyState.isHost||!partyState.members?.includes(name)||(!jamControlSince&&name!==jamDj)||e.at<jamControlSince||Date.now()-e.at>5000||e.at>Date.now()+500||e.at-lastJamCommand<900||d.key!==current||!current)return
   lastJamCommand=e.at
   if(d.action==='toggle')toggle()
   else if(d.action==='next')step(1)
@@ -499,6 +516,7 @@ function onJamEvent(e){
   }
  }else if(e.kind==='played'){
   jamQueue=jamQueue.filter(x=>x.item.key!==d.key)
+  for(const [member,v] of jamChoices)if(v===d.key)jamChoices.delete(member)
  }else if(e.kind==='vote'&&d.key===current&&e.at>=jamSince&&d.round===partyState.seekId){
   jamVotes.add(e.sender)
   if(partyState.isHost&&jamVotes.size>Math.max(partyState.size||1,partyState.members?.length||1)/2){
@@ -512,7 +530,7 @@ function renderJamPanel(){
  if(!box||!partyState)return
  const qHtml=jamQueue.length
   ?'<div class="jamQueueHead"><b>Общая очередь Jam</b><small>'+jamQueue.length+'</small></div>'+
-   jamQueue.map(({item,name})=>'<div class="topEntry jamQueueItem">'+ic('music')+'<div class="cut"><b>'+esc(item.name)+'</b><small>'+esc(item.artist||'')+(item.artist?' · ':'')+'от '+esc(name)+'</small></div>'+(partyState.isHost?'<button class="jamRemoveBtn" type="button" title="Убрать из очереди Jam" data-key="'+esc(item.key)+'" onclick="jamRemove(this.dataset.key)">×</button>':'')+'</div>').join('')
+   jamQueue.map(({item,name})=>'<div class="topEntry jamQueueItem"><button title="Голос за следующий трек" data-key="'+esc(item.key)+'" onclick="emitEvent(jamChannel,&quot;choose&quot;,{key:this.dataset.key})">'+esc(name.slice(0,1))+' ↑ '+[...jamChoices.values()].filter(k=>k===item.key).length+'</button>'+'<div class="cut"><b>'+esc(item.name)+'</b><small>'+esc(item.artist||'')+(item.artist?' · ':'')+'от '+esc(name)+'</small></div>'+(partyState.isHost?'<button class="jamRemoveBtn" type="button" title="Убрать из очереди Jam" data-key="'+esc(item.key)+'" onclick="jamRemove(this.dataset.key)">×</button>':'')+'</div>').join('')
   :'<div class="jamQueueHead"><b>Общая очередь Jam</b><small>0</small></div><small class="jamQueueEmpty">Очередь пуста — найдите трек ниже или добавьте из меню трека.</small>'
  box.innerHTML='<small>За пропуск · '+jamVotes.size+' / '+(Math.floor((partyState.size||1)/2)+1)+'</small>'+qHtml+
  '<div class="jamChat">'+jamEvents.map(e=>'<p><b>'+esc(e.name)+'</b> '+esc(e.text)+'</p>').join('')+'</div>'
@@ -594,7 +612,8 @@ function jamPanel(){
  const canAddCurrent=!!netTrack(id)
  const controls=partyState.isHost?'<button class="deviceAction" onclick="allowJamControl()">'+(jamControlSince?'Отключить управление для гостей':'Разрешить гостям паузу и переключение')+'</button>':
  '<details><summary>Управление с разрешения ведущего</summary><div class="chips">'+[['prev','Назад'],['toggle','Пауза / играть'],['next','Далее']].map(([op,title])=>'<button data-op="'+op+'" onclick="emitEvent(jamChannel,&quot;control&quot;,{action:this.dataset.op,key:partyState.track?.key})">'+title+'</button>').join('')+'</div></details>'
- return '<small id="jamTiming">'+jamTimingLabel()+'</small>'+controls+'<div class="chips"><button onclick="showJamQR()">QR-код</button><button onclick="emitEvent(jamChannel,&quot;vote&quot;,{key:partyState.track?.key||tracks[id]?.key,round:partyState.seekId})">Пропустить</button>'+
+ const roles=partyState.isHost?'<label>Диджей <select class="jamRoles" onchange="jamDj=this.value"><option value="">Только ведущий</option>'+members.filter(m=>m!==partyState.host).map(m=>'<option value="'+esc(m)+'" '+(m===jamDj?'selected':'')+'>'+esc(m)+'</option>').join('')+'</select></label>':''
+ return roles+'<div class="chips"><button onclick="jamReplay()">История Jam</button>'+(partyState.isHost?'<button onclick="jamStation()">Общая Волна</button>':'')+'</div><small id="jamTiming">'+jamTimingLabel()+'</small>'+controls+'<div class="chips"><button onclick="showJamQR()">QR-код</button><button onclick="emitEvent(jamChannel,&quot;vote&quot;,{key:partyState.track?.key||tracks[id]?.key,round:partyState.seekId})">Пропустить</button>'+
  (canAddCurrent?'<button onclick="jamAddCurrent()">+ Текущий трек</button>':'')+
  ['🔥','❤️','👏'].map(v=>'<button onclick="emitEvent(jamChannel,&quot;reaction&quot;,{text:this.textContent})">'+v+'</button>').join('')+'</div>'+
  '<div id="jamActivity"></div>'+
@@ -612,11 +631,14 @@ async function transferJam(name){
  await syncPartyHost(name)
  if(partyState&&!partyState.isHost){startPartyLoop();openParty();notice('Управление передано')}
 }
-function installNetwork(){
+function restoreDevice(){
+ if(connect)return
  try{
-  const saved=JSON.parse(localStorage.esllPair||'null')
+  const saved=JSON.parse(localStorage[libraryKey('esllPair')]||'null')
   if(saved&&/^[a-f0-9]{32}$/.test(saved.key))beginConnect(saved.key,!!saved.host,true)
  }catch{}
+}
+function installNetwork(){
  setInterval(()=>{
   watchJam()
   const timing=document.getElementById('jamTiming')
@@ -624,10 +646,15 @@ function installNetwork(){
   updateMembers()
   if(partyState){
    const key=tracks[id]?.key
+   const current=partyState.track?.key===key?netTrack(id):safeTrack(partyState.track)
+   if(current&&partyState.playing&&jamHistory.at(-1)?.key!==current.key){jamHistory.push(current);jamHistory=jamHistory.slice(-150)}
    const round=key+':'+partyState.seekId
    if(lastVoteKey!==round){
     lastVoteKey=round;jamVotes.clear()
-    if(partyState.isHost&&jamQueue.some(x=>x.item.key===key))emitEvent(jamChannel,'played',{key})
+    if(partyState.isHost&&jamQueue.some(x=>x.item.key===key)){
+     jamQueue=jamQueue.filter(x=>x.item.key!==key)
+     emitEvent(jamChannel,'played',{key})
+    }
     renderJamPanel()
    }
   }
@@ -638,4 +665,57 @@ function installNetwork(){
   if(state.onlineStatus&&!document.hidden&&Date.now()-lastCardPublishAt>115000&&accountData?.profile)publishMyProfileCard()
  },1000)
  window.addEventListener('pagehide',()=>{for(const key of readers.keys())cancelRead(key);endConnect(true)})
+}
+
+async function sendJamInvite(){
+ const to=activeFriend?.code,from=accountData?.profile?.code
+ if(!from||!linkedFriends().some(f=>f.code===to))return
+ if(!partyState)await createParty()
+ if(partyState&&await emitEvent('mail-'+to.toLowerCase(),'room',{from,room:partyState.code}))notice('Приглашение отправлено')
+}
+function jamReplay(){
+ showCollection('Jam · '+partyState.code,friendTrackIds(jamHistory),'История текущей комнаты. Повторы объединены.')
+}
+function jamStation(){
+ if(!partyState?.isHost)return
+ const seeds=friendTrackIds([...jamQueue.map(x=>x.item),...jamHistory.slice(-10).reverse()])
+ if(seeds.length){pop.close();station(seeds)}
+ else notice('Сначала предложите песни в общую очередь')
+}
+function deviceName(){
+ if(typeof navigator==='undefined')return 'Плеер'
+ return (typeof isTelegramApp==='function'&&isTelegramApp()?'Telegram · ':'')+(/Android/.test(navigator.userAgent)?'Android':/iPhone|iPad/.test(navigator.userAgent)?'iOS':/Windows/.test(navigator.userAgent)?'Windows':'Браузер')
+}
+function savedDevices(){
+ try{return JSON.parse(localStorage[libraryKey('esllDevices')]||'[]').filter(x=>/^[a-f0-9]{32}$/.test(x.key))}catch{return []}
+}
+function deviceList(){
+ const entries=savedDevices()
+ return entries.length?'<h3>Доверенные устройства</h3>'+entries.map((x,k)=>'<div class="chips"><button onclick="selectDevice('+k+')">'+esc(x.label)+' · '+(x.host?'Источник':'Пульт')+'</button><button onclick="forgetDevice('+k+')">Забыть</button></div>').join(''):''
+}
+function selectDevice(k){
+ const d=savedDevices()[k]
+ if(!d)return
+ endConnect(true)
+ localStorage[libraryKey('esllPair')]=JSON.stringify(d)
+ beginConnect(d.key,d.host,true);openConnect()
+}
+function revokeDevice(key){
+ localStorage.removeItem(libraryKey('esllPair'))
+ localStorage[libraryKey('esllDevices')]=JSON.stringify(savedDevices().filter(x=>'pair-'+x.key!==key))
+}
+function forgetDevice(k){
+ const devices=savedDevices(),d=devices[k]
+ if(!d)return
+ if(connect?.key==='pair-'+d.key)endConnect()
+ else emitEvent('pair-'+d.key,'bye')
+ if(JSON.parse(localStorage[libraryKey('esllPair')]||'null')?.key===d.key)localStorage.removeItem(libraryKey('esllPair'))
+ localStorage[libraryKey('esllDevices')]=JSON.stringify(devices.filter(v=>v.key!==d.key))
+ openConnect()
+}
+function rememberDevice(){
+ const key=connect.key.slice(5)
+ const entry={key,host:connect.host,label:connect.label||'Устройство '+(savedDevices().length+1)}
+ localStorage[libraryKey('esllDevices')]=JSON.stringify([entry,...savedDevices().filter(x=>x.key!==key)].slice(0,12))
+ localStorage[libraryKey('esllPair')]=JSON.stringify(entry)
 }

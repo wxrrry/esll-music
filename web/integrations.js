@@ -158,7 +158,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'3.0.0'
+ const ver=updateInfo?.current||'3.1.0'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
@@ -173,7 +173,7 @@ function updateSettings(){
     :settingRow('Фоновое воспроизведение','Установите ESLL // MUSIC на экран «Домой» для отдельного запуска и фоновой работы.','<button class="cta" onclick="openExternalPlayer()">Установить на экран</button>')
  ):''
  const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
- return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)
+ return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)+(typeof desktopMode!=='undefined'&&desktopMode?settingRow('Предыдущая версия','Посмотреть доступный стабильный выпуск для Windows','<button onclick="previewRollback()">Откат</button>'):'')
 }
 
 async function diagnose(){
@@ -224,4 +224,23 @@ function openHealth(){
  const list=studioRead('health',[])
  const history=Array.isArray(list)?list.map(e=>'<p>'+esc(new Date(e.at).toLocaleString('ru'))+' · '+esc(e.label)+'</p>').join(''):''
  modal('Диагностика','<div class="chips"><button onclick="diagnose();pop.close()">Проверить сервисы</button><button onclick="studioStore(&quot;health&quot;,[]);openHealth()">Очистить журнал</button></div>'+(history||'<p>Сбоев пока нет.</p>'))
+}
+
+async function previewRollback(){
+ try{
+  const {version}=await (await fetch('/api/update/previous',{cache:'no-store'})).json()
+  if(!/^\d+\.\d+\.\d+$/.test(version))return notice('Предыдущий проверенный выпуск недоступен')
+  modal('Вернуться к версии '+esc(version)+'?','<p>Приложение закроется для установки. Некоторые настройки и плейлисты могут не поддерживаться старой версией. Перед откатом сохраните медиатеку.</p><div class="chips"><button onclick="archivePanel()">Резервные копии</button><button onclick="pop.close()">Отмена</button><button data-version="'+esc(version)+'" onclick="runRollback(this)">Установить '+esc(version)+'</button></div>')
+ }catch{notice('Не удалось проверить предыдущую версию')}
+}
+async function runRollback(button){
+ if(updateBusy)return
+ updateBusy=true;button.disabled=true
+ try{
+  const r=await fetch('/api/update/install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({version:button.dataset.version,rollback:true})})
+  const result=await r.json()
+  if(!result.started)throw Error()
+  notice('Запускаем установщик…')
+ }catch{notice('Не удалось подтвердить или установить предыдущую версию')}
+ finally{button.disabled=false;updateBusy=false}
 }

@@ -2,7 +2,7 @@ import {presence,consumePendingJoin} from './presence.mjs'
 import {exchangeChannel,desktopAccount,friendStore,publishProfileCard,fetchProfileCard} from './friends.mjs'
 import {account} from './social.mjs'
 import {openDB} from './db.mjs'
-import {checkUpdate,downloadAndInstall} from './update.mjs'
+import {checkUpdate,downloadAndInstall,rollbackCandidate} from './update.mjs'
 import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
@@ -112,10 +112,13 @@ createServer(async(req,res)=>{
    }else result=Response.json(readAutostart())
   }else if(url.pathname==='/api/update'){
    result=Response.json(await checkUpdate(url.searchParams.get('force')==='1'))
+  }else if(url.pathname==='/api/update/previous'){
+   const release=await rollbackCandidate()
+   result=Response.json({version:release?.latest||''})
   }else if(url.pathname==='/api/update/install'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    const payload=await readJson(req,2000)
-   result=Response.json(await downloadAndInstall(payload.version))
+   result=Response.json(await downloadAndInstall(payload.version,payload.rollback===true))
   }else if(url.pathname==='/api/party/open'){
    if(req.method!=='POST'){res.writeHead(405);return res.end()}
    const {code}=await readJson(req,200)

@@ -142,11 +142,14 @@ if(typeof window!=='undefined'&&window.addEventListener){
 }
 function orderTools(i){
  if(page!=='queue'&&typeof page!=='number')return ''
+ if(typeof page==='number'&&(listTerm||listSort||listMetaOf(state.lists[page][0]).rule))return ''
  const arr=page==='queue'?queue:state.lists[page].slice(1),k=arr.indexOf(i)
  return '<div class="order">'+(k>0?btn('chevron-up','Выше','moveTrack('+i+',-1)'):'')+(k<arr.length-1?btn('chevron-down','Ниже','moveTrack('+i+',1)'):'')+(page==='queue'&&i!==id?btn('x','Убрать из очереди','moveTrack('+i+',0)'):'')+'</div>'
 }
 function moveTrack(i,dir){
  const arr=page==='queue'?queue:state.lists[page],k=arr.indexOf(i)
+ if(k<0||dir&&(k+dir<(page==='queue'?0:1)||k+dir>=arr.length))return
+ if(typeof page==='number')recordList(arr)
  if(!dir)arr.splice(k,1)
  else [arr[k],arr[k+dir]]=[arr[k+dir],arr[k]]
  save();draw()
@@ -392,15 +395,16 @@ function savePlaylistMeta(form){
  const name=form.nick.value.trim()||oldName
  const desc=form.desc.value.trim()
  state.listMeta??={}
+ if(Object.hasOwn(Object.prototype,name)||name!==oldName&&state.lists.some(l=>l[0]===name))return notice('Название уже занято')
+ const meta=listMetaOf(oldName)
  if(name!==oldName)delete state.listMeta[oldName]
- if(desc||newPlCover)state.listMeta[name]={desc,cover:newPlCover}
- else delete state.listMeta[name]
+ state.listMeta[name]={...meta,desc,cover:newPlCover}
  state.lists[page][0]=name
  save();pop.close();draw()
 }
 function removeList(){modal('Удалить плейлист?','<p>'+esc(state.lists[page][0])+'</p><div class="actions"><button onclick="pop.close()">Отмена</button><button class="cta" onclick="trashList()">Удалить</button></div>')}
 function exportList(){
- const [title,...ids]=state.lists[page]
+ const [title,...manual]=state.lists[page],ids=listMetaOf(title).rule?smartTracks(listMetaOf(title).rule):manual
  const text=ids.map(i=>tracks[i].artist+' — '+tracks[i].name+(resolved(i)?' '+original(resolved(i)):'')).join('\n')
  const a=document.createElement('a');a.download=title+'.txt';a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
@@ -446,6 +450,7 @@ function renderAlbum(){
   +(a.artist?'<button style="color:#d6d4de;font-size:15px;padding:0;margin-top:4px" onclick="openArtistCard({name:albumData.artist,source:&quot;dz&quot;})">'+esc(a.artist)+'</button>':'')
   +'<div class="actions" style="margin-top:14px">'
   +(albumTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(albumTracks)">'+ic('radio')+'Волна по альбому</button><button class="glass artistRadioBtn" onclick="saveAlbumAsPlaylist()">'+ic('list-plus')+'В плейлисты</button><button class="glass artistRadioBtn" onclick="pinAlbum()">Закрепить в профиле</button>':'')
+  +(albumTracks.length?'<button class="glass" onclick="toggleAlbum()">'+(state.albums?.some(x=>x.name===a.artist+' — '+a.title)?'Убрать из любимых':'В любимые альбомы')+'</button>':'')
   +(a.url?'<a class="nav artistSpLink" target="_blank" rel="noopener noreferrer" href="'+esc(a.url)+'">'+(a.source==='dz'?'Deezer':'Apple Music')+' ↗</a>':'')
   +'</div></div></div></div>'
  view.innerHTML=hero+'<div class="title"><h2>Треки <em>альбома</em></h2></div>'+(albumStatus?'<p style="color:var(--sub)">'+esc(albumStatus)+'</p>':'')+rows(albumTracks)
@@ -514,6 +519,7 @@ function renderArtist(){
   +'<div class="artistMeta">'
   +'<span class="artistBadge">'+(p.source==='sp'?'SPOTIFY ARTIST':'ИСПОЛНИТЕЛЬ')+'</span>'
   +'<h1>'+esc(p.name||artistName)+'</h1>'
+  +'<button class="glass" onclick="toggleFollow()">'+(state.follows?.includes(p.name||artistName)?'Отписаться':'Подписаться')+'</button>'
   +(fansLabel?'<small>'+esc(fansLabel)+'</small>':'')
   +'<div class="actions">'
   +(artistTracks.length?'<button class="cta" onclick="selectTrack(shown[0])">'+ic('play')+'Слушать</button><button class="glass artistRadioBtn" onclick="station(artistTracks)">'+ic('radio')+'Волна по артисту</button>':'')
@@ -629,13 +635,14 @@ function renderWords(){
  const ver=resolved(id)
  const audioSource=activeFile?.ytDirect?'YouTube':activeFile?.offline?'Офлайн':activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
  const empty=!lines.length&&(!wordsHtml.includes('class="lyrics"')||/Текст не найден|Инструментальная композиция/.test(wordsHtml))
- const stamp=wordJob+'-'+id+'-'+(empty?'empty':lines.length?'synced':'plain')
+ const visual=state.playerView||'lyrics'
+ const stamp=wordJob+'-'+visual+'-'+id+'-'+(empty?'empty':lines.length?'synced':'plain')
  let stage=view.querySelector('.listening')
  // Keep scroll position, artwork animation and focused controls across pause/like redraws.
  if(stage?.dataset.stamp!==stamp){
   view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
-   '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('languages','Показать или скрыть перевод','lyricLanguage()')+btn('settings','Вид текста','textSettings()')+'</div>'+lyricToolbar()+'</div>'+
-   '<div class="listening '+(empty?'instrumental':'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+trackArt(t,id,true)+
+   '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('languages','Показать или скрыть перевод','lyricLanguage()')+btn('settings','Вид текста','textSettings()')+btn('monitor','Режим плеера','choosePlayerView()')+'</div>'+lyricToolbar()+'</div>'+
+   '<div class="listening '+(empty||['cover','cinema'].includes(visual)?'instrumental ':'')+(['cover','cinema','karaoke'].includes(visual)?'screen-'+visual:'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+trackArt(t,id,true)+
    '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
   stage=view.querySelector('.listening')
   stage.querySelector('.trackDeck').append(playerFooter)
@@ -739,7 +746,7 @@ function encodeListCopy(name,items){
  return '#playlist='+btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
 }
 function shareListCopy(){
- const [name,...ids]=state.lists[page]
+ const [name,...saved]=state.lists[page],ids=listMetaOf(name).rule?smartTracks(listMetaOf(name).rule):saved
  const items=ids.map(netTrack).map(safeTrack).filter(Boolean)
  if(!items.length||items.length>30)return notice('Выберите плейлист с 1–30 сетевыми треками')
  const token=encodeListCopy(name,items)
@@ -761,4 +768,134 @@ function openListCopy(value){
   if(items.some(t=>!t))throw Error()
   showCollection(list[0].trim().slice(0,50)||'Плейлист',friendTrackIds(items),'Копия плейлиста. Ваши изменения останутся у вас.')
  }catch{notice('Не удалось прочитать копию плейлиста')}
+}
+
+let listTerm='',listSort='',lastPick=-1,selectedRows=new Set()
+function resetListView(){listTerm='';listSort='';lastPick=-1;selectedRows.clear()}
+function filteredTracks(ids){
+ const words=listTerm.toLowerCase().trim().split(/\s+/)
+ const out=ids.filter(i=>tracks[i]&&!tracks[i].removed&&words.every(w=>(tracks[i].artist+' '+tracks[i].name).toLowerCase().includes(w)))
+ if(listSort==='artist'||listSort==='name')out.sort((a,b)=>String(tracks[a][listSort]).localeCompare(String(tracks[b][listSort]),'ru'))
+ if(listSort==='reverse')out.reverse()
+ return out
+}
+function listBar(list){
+ const meta=list?listMetaOf(list[0]):{}
+ return '<div class="chips libFilters"><input id="insideSearch" placeholder="Поиск в списке" aria-label="Поиск в списке" value="'+esc(listTerm)+'" oninput="filterList(this)"><select aria-label="Сортировка" onchange="listSort=this.value;draw()">'+[['','По умолчанию'],['reverse','Обратный порядок'],['artist','Исполнитель'],['name','Название']].map(([k,t])=>'<option value="'+k+'" '+(listSort===k?'selected':'')+'>'+t+'</option>').join('')+'</select><button onclick="batchActions()">Выбрать · '+selectedRows.size+'</button>'+(list?'<button onclick="organizeList()">Папка и история</button>'+(meta.rule?'<button onclick="smartEditor(page)">Правила</button>':''):'')+'</div>'
+}
+function filterList(el){
+ listTerm=el.value
+ const list=state.lists[page],rule=list&&listMetaOf(list[0]).rule
+ const ids=filteredTracks(rule?smartTracks(rule):list?list.slice(1):state.fav)
+ const count=document.getElementById('listCount')
+ if(count)count.textContent=ids.length
+ document.getElementById('trackResults').innerHTML=rows(ids)
+ icons()
+}
+function pickRow(e,i){
+ if((typeof page==='number'||page==='fav')&&(e.shiftKey||e.ctrlKey||e.metaKey||selectedRows.size)){
+  const a=shown.indexOf(lastPick),b=shown.indexOf(i)
+  if(e.shiftKey&&a>=0)for(const n of shown.slice(Math.min(a,b),Math.max(a,b)+1))selectedRows.add(n)
+  else if(selectedRows.has(i))selectedRows.delete(i);else selectedRows.add(i)
+  lastPick=i
+  for(const el of view.querySelectorAll('.row[data-track]'))el.classList.toggle('picked',selectedRows.has(+el.dataset.track))
+  const button=view.querySelector('.libFilters button')
+  if(button)button.textContent='Выбрать · '+selectedRows.size
+  return
+ }
+ selectTrack(i)
+}
+function batchActions(){
+ modal('Выбор треков','<p>Ctrl добавляет трек, Shift выделяет диапазон. Выбрано '+selectedRows.size+'.</p><div class="chips"><button onclick="selectedRows=new Set(shown);pop.close();draw()">Все видимые</button><button onclick="selectedRows.clear();pop.close();draw()">Снять выбор</button>'+(selectedRows.size?'<button onclick="applyBatch(-1)">В очередь</button>':'')+'</div>'+ (selectedRows.size?state.lists.map(([name],k)=>listMetaOf(name).rule?'':'<button class="nav" onclick="applyBatch('+k+')">'+ic('plus')+esc(name)+'</button>').join(''):''))
+}
+function applyBatch(k){
+ if(k<0){queue=[...new Set([...queue,...selectedRows])];syncQueueState()}
+ else{const l=state.lists[k];recordList(l);l.push(...[...selectedRows].filter(i=>!l.includes(i)));save()}
+ selectedRows.clear();pop.close();draw()
+}
+function smartTracks(rule){
+ const plays=new Map(),skip=new Set(),since=Date.now()-Number(rule.days)*86400000
+ for(const e of journal){
+  if(rule.days&&e.at<since)continue
+  const key=songFingerprint(e)
+  if(e.skip)skip.add(key);else if(e.seconds>0)plays.set(key,(plays.get(key)||0)+1)
+ }
+ const seen=new Set()
+ return [...new Set([...state.fav,...state.recent,...state.lists.flatMap(l=>l.slice(1))])].filter(i=>{
+  const t=tracks[i];if(!t||t.removed||isDisliked(i))return false
+  const key=waveKey(i)
+  if(seen.has(key)||rule.clean&&skip.has(key)||(plays.get(key)||0)<rule.plays||rule.days&&!plays.has(key))return false
+  if(rule.genre&&!String(t.genre||songStyle(i)).toLowerCase().includes(rule.genre.toLowerCase()))return false
+  if(rule.artist&&!String(t.artist).toLowerCase().includes(rule.artist.toLowerCase()))return false
+  seen.add(key);return true
+ })
+}
+function smartEditor(k=-1){
+ const name=state.lists[k]?.[0]||'',r=listMetaOf(name).rule||{}
+ modal('Умный плейлист','<form class="editor" onsubmit="event.preventDefault();saveRule(this,'+k+')"><label>Название<input name="nick" required maxlength="60" value="'+esc(name)+'" '+(k>=0?'readonly':'')+'></label><label>Жанр<input name="genre" maxlength="60" value="'+esc(r.genre||'')+'"></label><label>Исполнитель<input name="artist" value="'+esc(r.artist||'')+'"></label><label>Прослушиваний от<input name="plays" type="number" min="0" max="6500" value="'+(Number(r.plays)||0)+'"></label><label>Период прослушиваний в днях · 0 за всё время<input name="days" type="number" min="0" max="3650" value="'+(Number(r.days)||0)+'"></label><label><input type="checkbox" name="clean" '+(r.clean?'checked':'')+'> Без пропусков</label><button class="cta">Сохранить</button></form>')
+}
+function saveRule(form,k){
+ const name=form.nick.value.trim()
+ if(!name||Object.hasOwn(Object.prototype,name)||k<0&&state.lists.some(l=>l[0]===name))return notice('Выберите другое название')
+ const rule={genre:form.genre.value.trim(),artist:form.artist.value.trim(),plays:+form.plays.value,days:+form.days.value,clean:form.clean.checked}
+ state.listMeta??={}
+ state.listMeta[name]={...listMetaOf(name),rule}
+ if(k<0)k=state.lists.push([name])-1
+ save();go(k)
+}
+function recordList(l){
+ const key=privateStudioKey('revisions')
+ const entry={name:l[0],at:Date.now(),items:l.slice(1).map(i=>({key:tracks[i]?.key,track:netTrack(i)}))}
+ studioStore(key,[entry,...studioRead(key,[])].slice(0,15))
+}
+function organizeList(){
+ const [name,...ids]=state.lists[page],meta=listMetaOf(name)
+ const dup=ids.length-new Set(ids.map(waveKey)).size
+ modal('Папка и история','<form class="editor" onsubmit="event.preventDefault();organizeSave(this)"><label>Папка<input name="folder" value="'+esc(meta.folder||'')+'" maxlength="50"></label><label><input name="pin" type="checkbox" '+(meta.pin?'checked':'')+'> Закрепить</label><button class="cta">Применить</button></form>'+(dup?'<button class="nav" onclick="dedupList()">Убрать дубли · '+dup+'</button>':'')+'<h3>Сохранить прошлую версию как копию</h3>'+studioRead(privateStudioKey('revisions'),[]).filter(x=>x.name===name).map(x=>'<button class="nav" onclick="revisionCopy('+x.at+')">'+new Date(x.at).toLocaleString('ru')+' · '+x.items.length+'</button>').join(''))
+}
+function revisionCopy(at){
+ const rev=studioRead(privateStudioKey('revisions'),[]).find(x=>x.at===at)
+ if(!rev)return
+ const ids=rev.items.map(x=>tracks.findIndex(t=>t.key===x.key)>=0?tracks.findIndex(t=>t.key===x.key):registerFriendTrack(x.track))
+ showCollection(rev.name+' · копия',ids,'Предыдущая версия списка')
+}
+function dedupList(){
+ const l=state.lists[page];recordList(l)
+ const seen=new Set()
+ state.lists[page]=[l[0],...l.slice(1).filter(i=>{const key=waveKey(i);if(seen.has(key))return false;seen.add(key);return true})]
+ save();pop.close();draw()
+}
+function organizeSave(form){
+ const name=state.lists[page][0]
+ ;(state.listMeta??={})[name]={...listMetaOf(name),folder:form.folder.value.trim(),pin:form.pin.checked}
+ save();pop.close();shelf()
+}
+function shelf(){
+ const groups=new Map()
+ state.lists.forEach(([n],k)=>{
+  const meta=listMetaOf(n),folder=meta.pin?'★ Закреплено':meta.folder||'Плейлисты'
+  if(!groups.has(folder))groups.set(folder,[])
+  groups.get(folder).push('<button class="nav" onclick="go('+k+')">'+ic('list-music')+esc(n)+'</button>')
+ })
+ modal('Папки и подписки',[...groups].sort(([a],[b])=>Number(b.startsWith('★'))-Number(a.startsWith('★'))||a.localeCompare(b)).map(([folder,items])=>'<h3>'+esc(folder)+'</h3>'+items.join('')).join('')+'<h3>Исполнители</h3>'+(state.follows||[]).map((a,k)=>'<button class="nav" onclick="pop.close();openArtistCard({name:state.follows['+k+'],source:&quot;dz&quot;})">'+esc(a)+'</button>').join('')+'<h3>Альбомы</h3>'+(state.albums||[]).map((a,k)=>'<button class="nav" onclick="openSavedAlbum('+k+')">'+esc(a.name)+'</button>').join(''))
+}
+function toggleFollow(){
+ const name=artistProfile?.name||artistName
+ const set=new Set(state.follows||[])
+ if(set.has(name))set.delete(name);else set.add(name)
+ state.follows=[...set];save();draw()
+}
+function toggleAlbum(){
+ const name=albumData.artist+' — '+albumData.title
+ state.albums??=[]
+ if(state.albums.some(a=>a.name===name))state.albums=state.albums.filter(a=>a.name!==name)
+ else state.albums.push({name,items:albumTracks.map(netTrack).filter(Boolean)})
+ save();draw()
+}
+function openSavedAlbum(k){
+ const a=state.albums[k];showCollection(a.name,friendTrackIds(a.items),'Сохранённый альбом')
+}
+
+function choosePlayerView(){
+ modal('Режим плеера',[['lyrics','Текст'],['cover','Обложка'],['cinema','Кино'],['karaoke','Караоке']].map(([key,name])=>'<button class="nav" data-view="'+key+'" onclick="state.playerView=this.dataset.view;save();pop.close();draw()">'+ic((state.playerView||'lyrics')===key?'check':'circle')+name+'</button>').join('')+'<button class="nav" onclick="openAtmosphere()">'+ic('radio')+'Atmosphere</button>')
 }

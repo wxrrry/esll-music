@@ -14,6 +14,12 @@ function isValidTrackMatch(t,m){
  if(!t||!m)return false
  if(m.manual||t.key&&m.key===t.key)return true
  if(m.access==='BLOCK')return false
+ // Detect version labels before stripping promotional text in parentheses.
+ const labels=s=>new Set(String(s||'').toLowerCase().match(/[\p{L}\d]+/gu)||[])
+ const from=labels(t.name),to=labels(m.name)
+ for(const label of ['remix','ремикс','cover','кавер','live','концертная','instrumental','инструментал','demo','демо','slowed','sped','караоке','karaoke','nightcore','acoustic','reverb','edit','минус']){
+  if(from.has(label)!==to.has(label))return false
+ }
  const clean=s=>String(s||'').normalize('NFKC').toLowerCase().replace(/ё/g,'е')
    .replace(/\s*[(\[][^)\]]*(?:official|lyrics?|audio|клип|remaster|feat\.|prod\.)[^)\]]*[)\]]/gi,' ')
    .replace(/\b(?:official|video|audio|lyrics?|hd|4k)\b/g,' ').match(/[\p{L}\d]+/gu)||[]
@@ -24,9 +30,6 @@ function isValidTrackMatch(t,m){
   if(a.filter(x=>words.has(x)).length/a.length<.8)return false
   const allowed=new Set([...a,...clean(t.artist)])
   if(b.filter(x=>!allowed.has(x)).length>Math.floor(a.length*.25))return false
-  for(const tag of ['cover','remix','кавер','ремикс','live','karaoke','sped','slowed','reverb','nightcore','instrumental','demo','acoustic','edit','минус','караоке']){
-   if(a.includes(tag)!==words.has(tag))return false
-  }
  }
  const primaryArtist=String(t.artist||'').split(/,| & | feat\.? | ft\.? /i)[0].replace(/\s*-\s*Topic$/i,'').trim()
  const artistToks=clean(primaryArtist)
@@ -40,8 +43,17 @@ function isValidTrackMatch(t,m){
  return true
 }
 function rankRecordings(t,list){
+ const mode=typeof state==='undefined'?'auto':state.quality||'auto'
+ const quality=x=>{
+  const n=Number(x.bitrateKbps||x.kbps)
+  if(!Number.isFinite(n)||n<=0)return 0
+  if(mode==='economy')return Math.max(-2,3-Math.abs(128-n)/50)
+  if(mode==='high')return Math.min(3,n/96)
+  if(mode==='max')return Math.min(5,n/64)
+  return Math.min(1,n/320)
+ }
  const score=x=>(isFragment(x)?-100:0)+(Number(x.rank)||0)*10+
-  (t.d&&x.d?Math.max(0,3-Math.abs(t.d-x.d)/3):0)+Math.min(1,(Number(x.kbps)||0)/320)
+  (t.d&&x.d?Math.max(0,3-Math.abs(t.d-x.d)/3):0)+quality(x)
  return list.filter(x=>isValidTrackMatch(t,x)&&x.access!=='BLOCK').sort((a,b)=>score(b)-score(a))
 }
 function localVersion(t){
@@ -130,7 +142,7 @@ const warmAudio=new Map()
 function warmQueue(ids){
  if(typeof Audio==='undefined')return
  const urls=new Set()
- if(!navigator.connection?.saveData)for(const i of ids){
+ if(!navigator.connection?.saveData&&state.quality!=='economy')for(const i of ids){
   const t=tracks[i],off=t&&offlineEntry(t),v=resolved(i)
   const url=off?'/api/offline/file/'+off.id:t&&!t.source?t.url:audiusTrack(v)?'https://api.audius.co/v1/tracks/'+v.ref+'/stream?app_name=esll-music':''
   if(url)urls.add(url)
@@ -140,7 +152,7 @@ function warmQueue(ids){
  }
  for(const url of urls)if(!warmAudio.has(url)){
   const node=new Audio()
-  node.preload='metadata'
+  node.preload=url===[...urls][0]&&(url.startsWith('/api/offline/')||url.startsWith('blob:'))?'auto':'metadata'
   if(url.startsWith('https:'))node.crossOrigin='anonymous'
   node.src=url;warmAudio.set(url,node)
  }
@@ -153,6 +165,7 @@ function prepareNext(){
   prepare(following,true);warmQueue(following)
   for(const i of following){
    const t=resolved(i)
+   if(state.quality==='economy')continue
    if(t?.clip&&!state.noClips)loadClip(t.clip).catch(()=>{})
    if(t?.source==='sc')loadSound().catch(()=>{})
   }

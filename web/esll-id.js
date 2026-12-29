@@ -1,3 +1,22 @@
+// Keep an immutable namespace for this window. A different login needs a clean player.
+const windowOwner=typeof localStorage==='undefined'?'':localStorage.esllOwner||''
+function libraryKey(key){
+ return windowOwner&&windowOwner!==localStorage.esllFirstOwner?key+'.'+windowOwner:key
+}
+function activateOwner(user){
+ const owner=String(user?.id||user?.sub||'')
+ if(!owner)return true
+ if(!localStorage.esllFirstOwner)localStorage.esllFirstOwner=owner
+ if(windowOwner===owner||!windowOwner&&localStorage.esllFirstOwner===owner){
+  localStorage.esllOwner=owner
+  return true
+ }
+ esllIdPulled=false
+ clearTimeout(esllIdSyncTimer)
+ localStorage.esllOwner=owner
+ location.reload()
+ return false
+}
 let esllIdStatus={authenticated:false,pending:false,issuer:'https://id.esllstudio.ru',registerUrl:'https://id.esllstudio.ru/?mode=new',user:null,error:''}
 let esllIdPollTimer=null
 let esllIdSyncTimer=null
@@ -9,7 +28,7 @@ let esllIdCloudVersion=0
 let esllIdLastFavCount=0
 
 const SYNC_FIELDS=[
- 'homeOrder','pinSong','pinAlbum','homeMix','homeRelease','homeMood','homeAlbums','homeRecent','user','bio','fav','recent','lists','listMeta','remote','count','stats',
+ 'artistFeedback','playerView','quality','autoFade','follows','albums','blockedArtists','waveFeedback','homeOrder','pinSong','pinAlbum','homeMix','homeRelease','homeMood','homeAlbums','homeRecent','user','bio','fav','recent','lists','listMeta','remote','count','stats',
  'trackPresets','banner','discovery','tempoWave','dayWave','waveMode','waveMood','waveLang','waveActivity','reactiveWave','still',
  'accent','compact','crossfade','speed','preservesPitch','reverb','eq',
  'eqEnabled','eqGains','eqPreset','fxMode','waveHours','lessArtists','pan','mode8d','normalize','autoResume','audioOnly','noClips',
@@ -41,7 +60,7 @@ function remoteLibrary(snapshot){
 }
 function buildCloudSnapshot(){
  try{
-  const saved=JSON.parse(localStorage.esll1||'{}')
+  const saved=JSON.parse(localStorage[libraryKey('esll1')]||'{}')
   const out={}
   for(const k of SYNC_FIELDS){
    if(saved[k]!==undefined)out[k]=saved[k]
@@ -55,7 +74,7 @@ function buildCloudSnapshot(){
 
 function hasLocalMusicData(){
  try{
-  const s=JSON.parse(localStorage.esll1||'{}')
+  const s=JSON.parse(localStorage[libraryKey('esll1')]||'{}')
   return Boolean((s.fav&&s.fav.length)||(s.lists&&s.lists.length)||(s.recent&&s.recent.length)||s.waveMood||s.waveMode)
  }catch{
   return false
@@ -151,6 +170,7 @@ function applyCloudSync(bundle,opts={}){
  try{
   if(bundle.user){
    esllIdStatus={...esllIdStatus,authenticated:true,user:bundle.user}
+   if(typeof switchJournal==='function')switchJournal(esllIdStatus.user)
   }
   if(Number.isInteger(bundle.version)&&bundle.version>=0){
    esllIdCloudVersion=bundle.version
@@ -252,7 +272,7 @@ function applyCloudSync(bundle,opts={}){
    esllIdLastFavCount=Array.isArray(cloud.fav)?cloud.fav.length:state.fav.filter(i=>i<remote.length).length
    try{
     if(typeof persistLibrary==='function')persistLibrary()
-    else localStorage.esll1=JSON.stringify({...state,remote,fav:state.fav.filter(i=>i<remote.length),recent:state.recent.filter(i=>i<remote.length),lists:state.lists.map(l=>[l[0],...l.slice(1).filter(i=>i<remote.length)])})
+    else localStorage[libraryKey('esll1')]=JSON.stringify({...state,remote,fav:state.fav.filter(i=>i<remote.length),recent:state.recent.filter(i=>i<remote.length),lists:state.lists.map(l=>[l[0],...l.slice(1).filter(i=>i<remote.length)])})
    }catch{}
    if(typeof applyAppearance==='function')applyAppearance()
    if(typeof applyEq==='function'&&!audio.paused)applyEq()
@@ -260,7 +280,7 @@ function applyCloudSync(bundle,opts={}){
   }else if(bundle.user?.displayName){
    state.user=bundle.user.displayName
    if(bundle.profile?.bio)state.bio=bundle.profile.bio
-   try{localStorage.esll1=JSON.stringify({...JSON.parse(localStorage.esll1||'{}'),user:state.user,bio:state.bio||''})}catch{}
+   try{localStorage[libraryKey('esll1')]=JSON.stringify({...JSON.parse(localStorage[libraryKey('esll1')]||'{}'),user:state.user,bio:state.bio||''})}catch{}
   }
 
   if(bundle.profile){
@@ -288,10 +308,13 @@ async function verifyEsllAuthAfter401(){
   if(!sr.ok)return false
   const st=await sr.json()
   if(st.authenticated){
+   if(!activateOwner(st.user))return true
    esllIdStatus=st
+   if(typeof switchJournal==='function')switchJournal(esllIdStatus.user)
    return false
   }
   esllIdStatus={...esllIdStatus,authenticated:false,user:null}
+  if(typeof switchJournal==='function')switchJournal(esllIdStatus.user)
   renderEsllAuthGate()
   return true
  }catch{
@@ -301,6 +324,7 @@ async function verifyEsllAuthAfter401(){
 
 async function pushEsllSync(keepalive=false,retried=false){
  if(!isEsllIdReady()||!esllIdPulled||esllIdSyncing)return
+ if(localStorage.esllOwner&&String(esllIdStatus.user?.id||esllIdStatus.user?.sub||'')!==localStorage.esllOwner)return
  esllIdSyncing=true
  let retryConflict=null
  try{
@@ -339,6 +363,8 @@ async function pushEsllSync(keepalive=false,retried=false){
 }
 
 async function pullEsllSync(){
+ if(!activateOwner(esllIdStatus.user))return
+ if(typeof restoreDevice==='function')restoreDevice()
  const r=await fetch('/api/esll-id/sync',{cache:'no-store'})
  if(r.status===401){
   await verifyEsllAuthAfter401()
@@ -346,6 +372,7 @@ async function pullEsllSync(){
  }
  if(!r.ok)throw Error('Не удалось загрузить профиль из ESLL ID')
  const bundle=await r.json()
+ if(!activateOwner(bundle.user))return
  const firstPull=!esllIdPulled
  const mergedChanged=applyCloudSync(bundle,{mergeLocal:firstPull&&hasLocalMusicData()})
  esllIdPulled=true
@@ -476,6 +503,7 @@ function startEsllPoll(){
    if(!r.ok)return
    const st=await r.json()
    esllIdStatus=st
+   if(typeof switchJournal==='function')switchJournal(esllIdStatus.user)
    if(st.authenticated){
     clearInterval(esllIdPollTimer)
     esllIdPollTimer=null
@@ -490,6 +518,10 @@ function startEsllPoll(){
 }
 
 async function logoutEsllId(){
+ if(typeof endConnect==='function')endConnect(true)
+ if(typeof partyState!=='undefined'&&partyState)await leaveParty()
+ if(typeof isPlaying==='function'&&isPlaying())toggle()
+ if(typeof pop!=='undefined'&&pop.open)pop.close()
  try{
   if(isEsllIdReady())await pushEsllSync()
   await fetch('/api/esll-id/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
@@ -500,15 +532,23 @@ async function logoutEsllId(){
  esllIdCloudVersion=0
  esllIdLastFavCount=0
  esllIdStatus={...esllIdStatus,authenticated:false,pending:false,user:null,error:''}
+ if(typeof switchJournal==='function')switchJournal(esllIdStatus.user)
  accountData=null
  renderEsllAuthGate()
 }
 
+function telegramOwner(){
+ return window.telegramUser?.id?{id:'tg-'+window.telegramUser.id}:null
+}
 async function initEsllId(){
  try{
   const r=await fetch('/api/esll-id/status',{cache:'no-store'})
   if(!r.ok)return
   esllIdStatus=await r.json()
+  const owner=esllIdStatus.user||telegramOwner()
+  if(!activateOwner(owner))return
+  if(typeof switchJournal==='function')switchJournal(owner)
+  if(owner&&typeof restoreDevice==='function')restoreDevice()
   if(esllIdStatus.authenticated){
    renderEsllAuthGate()
    await pullEsllSync()
