@@ -112,7 +112,7 @@ function installStudio(){
  const wrap=document.createElement('span')
  wrap.className='waveSeek'
  seek.before(wrap);wrap.append(seek)
- document.body.insertAdjacentHTML('beforeend','<div class="miniTools" onmousedown="winDrag(event)">'+btn('maximize-2','Вернуть окно','toggleMini()')+'</div>')
+ document.body.insertAdjacentHTML('beforeend','<div class="miniTools" onmousedown="winDrag(event)" title="Перетащите окно"><span aria-hidden="true"></span>'+btn('maximize-2','Вернуть окно','toggleMini()')+'</div>')
  setInterval(sampleStudio,1000)
  let clock
  function startTempo(){clearInterval(clock);clock=setInterval(sampleTempo,65)}
@@ -133,7 +133,19 @@ function lyricLanguage(){
  }
  const langs=[['en','Английский'],['ru','Русский'],['de','Немецкий'],['fr','Французский'],['es','Испанский'],['ko','Корейский'],['ja','Японский']]
  const list=key=>langs.map(([k,v])=>'<option value="'+k+'" '+(k===key?'selected':'')+'>'+v+'</option>').join('')
- modal('Перевод текста','<form class="editor" onsubmit="event.preventDefault();translateSong(this)"><label>Оригинал<select name="src">'+list(/[а-яё]/i.test(box.textContent)?'ru':'en')+'</select></label><label>Перевод<select name="dst">'+list(/[а-яё]/i.test(box.textContent)?'en':'ru')+'</select></label><small>Используется встроенный переводчик браузера. Если он недоступен, можно указать собственный сервер LibreTranslate. При указании адреса текст уйдёт на этот сервер.</small><input type="url" name="endpoint" placeholder="https://…/translate"><button class="cta">Перевести</button></form>')
+ const ru=/[а-яё]/i.test(box.textContent)
+ modal('Перевод текста','<form class="editor languageForm" onsubmit="event.preventDefault();translateSong(this)">'+
+  '<div class="languagePair"><label>Оригинал<select name="src">'+list(ru?'ru':'en')+'</select></label>'+
+  '<button class="swapLang" type="button" aria-label="Поменять языки местами" onclick="swapLanguages(this.form)">'+'<span aria-hidden="true">⇄</span>'+'</button>'+
+  '<label>Перевод<select name="dst">'+list(ru?'en':'ru')+'</select></label></div>'+
+  '<small>По умолчанию перевод выполняет браузер. Если переводчик недоступен, можно подключить свой сервер.</small>'+
+  '<details class="langServer"><summary>Сервер LibreTranslate</summary><small>Если указать адрес, текст песни будет отправлен на этот сервер.</small><input type="url" aria-label="Адрес сервера перевода" name="endpoint" placeholder="https://…/translate" oninvalid="this.parentElement.open=true"></details>'+
+  '<button class="cta">Перевести</button></form>')
+}
+function swapLanguages(form){
+ const original=form.src.value
+ form.src.value=form.dst.value
+ form.dst.value=original
 }
 async function translateSong(form){
  const src=form.src.value,dst=form.dst.value,url=form.endpoint.value.trim(),box=document.getElementById('words')
@@ -144,7 +156,7 @@ async function translateSong(form){
  const job=++lyricsJob
  let engine
  try{
-  form.querySelector('button').disabled=true
+  form.querySelector('.cta').disabled=true
   if(!url){
    if(!window.Translator)throw Error('Для этого браузера укажите адрес LibreTranslate')
    engine=await window.Translator.create({sourceLanguage:src,targetLanguage:dst})
@@ -164,7 +176,7 @@ async function translateSong(form){
   if(job!==lyricsJob||!box.isConnected||!form.isConnected||!pop.open)return
   nodes.forEach((el,k)=>{const sub=document.createElement('small');sub.className='translation';sub.textContent=translated[k];el.append(sub)})
   box.dataset.show='yes';box.classList.add('translated');pop.close()
- }catch(e){notice(e.message||'Перевод недоступен')}finally{engine?.destroy?.();form.querySelector('button').disabled=false}
+ }catch(e){notice(e.message||'Перевод недоступен')}finally{engine?.destroy?.();form.querySelector('.cta').disabled=false}
 }
 
 function installPlayerTools(){

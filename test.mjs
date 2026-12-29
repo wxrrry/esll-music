@@ -2127,3 +2127,38 @@ test('Восстановление копии объединяет медиат�
  assert.equal(ctx.state.listMeta.Микс.pin,true)
  assert.equal(ctx.state.listMeta.Умный.rule.plays,2)
 })
+
+test('Window drag requires a deliberate movement on empty chrome',()=>{
+ const src=readFileSync('web/integrations.js','utf8')
+ const events=new Map(),calls=[]
+ const ctx={desktopMode:true,winAction:a=>calls.push(a),window:{
+  addEventListener:(k,fn)=>events.set(k,fn),removeEventListener:k=>events.delete(k)
+ }}
+ runInNewContext(src.slice(src.indexOf('function winDrag('),src.indexOf('function refreshIntegration')),ctx)
+ const bar={matches:s=>s.includes('header')},text={matches:()=>false}
+ const ev={currentTarget:bar,target:text,button:0,detail:1,clientX:10,clientY:10}
+ ctx.winDrag(ev)
+ ctx.winDrag({...ev,detail:2})
+ ctx.winDrag({...ev,currentTarget:text})
+ assert.equal(events.size,0)
+ ctx.winDrag({...ev,target:bar})
+ events.get('mousemove')({...ev,buttons:1,clientX:12})
+ events.get('mouseup')()
+ assert.equal(events.size,0)
+ assert.deepEqual(calls,[])
+ ctx.winDrag({...ev,target:bar})
+ events.get('mousemove')({...ev,buttons:1,clientX:20})
+ assert.equal(events.size,0)
+ ctx.winDrag({...ev,target:bar,detail:2})
+ assert.deepEqual(calls,['drag','maximize'])
+})
+test('Bundled release history covers the installed version and searches descriptions offline',()=>{
+ const ctx={ic:()=>'',esc:s=>s}
+ const versions=runInNewContext(readFileSync('web/changelog.js','utf8')+'\npatchHistory.map(r=>r[0])',ctx)
+ assert.equal(versions[0],JSON.parse(readFileSync('package.json','utf8')).version)
+ assert.equal(new Set(versions).size,versions.length)
+ assert.ok(versions.length>=67)
+ assert.match(ctx.patchEntries('jAM 2.3.3'),/Общая очередь Jam/)
+ assert.match(ctx.patchEntries('v0.1.0'),/v0\.1\.0/)
+ assert.match(ctx.patchEntries('<img>'),/Совпадений нет/)
+})

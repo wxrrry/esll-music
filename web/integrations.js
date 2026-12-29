@@ -24,9 +24,29 @@ function winAction(action){
  fetch('/api/window',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action})}).catch(()=>{})
 }
 function winDrag(e){
- if(!desktopMode||e.button!==0||e.target.closest('button,a,input,label,select,.noDrag'))return
- if(e.detail===2)winAction('maximize')
- else winAction('drag')
+ if(!desktopMode||e.button!==0||e.defaultPrevented)return
+ const area=e.currentTarget
+ if(!area?.matches('header,.nowBar,.miniTools'))return
+ if(e.target!==area&&!e.target.matches('.headerSpace'))return
+ if(e.detail>1){
+  if(e.detail===2&&!area.matches('.miniTools'))winAction('maximize')
+  return
+ }
+ const startX=e.clientX,startY=e.clientY
+ function cancel(){
+  window.removeEventListener('mousemove',move)
+  window.removeEventListener('mouseup',cancel)
+  window.removeEventListener('blur',cancel)
+ }
+ function move(ev){
+  if(!(ev.buttons&1))return cancel()
+  if(Math.hypot(ev.clientX-startX,ev.clientY-startY)<5)return
+  cancel()
+  winAction('drag')
+ }
+ window.addEventListener('mousemove',move)
+ window.addEventListener('mouseup',cancel)
+ window.addEventListener('blur',cancel)
 }
 function refreshIntegration(force=false){
  const t=tracks[id],ver=t?resolved(id)||t:null,cover=artUrl(t),playing=!!t&&isPlaying()
@@ -158,7 +178,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'3.1.0'
+ const ver=updateInfo?.current||'3.1.1'
  const desc=updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
@@ -173,7 +193,7 @@ function updateSettings(){
     :settingRow('Фоновое воспроизведение','Установите ESLL // MUSIC на экран «Домой» для отдельного запуска и фоновой работы.','<button class="cta" onclick="openExternalPlayer()">Установить на экран</button>')
  ):''
  const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
- return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,action)+(typeof desktopMode!=='undefined'&&desktopMode?settingRow('Предыдущая версия','Посмотреть доступный стабильный выпуск для Windows','<button onclick="previewRollback()">Откат</button>'):'')
+ return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,'<div class="updateActions">'+action+'<button type="button" class="historyButton" onclick="openPatchNotes()">'+ic('history')+'История версий</button></div>')+(typeof desktopMode!=='undefined'&&desktopMode?settingRow('Предыдущая версия','Посмотреть доступный стабильный выпуск для Windows','<button onclick="previewRollback()">Откат</button>'):'')
 }
 
 async function diagnose(){

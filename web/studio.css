@@ -60,12 +60,33 @@ body .profileCover{background:radial-gradient(ellipse at top left,color-mix(in s
 }
 .miniTools{display:none}
 html[data-desktop] body.miniWindow :is(main,#side,#mobileTabs,#extra,.range,#updateBanner,#connectivity,#queueDrawer){display:none!important}
-html[data-desktop] body.miniWindow .miniTools{display:flex;position:fixed;inset:0 0 auto;height:30px;justify-content:flex-end;z-index:500;cursor:grab;background:rgb(var(--album) / .18)}
-.miniTools button{height:30px;width:40px;display:grid;place-items:center}
-html[data-desktop] body.miniWindow footer{display:flex!important;position:fixed;inset:30px 0 0;width:100%;height:calc(100% - 30px);justify-content:space-between;gap:6px;padding:8px 12px}
-html[data-desktop] .miniWindow #song{display:flex;flex:1;min-width:0;width:auto}
-html[data-desktop] .miniWindow .control{flex:none;width:auto}
-html[data-desktop] .miniWindow #song>button,html[data-desktop] .miniWindow #buttons button:is(:first-child,:last-child){display:none}
+html[data-desktop] body.miniWindow{
+ background:radial-gradient(ellipse at 0% 50%,rgb(var(--album,210 50 67) / .24),transparent 77%),#121217;
+ border:1px solid #ffffff1a;overflow:hidden
+}
+html[data-desktop] .miniWindow .miniTools{
+ display:flex;position:fixed;inset:0 0 auto;height:27px;align-items:center;justify-content:center;z-index:500;cursor:grab
+}
+.miniTools span{width:38px;height:4px;background:#ffffff35;border-radius:4px;pointer-events:none}
+.miniTools:hover span{background:#ffffff80}
+.miniTools button{position:absolute;right:5px;top:3px;height:25px;width:28px;display:grid;place-items:center;color:#ddd;border-radius:8px}
+.miniTools button:hover{background:#ffffff18}
+.miniTools svg{width:15px;height:15px}
+html[data-desktop] body.miniWindow footer{
+ display:flex!important;position:fixed!important;inset:25px 0 0!important;align-items:center;justify-content:space-between;
+ width:100%!important;height:auto!important;min-height:0;gap:10px;margin:0!important;padding:0 15px 10px!important;
+ background:none!important;box-shadow:none!important;border:0!important;border-radius:0!important;transform:none!important
+}
+html[data-desktop] body.miniWindow footer #song{display:flex;flex:1;min-width:0;width:auto}
+html[data-desktop] body.miniWindow footer .control{flex:none;width:auto}
+html[data-desktop] body.miniWindow footer #buttons{gap:6px;margin:0}
+html[data-desktop] body.miniWindow #song .songMeta button{display:flex;align-items:center;gap:12px;padding:0;min-width:0}
+html[data-desktop] body.miniWindow #song .songMeta .art{width:clamp(44px,14vw,62px)!important;height:auto!important;aspect-ratio:1;border-radius:11px;flex:none}
+html[data-desktop] body.miniWindow #song .cut{padding:0!important;min-width:0;text-align:left}
+html[data-desktop] body.miniWindow #song .cut :is(b,small){display:block!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[data-desktop] body.miniWindow #song .cut small{margin-top:5px;color:#c0bbc4}
+html[data-desktop] body.miniWindow #song .sourceCredit{display:none!important}
+html[data-desktop] .miniWindow #song>button:not(.pickSong),html[data-desktop] .miniWindow #buttons button:is(:first-child,:last-child){display:none}
 @media(max-width:520px){.wrapped{padding:18px}.compat{align-items:flex-start;flex-direction:column}}
 
 
@@ -207,3 +228,85 @@ body.adaptive .queueDrawer{background-image:linear-gradient(160deg,rgb(var(--alb
 
 body.expanded .listening:is(.screen-cover,.screen-cinema) .sleeve{margin-inline:auto!important;justify-self:center!important}.jamRoles{width:100%!important;max-width:100%!important;font:inherit}
 @media(max-width:700px){body.expanded .nowBar{display:flex!important;flex-direction:column;align-items:center!important;height:auto!important;gap:4px}body.expanded .nowBar .lyricTools,body.expanded .nowBar .credits{position:static!important;max-width:95vw!important;transform:none!important;display:flex!important;justify-content:center;flex-wrap:wrap;width:auto!important;margin:auto!important}body.expanded .nowBar .credits{font-size:10px;padding:3px 6px}body.expanded .listening:is(.screen-cover,.screen-cinema){display:flex!important;align-items:center!important;justify-content:center!important;padding:80px 0 12px!important}body.expanded .listening:is(.screen-cover,.screen-cinema) .sleeve{width:min(82vw,52vh)!important;transform:none!important;position:static!important}.libFilters{flex-wrap:wrap!important}}
+
+/* Dialog controls should not inherit the search-field label dimensions. */
+#pop:has(.profileForm,.languageForm) .title h2{font-size:clamp(18px,4.7vw,22px);line-height:1.28;letter-spacing:-.04em}
+#pop .editor:is(.profileForm,.languageForm){gap:16px}
+#pop .editor:is(.profileForm,.languageForm) :is(small,.cta,.choosePhoto){margin:0}
+#pop .editor:is(.profileForm,.languageForm) label{
+ width:100%;max-width:none;min-width:0;height:auto;margin:0;padding:0;background:none;border:0;
+ color:#c7c6ce;font:500 13px/1.45 Inter,Arial,sans-serif;white-space:normal
+}
+#pop .editor:is(.profileForm,.languageForm) :is(input:not([type=checkbox],[type=file]),select,textarea){
+ width:100%;min-width:0;max-width:none;margin:0;border:1px solid #ffffff1c;background:#ffffff0b;
+ color:#fff;border-radius:11px;padding:11px 12px;min-height:44px;font:500 14px/1.4 Inter,Arial,sans-serif
+}
+#pop .editor:is(.profileForm,.languageForm) :is(input,select,textarea):focus{outline:2px solid var(--red);outline-offset:1px}
+#pop .profileForm label[for]{margin-bottom:-10px}
+#pop .profileForm .choosePhoto{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#pop .profileForm .choosePhoto button{flex:1 1 98px;font-size:13px}
+#pop .profileForm .portrait{width:56px;height:56px;flex:none}
+#pop .profileForm textarea{height:78px;resize:vertical}
+#pop .editor.profileForm .shareListening{
+ display:flex;align-items:flex-start;gap:12px;background:#ffffff06;padding:13px;
+ border:1px solid #ffffff10;border-radius:13px;cursor:pointer
+}
+#pop .profileForm .shareListening b{display:block;color:white;margin-bottom:4px;font-size:14px;white-space:normal}
+#pop .editor.profileForm .shareListening small{font-size:13px;display:block}
+.languagePair{display:grid;grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr);align-items:end;gap:9px}
+#pop .languagePair select{color-scheme:dark;cursor:pointer}
+#pop .languagePair option{background:#242429}
+#pop .swapLang{display:grid;place-items:center;font-size:22px;height:44px;padding:0;color:#e0dfe5}
+#pop .swapLang:hover,.langServer summary:hover{color:white;background:#ffffff09;border-radius:10px}
+.langServer{border-block:1px solid #ffffff15;padding:6px 0}
+.langServer summary{padding:9px 5px;color:#d5d3d9;cursor:pointer;font-size:14px}
+#pop .editor .langServer[open] small{display:block;margin:4px 0 12px}
+#pop .editor .langServer[open]{padding-bottom:14px}
+#pop .replayActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:22px 0 0}
+#pop .replay .deviceAction{min-height:46px;height:auto;padding:12px 14px;white-space:normal;line-height:1.4}
+#pop .replay .secondary{background:#ffffff0d;border:1px solid #ffffff18}
+#pop .replay .importDiary{margin-top:12px;background:transparent;color:#d2cfd6;border:1px dashed #ffffff29;font-size:13px}
+#pop .replay .secondary:hover,#pop .replay .importDiary:hover{background:#ffffff16}
+#pop .replayClear{display:block;margin:12px auto 0}
+#pop .replayTops>section:only-child,#pop .replayTops>section:last-child:nth-child(odd){grid-column:1/-1}
+.setting:has(.updateActions){flex-wrap:wrap}
+.setting .updateActions,.setting .updateActions .chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
+.setting .updateActions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:9px 14px;border:1px solid #ffffff18;border-radius:11px;background:#ffffff0a;color:#eee}
+.setting .updateActions button:hover{background:#ffffff18}
+.setting .updateActions .cta{background:var(--red)}
+.setting .historyButton svg{width:16px;height:16px}
+#pop:has(.patchPanel){width:min(660px,94vw);max-height:88dvh}
+.patchPanel input{width:100%;min-height:44px;padding:10px 14px;border-radius:12px;background:#ffffff09;border:1px solid #ffffff1a;color:white;font:inherit}
+.patchPanel input:focus{outline:1px solid var(--red)}
+#patchList{display:grid;gap:8px;margin-top:16px;max-height:55dvh;overflow-y:auto;scrollbar-width:thin;padding-right:4px}
+.patch{border-radius:13px;border:1px solid #ffffff0f;background:#ffffff05}
+.patch[open]{background:linear-gradient(110deg,#ff354912,#ffffff04);border-color:#ff455828}
+.patch summary{padding:14px;display:grid;grid-template-columns:70px minmax(0,1fr) auto 16px;align-items:center;gap:10px;cursor:pointer;font-size:14px;list-style:none}
+.patch summary:hover{background:#ffffff06;border-radius:12px}
+.patch summary span{color:#ff7886;font-weight:700;font-variant-numeric:tabular-nums}
+.patch summary b{white-space:normal;line-height:1.35}
+.patch summary small{color:#aaa7b0;font-size:12px;font-variant-numeric:tabular-nums}
+.patch summary svg{width:16px;height:16px}
+.patch[open] summary svg{transform:rotate(180deg)}
+#pop .patch p{margin:0 16px;line-height:1.55;color:#d8d6dd;font-size:14px;user-select:text}
+.patch a{display:inline-block;margin:12px 16px 16px;color:#ff8591;font-size:13px}
+.patchEmpty{padding:12px}
+#words,#words :is(button,.w,.lyrics,.translation),.trackCaption,.trackCaption :is(b,small),.credits,.topBrand{user-select:text!important;-webkit-user-select:text!important}
+#words ::selection,.trackCaption ::selection{background:#db354eb3;color:white}
+@media(max-width:540px){
+ #pop .replayActions{grid-template-columns:1fr}
+ .patch summary{grid-template-columns:54px minmax(0,1fr) 16px;gap:6px;padding:12px}
+ .patch summary small{display:none}
+ #pop .languagePair{grid-template-columns:1fr;gap:4px}
+ #pop .swapLang{width:36px;height:29px;justify-self:center;transform:rotate(90deg)}
+ .setting .updateActions{width:100%}
+ .setting .updateActions button{flex:1 1 150px!important}
+}
+
+#pop:has(.profileForm,.languageForm,.patchPanel)>.title{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+#pop:has(.profileForm,.languageForm,.patchPanel)>.title h2{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#pop .editor.languageForm .languagePair label{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+@media(max-width:540px){
+ #pop .editor.languageForm .languagePair label{grid-template-columns:74px minmax(0,1fr);align-items:center}
+ #pop:has(.profileForm,.languageForm,.patchPanel){padding:20px}
+}

@@ -568,7 +568,7 @@ function parseSyncedLines(raw,duration=0){
  })
 }
 function renderSyncedHtml(list){
- return list.map((l,k)=>'<button data-line="'+k+'" onclick="jumpToLine('+l.at+')">'+l.words.map(w=>'<span class="w" data-s="'+w.s.toFixed(3)+'" data-e="'+w.e.toFixed(3)+'">'+esc(w.text)+'</span>').join(' ')+'</button>').join('')
+ return list.map((l,k)=>'<button data-line="'+k+'" onclick="if(!window.getSelection()?.toString()&&event.detail<2)jumpToLine('+l.at+')">'+l.words.map(w=>'<span class="w" data-s="'+w.s.toFixed(3)+'" data-e="'+w.e.toFixed(3)+'">'+esc(w.text)+'</span>').join(' ')+'</button>').join('')
 }
 function stopWordLoop(){if(wordRaf){cancelAnimationFrame(wordRaf);wordRaf=0}}
 function paintWordProgress(seconds){
@@ -642,7 +642,7 @@ function renderWords(){
  if(stage?.dataset.stamp!==stamp){
   view.innerHTML='<div class="atmosphere"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i><i class="orb o4"></i></div>'+
    '<div class="nowBar" onmousedown="winDrag(event)"><div class="lyricTools">'+btn('chevron-down','Вернуться','go(previousPage)')+btn('file-text','Открыть текст','loadWordsFile()')+btn('languages','Показать или скрыть перевод','lyricLanguage()')+btn('settings','Вид текста','textSettings()')+btn('monitor','Режим плеера','choosePlayerView()')+'</div>'+lyricToolbar()+'</div>'+
-   '<div class="listening '+(empty||['cover','cinema'].includes(visual)?'instrumental ':'')+(['cover','cinema','karaoke'].includes(visual)?'screen-'+visual:'')+'" data-stamp="'+stamp+'" onmousedown="winDrag(event)"><div class="sleeve">'+trackArt(t,id,true)+
+   '<div class="listening '+(empty||['cover','cinema'].includes(visual)?'instrumental ':'')+(['cover','cinema','karaoke'].includes(visual)?'screen-'+visual:'')+'" data-stamp="'+stamp+'"><div class="sleeve">'+trackArt(t,id,true)+
    '<div class="trackDeck"><div class="trackCaption"></div></div></div><div id="words">'+wordsHtml+'</div></div>'
   stage=view.querySelector('.listening')
   stage.querySelector('.trackDeck').append(playerFooter)
@@ -677,6 +677,7 @@ function syncWords(seconds,fromRaf=false){
  const k=lines.findLastIndex(l=>l.at<=seconds)
  const box=document.getElementById('words')
  if(!box)return
+ if(typeof window!=='undefined'&&window.getSelection?.()?.toString()&&box.contains(window.getSelection().anchorNode))return
  if(k!==activeLine){
   const first=activeLine<0
   activeLine=k
