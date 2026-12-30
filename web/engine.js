@@ -123,6 +123,7 @@ async function prepareOne(){
   if(best&&i!==id&&tracks[i]===t&&!t.match){
    t.match=best
    if(best.clip&&queue.slice(queue.indexOf(id)+1,queue.indexOf(id)+3).includes(i))loadClip(best.clip).catch(()=>{})
+   if(youtubeTrack(best)&&queue.slice(queue.indexOf(id)+1,queue.indexOf(id)+3).includes(i))warmYouTubeTrack(best.ref)
    if(typeof page==='number'&&shown.includes(i))draw()
   }
  }catch{}finally{
@@ -157,16 +158,27 @@ function warmQueue(ids){
   node.src=url;warmAudio.set(url,node)
  }
 }
+const ytWarmed=new Set()
+function warmYouTubeTrack(ref){
+ if(!ref||ytWarmed.has(ref)||typeof fetch!=='function')return
+ if(typeof navigator!=='undefined'&&navigator.connection?.saveData)return
+ if(typeof state!=='undefined'&&state.quality==='economy')return
+ if(typeof isWebMode!=='function'||!isWebMode())return
+ if(ytWarmed.size>=40)ytWarmed.delete(ytWarmed.values().next().value)
+ ytWarmed.add(ref)
+ fetch('/api/yt-audio?id='+encodeURIComponent(ref)).catch(()=>{})
+}
 function prepareNext(){
  if(state.noAutoplay||repeat==='one'||repeat===true)warmQueue([])
  if(!state.noAutoplay&&repeat!=='one'&&repeat!==true){
   const k=queue.indexOf(id)
   const following=queue.slice(k+1,k+4)
   prepare(following,true);warmQueue(following)
-  for(const i of following){
+  for(const [idx,i] of following.entries()){
    const t=resolved(i)
    if(state.quality==='economy')continue
    if(t?.clip&&!state.noClips)loadClip(t.clip).catch(()=>{})
+   if(idx<2&&youtubeTrack(t))warmYouTubeTrack(t.ref)
    if(t?.source==='sc')loadSound().catch(()=>{})
   }
  }

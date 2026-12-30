@@ -41,6 +41,7 @@ async function profileApi(payload,restore=false){
 }
 let accountData=null,accountBusy=false,profilePane='library',settingsPane='look',accountProblem='',autostartInfo={supported:false,enabled:false}
 async function loadAutostart(){
+ if(typeof isWebMode==='function'&&isWebMode())return
  try{
   const r=await fetch('/api/autostart',{cache:'no-store'})
   if(r.headers.get('content-type')?.includes('json')){autostartInfo=await r.json();if(page==='settings')draw()}

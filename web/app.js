@@ -37,6 +37,7 @@ function playlistArt(name,firstTrackIdx){
 }
 const offlineMap=new Map()
 async function loadOfflineList(){
+ if(typeof isWebMode==='function'&&isWebMode())return
  try{
   const r=await fetch('/api/offline',{cache:'no-store'})
   if(!r.headers.get('content-type')?.includes('json'))return

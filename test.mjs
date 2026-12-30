@@ -2223,3 +2223,50 @@ test('Mobile library uses main view, keeps actions and returns to a scrolled pla
  ctx.library()
  assert.equal(ctx.dialog,'Медиатека')
 })
+
+test('Web mode skips desktop-only /api/offline and /api/autostart requests',async()=>{
+ const appSrc=readFileSync('web/app.js','utf8')
+ const profSrc=readFileSync('web/profile.js','utf8')
+ const calls=[]
+ const ctx={isWebMode:()=>true,offlineMap:new Map(),tracks:[],state:{lists:[]},fetch:async url=>{calls.push(url);return {headers:{get:()=>''},json:async()=>({})}}}
+ runInNewContext(appSrc.slice(appSrc.indexOf('async function loadOfflineList(){'),appSrc.indexOf('function offlineEntry(')),ctx)
+ runInNewContext(profSrc.slice(profSrc.indexOf('async function loadAutostart(){'),profSrc.indexOf('async function toggleAutostart()')),ctx)
+ await ctx.loadOfflineList()
+ await ctx.loadAutostart()
+ assert.deepEqual(calls,[])
+})
+
+test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in economy',()=>{
+ const src=readFileSync('web/engine.js','utf8')
+ const warmed=[]
+ const makeCtx=quality=>({
+  id:0,queue:[0,1,2,3],repeat:false,
+  state:{noAutoplay:false,noClips:true,quality},
+  tracks:[{source:'yt',ref:'aaa11111111'},{source:'yt',ref:'bbb22222222'},{source:'yt',ref:'ccc33333333'},{source:'yt',ref:'ddd44444444'}],
+  navigator:{connection:{saveData:false}},
+  isWebMode:()=>true,
+  youtubeTrack:t=>t?.source==='yt'&&!!t?.ref,
+  resolved:i=>({source:'yt',ref:['aaa11111111','bbb22222222','ccc33333333','ddd44444444'][i]}),
+  prepare(){},warmQueue(){},loadClip(){},loadSound(){},
+  fetch:async url=>{warmed.push(url);return {ok:true}}
+ })
+ const normal=makeCtx('auto')
+ runInNewContext(src.slice(src.indexOf('const ytWarmed=new Set()'),src.indexOf('function waveRecording(')),normal)
+ normal.prepareNext()
+ assert.deepEqual(warmed,['/api/yt-audio?id=bbb22222222','/api/yt-audio?id=ccc33333333'])
+ warmed.length=0
+ const eco=makeCtx('economy')
+ runInNewContext(src.slice(src.indexOf('const ytWarmed=new Set()'),src.indexOf('function waveRecording(')),eco)
+ eco.prepareNext()
+ assert.deepEqual(warmed,[])
+})
+
+test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
+ const sw=readFileSync('web/sw.js','utf8')
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.8'/)
+ assert.match(sw,/req\.headers\.has\('range'\)/)
+ assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
+ assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
+ assert.match(sw,/url\.searchParams\.has\('v'\)/)
+})
+

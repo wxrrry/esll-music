@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdirSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { DatabaseSync } from 'node:sqlite'
@@ -23,6 +23,13 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
+const APP_VERSION = (() => {
+  try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '3.1.8') } catch { return '3.1.8' }
+})()
+const staticAssetCache = new Map()
+const avatarCache = new Map()
+const AVATAR_CACHE_TTL = 30 * 60 * 1000
+const AVATAR_CACHE_MAX = 64
 
 if(process.env.NODE_ENV==='production'){
   if(!process.env.SESSION_SECRET||SESSION_SECRET.length<32)throw Error('Set a persistent SESSION_SECRET of at least 32 characters')
@@ -767,17 +774,32 @@ createServer(async (req, res) => {
           if (!raw) { res.writeHead(400); return res.end() }
           const target = new URL(raw, issuerUrl.origin + '/')
           if (target.origin !== issuerUrl.origin) { res.writeHead(403); return res.end() }
+          const cacheKey = target.toString()
+          const hit = avatarCache.get(cacheKey)
+          if (hit && hit.expires > Date.now()) {
+            res.setHeader('Cache-Control', 'private, max-age=3600')
+            res.setHeader('ETag', hit.etag)
+            if (req.headers['if-none-match'] === hit.etag) {
+              res.writeHead(304)
+              return res.end()
+            }
+            res.writeHead(200, { 'Content-Type': hit.ct })
+            return res.end(hit.buf)
+          }
           const headers = {}
           const sid = getSid(req)
           if (sid) {
             try { headers.Authorization = `Bearer ${await ensureUserEsllToken(sid, false)}` } catch {}
           }
-          const r = await resilientFetch(target.toString(), { headers, timeoutMs: 8000 }, 1)
+          const r = await resilientFetch(cacheKey, { headers, timeoutMs: 8000 }, 1)
           const ct = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
           if (!r.ok || !ct.startsWith('image/')) { res.writeHead(404); return res.end() }
           const buf = Buffer.from(await r.arrayBuffer())
           if (!buf.length || buf.length > 5 * 1024 * 1024) { res.writeHead(413); return res.end() }
-          res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'private, max-age=300' })
+          const etag = `W/"${buf.length}-${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12)}"`
+          if (avatarCache.size >= AVATAR_CACHE_MAX) avatarCache.delete(avatarCache.keys().next().value)
+          avatarCache.set(cacheKey, { buf, ct, etag, expires: Date.now() + AVATAR_CACHE_TTL })
+          res.writeHead(200, { 'Content-Type': ct, 'Cache-Control': 'private, max-age=3600', 'ETag': etag })
           return res.end(buf)
         } catch {
           res.writeHead(404)
@@ -1038,13 +1060,48 @@ createServer(async (req, res) => {
 
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
     if (!/^[a-z0-9_-]+\.[a-z0-9]+$/i.test(name)) throw Error()
-    let buf = await readFile(new URL('./web/' + name, import.meta.url))
-    if (name === 'index.html') {
-      const sdk=url.searchParams.get('tg')==='1'?'<script src="https://telegram.org/js/telegram-web-app.js"></script>':''
-      buf = Buffer.from(buf.toString().replace('<html lang="ru">', '<html lang="ru" data-web>').replace('<!--telegram-sdk-->',sdk))
+    const fileUrl = new URL('./web/' + name, import.meta.url)
+    const st = await stat(fileUrl)
+    const cached = staticAssetCache.get(name)
+    let buf
+    let etag
+    if (cached && cached.mtimeMs === st.mtimeMs) {
+      buf = cached.buf
+      etag = cached.etag
+    } else {
+      buf = await readFile(fileUrl)
+      etag = `W/"${buf.length}-${Math.trunc(st.mtimeMs)}"`
+      if (buf.length <= 512 * 1024) {
+        if (staticAssetCache.size >= 80) staticAssetCache.delete(staticAssetCache.keys().next().value)
+        staticAssetCache.set(name, { buf, mtimeMs: st.mtimeMs, etag })
+      }
     }
-    if(name!=='index.html')res.setHeader('Cache-Control',/\.(woff2|png)$/.test(name)?'public, max-age=86400':'no-cache')
-    res.setHeader('Content-Type', types[name.split('.').pop()] || 'application/octet-stream')
+    const ct = types[name.split('.').pop()] || 'application/octet-stream'
+    if (name === 'index.html') {
+      const sdk = url.searchParams.get('tg') === '1' ? '<script src="https://telegram.org/js/telegram-web-app.js"></script>' : ''
+      const html = buf.toString()
+        .replace('<html lang="ru">', '<html lang="ru" data-web>')
+        .replace('<!--telegram-sdk-->', sdk)
+        .replace(/href="([a-z0-9_-]+\.css)"/gi, `href="$1?v=${APP_VERSION}"`)
+        .replace(/src="([a-z0-9_-]+\.js)"/gi, `src="$1?v=${APP_VERSION}"`)
+      buf = Buffer.from(html)
+      res.setHeader('Cache-Control', 'no-store')
+    } else if (name === 'sw.js') {
+      res.setHeader('Cache-Control', 'no-cache')
+    } else {
+      const cacheControl = url.searchParams.has('v')
+        ? 'public, max-age=31536000, immutable'
+        : /\.(woff2|png)$/.test(name)
+          ? 'public, max-age=86400'
+          : 'public, max-age=0, must-revalidate'
+      res.setHeader('Cache-Control', cacheControl)
+      res.setHeader('ETag', etag)
+      if (name !== 'manifest.webmanifest' && req.headers['if-none-match'] === etag) {
+        res.writeHead(304)
+        return res.end()
+      }
+    }
+    res.setHeader('Content-Type', ct)
     const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
     if (range) {
       const from = +range[1]
