@@ -42,37 +42,65 @@ function guessMime(url){
  return 'audio/mp4'
 }
 
-async function getVisitorData(force=false){
+async function postJson(url,headers,payload,proxy,timeoutMs=6000){
+ const body=JSON.stringify(payload)
+ if(!proxy){
+  const r=await fetch(url,{method:'POST',headers,body,signal:AbortSignal.timeout(timeoutMs)})
+  if(!r.ok)return null
+  return r.json().catch(()=>null)
+ }
+ return new Promise(resolve=>{
+  const args=['-sS','--max-time',String(Math.max(2,Math.ceil(timeoutMs/1000))),'--proxy',proxy,'-X','POST']
+  for(const [k,v] of Object.entries(headers))args.push('-H',`${k}: ${v}`)
+  args.push('--data-binary','@-',url)
+  const child=spawn('curl',args,{stdio:['pipe','pipe','ignore']})
+  const chunks=[]
+  let total=0
+  const timer=setTimeout(()=>{try{child.kill('SIGKILL')}catch{};resolve(null)},timeoutMs+1500)
+  child.stdout.on('data',c=>{
+   total+=c.length
+   if(total<=2*1024*1024)chunks.push(c)
+  })
+  child.on('error',()=>{clearTimeout(timer);resolve(null)})
+  child.on('close',code=>{
+   clearTimeout(timer)
+   if(code!==0)return resolve(null)
+   try{resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))}catch{resolve(null)}
+  })
+  try{child.stdin.end(body)}catch{clearTimeout(timer);resolve(null)}
+ })
+}
+
+async function getVisitorData(force=false,proxy=''){
  if(!force&&visitorCache.value&&visitorCache.expires>Date.now())return visitorCache.value
  try{
-  const r=await fetch('https://www.youtube.com/youtubei/v1/guide?prettyPrint=false',{
-   method:'POST',
-   headers:{'Content-Type':'application/json','User-Agent':VISIONOS_UA},
-   body:JSON.stringify({context:{client:{clientName:'WEB',clientVersion:'2.20261201.00.00'}}}),
-   signal:AbortSignal.timeout(5000)
-  })
-  if(!r.ok)return ''
-  const data=await r.json().catch(()=>({}))
+  const data=await postJson(
+   'https://www.youtube.com/youtubei/v1/guide?prettyPrint=false',
+   {'Content-Type':'application/json','User-Agent':VISIONOS_UA},
+   {context:{client:{clientName:'WEB',clientVersion:'2.20261201.00.00'}}},
+   proxy,
+   5000
+  )
   const value=String(data?.responseContext?.visitorData||'')
   if(value)visitorCache={value,expires:Date.now()+VISITOR_TTL}
   return value
  }catch{return ''}
 }
 
-async function resolveViaVisionOS(videoId,retry=false){
- const vis=await getVisitorData(retry)
+async function resolveViaVisionOS(videoId,retry=false,proxy=''){
+ const vis=await getVisitorData(retry,proxy)
  if(!vis)return null
  try{
-  const r=await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false',{
-   method:'POST',
-   headers:{
+  const data=await postJson(
+   'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+   {
     'Content-Type':'application/json',
     'User-Agent':VISIONOS_UA,
     'X-YouTube-Client-Name':'101',
     'X-YouTube-Client-Version':'1.02',
     'X-Goog-Visitor-Id':vis
    },
-   body:JSON.stringify({
+   {
     videoId,
     context:{
      client:{
@@ -90,16 +118,15 @@ async function resolveViaVisionOS(videoId,retry=false){
     },
     contentCheckOk:true,
     racyCheckOk:true
-   }),
-   signal:AbortSignal.timeout(6000)
-  })
-  if(!r.ok)return null
-  const data=await r.json().catch(()=>null)
+   },
+   proxy,
+   6000
+  )
   const status=data?.playabilityStatus?.status
   if(status!=='OK'){
    if(!retry&&(status==='LOGIN_REQUIRED'||status==='UNPLAYABLE')){
     visitorCache={value:'',expires:0}
-    return resolveViaVisionOS(videoId,true)
+    return resolveViaVisionOS(videoId,true,proxy)
    }
    return null
   }
@@ -123,11 +150,8 @@ export async function resolveYoutubeAudio(videoId){
  if(inFlight.has(videoId))return inFlight.get(videoId)
  const task=(async()=>{
   const proxy=getProxy()
-  let data=null
-  // Direct VISIONOS InnerTube resolves in ~60-120ms without spawning Python.
-  if(!proxy){
-   data=await resolveViaVisionOS(videoId)
-  }
+  // Direct VISIONOS InnerTube resolves in ~60-200ms (including via SOCKS5/HTTP proxy).
+  let data=await resolveViaVisionOS(videoId,false,proxy)
   if(!data){
    const bin=findYtDlp()
    if(bin){
@@ -268,14 +292,53 @@ function parseTotalFromContentRange(cr){
  return m?Number(m[1]):0
 }
 
+function fetchCurlChunk(url,ua,from,to,proxy,isClosed){
+ return new Promise(resolve=>{
+  const args=['-sS','-i','--no-buffer','--max-time','15','--proxy',proxy,'-A',ua,'-H',`Range: bytes=${from}-${to}`,url]
+  const child=spawn('curl',args,{stdio:['ignore','pipe','ignore']})
+  let buf=Buffer.alloc(0)
+  let headersDone=false
+  let settled=false
+  const finish=val=>{if(!settled){settled=true;resolve(val)}}
+  const kill=()=>{try{if(!child.killed)child.kill('SIGKILL')}catch{}}
+  const bodyChunks=[]
+  let status=0
+  let headers={}
+  child.stdout.on('data',chunk=>{
+   if(isClosed()){kill();return finish(null)}
+   if(headersDone){bodyChunks.push(chunk);return}
+   buf=Buffer.concat([buf,chunk])
+   while(!headersDone){
+    const sep=buf.indexOf('\r\n\r\n')
+    if(sep===-1){
+     if(buf.length>65536){kill();return finish(null)}
+     return
+    }
+    const rawBlock=buf.subarray(0,sep).toString('latin1')
+    buf=buf.subarray(sep+4)
+    const parsed=parseHttpHeaderBlock(rawBlock)
+    if(/connection established/i.test(rawBlock.split('\r\n')[0]||'')||(parsed.status>=100&&parsed.status<200)){
+     continue
+    }
+    status=parsed.status
+    headers=parsed.headers
+    headersDone=true
+    if(buf.length>0){bodyChunks.push(buf);buf=Buffer.alloc(0)}
+   }
+  })
+  child.on('error',()=>finish(null))
+  child.on('close',()=>{
+   if(!headersDone)return finish(null)
+   finish({status,headers,bodyBuffer:Buffer.concat(bodyChunks)})
+  })
+ })
+}
+
 export async function streamYoutubeAudio(req,res,videoId){
  if(!SAFE_YT_ID.test(String(videoId||''))){res.writeHead(400);return res.end()}
  let info=await resolveYoutubeAudio(videoId)
  if(!info){res.writeHead(404);return res.end()}
  const proxy=getProxy()
- if(proxy){
-  return streamViaCurlProxy(req,res,videoId,info,proxy,false)
- }
  let closed=false
  const onClose=()=>{closed=true}
  res.on('close',onClose)
@@ -283,6 +346,23 @@ export async function streamYoutubeAudio(req,res,videoId){
  const start=parsed?parsed.start:0
  const requestedEnd=parsed?parsed.end:null
  const fetchChunk=async(from,to)=>{
+  if(proxy){
+   let r=await fetchCurlChunk(info.url,info.ua||UA,from,to,proxy,()=>closed)
+   if(r?.status===403&&!closed){
+    streamCache.delete(videoId)
+    const next=await resolveYoutubeAudio(videoId)
+    if(!next)return null
+    info=next
+    r=await fetchCurlChunk(info.url,info.ua||UA,from,to,proxy,()=>closed)
+   }
+   if(!r)return null
+   return {
+    status:r.status,
+    ok:r.status>=200&&r.status<300,
+    headers:{get:k=>r.headers[String(k).toLowerCase()]||null},
+    bodyBuffer:r.bodyBuffer
+   }
+  }
   const headers={'User-Agent':info.ua||UA,'Range':`bytes=${from}-${to}`}
   let upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(15000)})
   if(upstream.status===403){
@@ -339,16 +419,11 @@ export async function streamYoutubeAudio(req,res,videoId){
      res.writeHead(upstream.status===206?206:200,outHeaders)
     }
    }
-   if(!upstream.body)break
-   const reader=upstream.body.getReader()
    let chunkBytes=0
-   try{
-    while(!closed){
-     const {done,value}=await reader.read()
-     if(done)break
-     if(!value?.byteLength)continue
-     chunkBytes+=value.byteLength
-     if(!res.write(value)){
+   if(upstream.bodyBuffer){
+    if(upstream.bodyBuffer.length>0&&!closed){
+     chunkBytes=upstream.bodyBuffer.length
+     if(!res.write(upstream.bodyBuffer)){
       await new Promise(resolve=>{
        const doneWait=()=>{res.off('drain',doneWait);res.off('close',doneWait);resolve()}
        res.once('drain',doneWait)
@@ -356,8 +431,26 @@ export async function streamYoutubeAudio(req,res,videoId){
       })
      }
     }
-   }finally{
-    try{reader.cancel()}catch{}
+   }else{
+    if(!upstream.body)break
+    const reader=upstream.body.getReader()
+    try{
+     while(!closed){
+      const {done,value}=await reader.read()
+      if(done)break
+      if(!value?.byteLength)continue
+      chunkBytes+=value.byteLength
+      if(!res.write(value)){
+       await new Promise(resolve=>{
+        const doneWait=()=>{res.off('drain',doneWait);res.off('close',doneWait);resolve()}
+        res.once('drain',doneWait)
+        res.once('close',doneWait)
+       })
+      }
+     }
+    }finally{
+     try{reader.cancel()}catch{}
+    }
    }
    pos+=chunkBytes
    refCount+=1
