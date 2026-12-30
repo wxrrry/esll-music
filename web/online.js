@@ -313,7 +313,11 @@ function versionButton(i){
 function isClip(){return !!resolved(id)?.clip}
 async function startClip(i,t,token){
  try{
- clockTimer=setTimeout(()=>{if(token===playerSeq){closeOnline();audio.pause();retryRecording(i,t)}},9000)
+ clockTimer=setTimeout(()=>{
+  if(token!==playerSeq)return
+  if(!audio.paused&&audio.currentTime>0.2){starting=false;draw();return}
+  closeOnline();audio.pause();retryRecording(i,t)
+ },9000)
  const data=await loadClip(t.clip)
  if(token!==playerSeq)return
  if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
@@ -403,7 +407,7 @@ async function playOnline(i,t=resolved(i)){
  if(audiusTrack(t)){
   draw();loadedAudio=i
   const fail=()=>{if(valid()){closeOnline();audio.pause();retryRecording(i,t)}}
-  audio.onerror=fail;clockTimer=setTimeout(fail,9000)
+  audio.onerror=fail;clockTimer=setTimeout(()=>{if(!audio.paused&&audio.currentTime>0.2)return;fail()},12000)
   const url='https://api.audius.co/v1/tracks/'+t.ref+'/stream?app_name=esll-music'
   if(typeof prepareAudioCors==='function')prepareAudioCors(url)
   audio.src=url
@@ -416,7 +420,7 @@ async function playOnline(i,t=resolved(i)){
  draw()
  const fail=()=>{if(valid()){closeOnline();draw();retryRecording(i,t)}}
  try{
- clockTimer=setTimeout(fail,6000)
+ clockTimer=setTimeout(fail,10000)
  if(typeof recordings==='function')recordings(i).then(items=>{
   if(!valid()||began||state.noClips||mix)return
   const alt=items.find(x=>x.clip)

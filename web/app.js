@@ -554,7 +554,14 @@ audio.onplaying=()=>{
 audio.addEventListener('seeked',()=>partyChanged(true))
 audio.addEventListener('ratechange',()=>partyChanged())
 audio.onpause=()=>{partyChanged();saveResume(true);draw()};audio.onended=()=>repeatMode()==='one'?playAudio():advanceQueue()
-audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)}
+audio.ontimeupdate=()=>{
+ if(!tracks[id]||tracks[id].source&&!usingAudio())return
+ if(loadedAudio===id&&!audio.paused&&audio.currentTime>0.2){
+  clearTimeout(clockTimer);clearTimeout(stalledTimer)
+  if(starting){starting=false;rememberSuccess(id);recordListen();prepareNext();saveResume(true);draw()}
+ }
+ syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)
+}
 seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{if(typeof overlap!=='undefined'&&overlap)overlap.muted=audio.muted;if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}

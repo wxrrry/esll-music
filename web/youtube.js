@@ -66,10 +66,19 @@ async function tryDirectYouTubeAudio(i,t,valid){
   loadedAudio=i
   if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
   const fail=()=>{if(valid()&&activeFile?.ytDirect){activeFile=null;closeOnline();retryRecording(i,t)}}
+  const onTimeout=()=>{
+   if(!valid()||!activeFile?.ytDirect)return
+   if(!audio.paused&&audio.currentTime>0.2){starting=false;draw();return}
+   fail()
+  }
   audio.onerror=fail
-  clockTimer=setTimeout(fail,12000)
+  clockTimer=setTimeout(onTimeout,15000)
   audio.src=data.url
   await (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play())
+  if(valid()&&!audio.paused&&audio.currentTime>0.2){
+   clearTimeout(clockTimer)
+   if(typeof stalledTimer!=='undefined')clearTimeout(stalledTimer)
+  }
   return true
  }catch(e){
   if(e?.name==='NotAllowedError'&&valid()){

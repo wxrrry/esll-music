@@ -2263,10 +2263,42 @@ test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in eco
 
 test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
  const sw=readFileSync('web/sw.js','utf8')
- assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.8'/)
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.9'/)
  assert.match(sw,/req\.headers\.has\('range'\)/)
  assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
  assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
  assert.match(sw,/url\.searchParams\.has\('v'\)/)
+})
+
+test('Direct YouTube startup timeout does not skip a track that is already playing',async()=>{
+ const src=readFileSync('web/youtube.js','utf8')
+ let timerFn=null,retried=0,drawn=0
+ const makeCtx=audio=>({
+  activeFile:null,loadedAudio:-1,starting:true,clockTimer:null,stalledTimer:null,
+  AbortSignal:{timeout:()=>undefined},
+  audio,
+  fetch:async()=>({headers:{get:()=>'application/json'},json:async()=>({ok:true,url:'/api/yt-stream?id=abc12345678'})}),
+  setTimeout:fn=>{timerFn=fn;return 1},
+  clearTimeout(){},
+  closeOnline(){},
+  retryRecording(){retried++},
+  draw(){drawn++}
+ })
+ const playingAudio={paused:false,currentTime:3.5,src:'',onerror:null,play:async()=>{}}
+ const ctxPlaying=makeCtx(playingAudio)
+ runInNewContext(src.slice(src.indexOf('async function tryDirectYouTubeAudio('),src.indexOf('async function playYouTube(')),ctxPlaying)
+ assert.equal(await ctxPlaying.tryDirectYouTubeAudio(0,{ref:'abc12345678'},()=>true),true)
+ timerFn()
+ assert.equal(retried,0)
+ assert.equal(ctxPlaying.starting,false)
+ assert.equal(drawn,1)
+
+ retried=0
+ const stalledAudio={paused:false,currentTime:0,src:'',onerror:null,play:async()=>{}}
+ const ctxStalled=makeCtx(stalledAudio)
+ runInNewContext(src.slice(src.indexOf('async function tryDirectYouTubeAudio('),src.indexOf('async function playYouTube(')),ctxStalled)
+ assert.equal(await ctxStalled.tryDirectYouTubeAudio(0,{ref:'abc12345678'},()=>true),true)
+ timerFn()
+ assert.equal(retried,1)
 })
 
