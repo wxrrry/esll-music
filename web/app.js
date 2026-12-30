@@ -199,30 +199,49 @@ const pages={home:['house','Главная'],all:['compass','Обзор'],fav:['
 
 function nav(p){return btn(pages[p][0],pages[p][1],"go('"+p+"')","nav "+p+(p===page?" active":""))}
 function library(){
+ modal('Медиатека',libraryContents(false),'library')
+}
+function openMobileLibrary(){
+ if(page!=='library'&&navHistory[navIndex-1]==='library')return navBack()
+ go('library')
+}
+function renderLibrary(){
+ shown=[]
+ view.innerHTML='<section class="libraryPage" aria-labelledby="libraryTitle"><h1 id="libraryTitle">Медиатека</h1>'+libraryContents(true)+'</section>'
+}
+function libraryContents(mobile){
  const favCount=state.fav.length
  const recentCount=state.recent.length
- const showFiles=!(typeof isWebMode==='function'&&isWebMode())||offlineMap.size>0
- const filesCount=tracks.filter(t=>!t.source).length+offlineMap.size
+ const filesCount=tracks.filter(t=>!t.source&&!t.removed).length+offlineMap.size
+ const showFiles=filesCount>0||!(typeof isWebMode==='function'&&isWebMode())
  const listsHtml=state.lists.length
-  ?'<div class="libLists">'+state.lists.map(([n,i,...rest],k)=>'<button class="libRow" onclick="go('+k+')">'+playlistArt(n,i)+'<span class="cut"><b>'+esc(n)+'</b><small>Треков · '+(i===undefined?0:rest.length+1)+'</small></span>'+ic('chevron-right','libArrow')+'</button>').join('')+'</div>'
+  ?'<div class="libLists">'+state.lists.map(([n,i,...rest],k)=>'<button class="libRow" onclick="go('+k+')">'+playlistArt(n,i)+'<span class="cut"><b>'+esc(n)+'</b><small>'+(listMetaOf(n).rule?'Умный плейлист':'Треков · '+(i===undefined?0:rest.length+1))+'</small></span>'+ic('chevron-right','libArrow')+'</button>').join('')+'</div>'
   :'<div class="libEmpty">'+ic('list-music')+'<b>Плейлистов пока нет</b><small>Создайте подборку или импортируйте ссылку из Spotify, Apple Music или Яндекс Музыки.</small></div>'
- modal('Медиатека','<div class="libSheet">'
+ const actions='<div class="libActions">'
+  +'<button class="cta" onclick="createList()">'+ic('plus')+(mobile?'Создать':'Создать плейлист')+'</button>'
+  +'<button class="libSecBtn" onclick="importBox()">'+ic('list-plus')+(mobile?'Импорт':'Импорт по ссылке')+'</button></div>'
+ const tools=mobile
+  ?'<div class="libraryTools">'+[
+   ['sparkles','Умный плейлист','smartEditor()'],['folder','Папки и подписки','shelf()'],
+   ['trash-2','Корзина','openTrash()'],['database','Копии','archivePanel()']
+  ].map(([icon,label,action])=>'<button onclick="'+action+'">'+ic(icon)+label+'</button>').join('')+'</div>'
+  :'<div class="chips"><button onclick="smartEditor()">Умный плейлист</button><button onclick="shelf()">Папки и подписки</button><button onclick="openTrash()">Корзина</button><button onclick="archivePanel()">Копии</button></div>'
+ return '<div class="libSheet">'
   +'<div class="libQuick">'
    +'<button class="libTile fav" onclick="go(&quot;fav&quot;)"><span class="libIcon">'+ic('heart')+'</span><span class="cut"><b>Любимые</b><small>Треков · '+favCount+'</small></span></button>'
    +'<button class="libTile" onclick="go(&quot;recent&quot;)"><span class="libIcon">'+ic('history')+'</span><span class="cut"><b>История</b><small>Треков · '+recentCount+'</small></span></button>'
    +(showFiles?'<button class="libTile wide" onclick="go(&quot;local&quot;)"><span class="libIcon">'+ic('folder')+'</span><span class="cut"><b>Мои файлы и офлайн</b><small>Сохранено · '+filesCount+'</small></span>'+ic('chevron-right','libArrow')+'</button>':'')
   +'</div>'
   +'<div class="libHead"><b>Плейлисты</b><span class="libCount">'+state.lists.length+'</span></div>'
-  +'<div class="chips"><button onclick="smartEditor()">Умный плейлист</button><button onclick="shelf()">Папки и подписки</button><button onclick="openTrash()">Корзина</button><button onclick="archivePanel()">Копии</button></div>'
+  +(mobile?actions:tools)
   +listsHtml
-  +'<div class="libActions">'
-   +'<button class="cta" onclick="createList()">'+ic('plus')+'Создать плейлист</button>'
-   +'<button class="libSecBtn" onclick="importBox()">'+ic('list-plus')+'Импорт по ссылке</button>'
-  +'</div>'
- +'</div>','library')
+  +(mobile?tools:actions)
+ +'</div>'
 }
 function findTracks(){pop.close();showFinder();query.focus();query.select()}
+let libraryScroll=0
 function go(p){
+ if(page==='library'&&p!==page)libraryScroll=view.scrollTop
  if(p!==page)resetListView()
  if(page!==p&&!state.still&&typeof view.animate==='function'&&!matchMedia('(prefers-reduced-motion: reduce)').matches)view.animate([{opacity:.55,transform:'translateY(6px)'},{opacity:1,transform:'none'}],{duration:210,easing:'ease-out'})
  if(p==='queue')return toggleQueueDrawer(true)
@@ -234,6 +253,7 @@ function go(p){
   navIndex=navHistory.length-1
  }
  if(typeof p==='number')prepare(state.lists[p].slice(1,6),true);hideFinder();found=[];searchStatus='';page=p;query.value='';side.classList.remove('open');pop.close();view.scrollTop=0;draw()
+ if(p==='library'&&navigatingHistory)view.scrollTop=libraryScroll
 }
 function trackSig(t){
  if(!t)return ''
@@ -385,7 +405,7 @@ if(mobileTabsEl){
  mobileTabsEl.innerHTML=[
   '<button class="'+(page==='home'?'active':'')+'" onclick="go(&quot;home&quot;)">'+ic('home')+'<span>Главная</span></button>',
   '<button onclick="showFinder()">'+ic('search')+'<span>Поиск</span></button>',
-  '<button class="'+(page==='library'||page==='fav'||page==='recent'||typeof page==='number'?'active':'')+'" onclick="library()">'+ic('library')+'<span>Медиатека</span></button>',
+  '<button class="'+(page==='library'||page==='fav'||page==='recent'||page==='local'||typeof page==='number'?'active':'')+'" onclick="openMobileLibrary()">'+ic('library')+'<span>Медиатека</span></button>',
   '<button id="mobileQueue" onclick="toggleQueueDrawer()">'+ic('list-music')+'<span>Очередь</span></button>',
   '<button class="'+(page==='profile'||page==='friend'?'active':'')+(inc?' hasBadge':'')+'" onclick="profile()">'+ic('user-round')+'<span>Профиль</span></button>'
  ].join('')
@@ -394,6 +414,7 @@ if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
 let all=tracks.map((_,i)=>i),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist();else if(page==='album')renderAlbum()
 else if(page==='home')renderHome()
+else if(page==='library')renderLibrary()
 else if(page==='profile')renderProfile()
 else if(page==='friend')renderFriendProfile()
 else if(page==='settings')renderSettings()

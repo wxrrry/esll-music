@@ -2196,3 +2196,30 @@ test('Mobile web keeps native audio for visuals, saves on hide and exposes lock 
  handlers.emptied()
  assert.equal(positions.at(-1),undefined)
 })
+
+test('Mobile library uses main view, keeps actions and returns to a scrolled playlist list',()=>{
+ const src=readFileSync('web/app.js','utf8')
+ const ctx={page:'home',navIndex:0,navHistory:['home'],navigatingHistory:false,view:{scrollTop:0},shown:[1],
+  state:{lists:[['Sample',0]],fav:[0],recent:[],still:true},tracks:[{source:'yt'}],offlineMap:new Map(),
+  isWebMode:()=>true,playlistArt:()=>'',esc:s=>s,ic:()=>'',listMetaOf:()=>({}),queueDrawerOpen:false,
+  hideFinder(){},resetListView(){},query:{},side:{classList:{remove(){}}},pop:{close(){}},prepare(){},
+  draw(){if(ctx.page==='library')ctx.renderLibrary()},modal(title){ctx.dialog=title}}
+ runInNewContext(src.slice(src.indexOf('function library(){'),src.indexOf('function trackSig('))+
+  src.slice(src.indexOf('function navBack()'),src.indexOf('function navForward()')),ctx)
+ ctx.openMobileLibrary()
+ assert.equal(ctx.page,'library')
+ assert.equal(ctx.dialog,undefined)
+ assert.match(ctx.view.innerHTML,/libraryPage/)
+ assert.match(ctx.view.innerHTML,/Sample/)
+ for(const action of ['createList','importBox','smartEditor','shelf','openTrash','archivePanel'])assert.ok(ctx.view.innerHTML.includes(action+'()'))
+ ctx.view.scrollTop=235
+ ctx.go(0)
+ ctx.openMobileLibrary()
+ assert.equal(ctx.view.scrollTop,235)
+ assert.equal(ctx.navIndex,1)
+ ctx.state.lists=[]
+ ctx.renderLibrary()
+ assert.match(ctx.view.innerHTML,/Плейлистов пока нет/)
+ ctx.library()
+ assert.equal(ctx.dialog,'Медиатека')
+})
