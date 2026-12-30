@@ -1,7 +1,12 @@
 services:
   esll-music-web:
     build: .
-    container_name: esll-music-web
+    init: true
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
@@ -11,6 +16,27 @@ services:
       - ./data:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
-      interval: 30s
+      interval: 15s
       timeout: 5s
       retries: 3
+
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      esll-music-web:
+        condition: service_healthy
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  certificates:
+  caddy_config:

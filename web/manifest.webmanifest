@@ -2,12 +2,14 @@
   "name": "ESLL // MUSIC",
   "short_name": "ESLL Music",
   "description": "Музыкальный плеер ESLL // MUSIC с синхронизацией через ESLL ID",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#070709",
   "theme_color": "#070709",
   "icons": [
+    {"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
     {
       "src": "/icon-512.png",
       "sizes": "512x512",

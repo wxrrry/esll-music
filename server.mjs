@@ -24,6 +24,13 @@ const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
 
+if(process.env.NODE_ENV==='production'){
+  if(!process.env.SESSION_SECRET||SESSION_SECRET.length<32)throw Error('Set a persistent SESSION_SECRET of at least 32 characters')
+  const origin=new URL(process.env.PUBLIC_URL)
+  if(origin.protocol!=='https:'||origin.origin+'/'!==origin.href||origin.username||origin.password)throw Error('PUBLIC_URL must be an HTTPS origin')
+  if(CATALOG_UPSTREAM&&new URL(CATALOG_UPSTREAM).origin===origin.origin)throw Error('CATALOG_UPSTREAM must not point to this site')
+}
+
 const JAM_RELAY_TTL = 2 * 60 * 60 * 1000
 const JAM_RELAY_MAX_EVENTS = 120
 const JAM_TOPIC_RE = /^(?:esll-music-jam-v1-[A-Z0-9]{6}|esll-friends-[a-f0-9]{64}|esll-p-[a-f0-9]{32}|esll-v2-[a-f0-9]{40})$/
@@ -163,8 +170,8 @@ async function tgCall(method, body, timeoutMs = 30000) {
 }
 
 function startTelegramPolling() {
-  if (!TELEGRAM_BOT_TOKEN) return
-  const webUrl = `${String(process.env.PUBLIC_URL || 'https://music.esllstudio.ru').replace(/\/+$/, '')}/`
+  if (!TELEGRAM_BOT_TOKEN || TELEGRAM_WEBHOOK_SECRET) return
+  const webUrl = `${String(process.env.PUBLIC_URL || 'https://music.esllstudio.ru').replace(/\/+$/, '')}/?tg=1`
   let offset = 0
   ;(async () => {
     try {
@@ -385,9 +392,15 @@ createServer(async (req, res) => {
       res.writeHead(400)
       return res.end()
     }
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','strict-origin-when-cross-origin')
+    res.setHeader('Cache-Control','no-store')
     const base = publicBase(req)
     const url = new URL(req.url, base)
 
+    if (req.method==='POST' && req.headers.origin && req.headers.origin!==new URL(base).origin && req.headers.cookie) {
+      return sendJson(res,{error:'Origin mismatch'},403)
+    }
     if (url.pathname === '/healthz') {
       return sendJson(res, { ok: true, mode: 'web' })
     }
@@ -456,7 +469,7 @@ createServer(async (req, res) => {
         const chatId = msg?.chat?.id
         const text = String(msg?.text || '').trim()
         if (chatId && text) {
-          return sendJson(res, { method: 'sendMessage', chat_id: chatId, ...buildTgReply(text, `${base}/`) })
+          return sendJson(res, { method: 'sendMessage', chat_id: chatId, ...buildTgReply(text, `${base}/?tg=1`) })
         }
         return sendJson(res, { ok: true })
       }
@@ -1027,15 +1040,17 @@ createServer(async (req, res) => {
     if (!/^[a-z0-9_-]+\.[a-z0-9]+$/i.test(name)) throw Error()
     let buf = await readFile(new URL('./web/' + name, import.meta.url))
     if (name === 'index.html') {
-      buf = Buffer.from(buf.toString().replace('<html lang="ru">', '<html lang="ru" data-web>').replace('<!--telegram-sdk-->','<script src="https://telegram.org/js/telegram-web-app.js"></script>'))
+      const sdk=url.searchParams.get('tg')==='1'?'<script src="https://telegram.org/js/telegram-web-app.js"></script>':''
+      buf = Buffer.from(buf.toString().replace('<html lang="ru">', '<html lang="ru" data-web>').replace('<!--telegram-sdk-->',sdk))
     }
+    if(name!=='index.html')res.setHeader('Cache-Control',/\.(woff2|png)$/.test(name)?'public, max-age=86400':'no-cache')
     res.setHeader('Content-Type', types[name.split('.').pop()] || 'application/octet-stream')
     const range = req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
     if (range) {
       const from = +range[1]
       const to = Math.min(buf.length - 1, range[2] ? +range[2] : buf.length - 1)
       if (from > to) {
-        res.writeHead(416)
+        res.writeHead(416,{'Content-Range':'bytes */'+buf.length})
         return res.end()
       }
       res.writeHead(206, { 'Content-Range': 'bytes ' + from + '-' + to + '/' + buf.length, 'Content-Length': to - from + 1 })

@@ -135,9 +135,14 @@ function eqCanProcessUrl(src){
   return false
  }catch{return false}
 }
+// A MediaElementAudioSourceNode cannot be detached on lock. Avoid it for visuals alone.
+function reactiveAudioGraph(){
+ return state.reactiveWave!==false&&!(typeof isWebMode==='function'&&isWebMode()&&
+  (window.matchMedia?.('(pointer: coarse)')?.matches||/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)))
+}
 function prepareAudioCors(url){
  if(typeof audio==='undefined')return
- const needGraph=!!state.eqEnabled||clampReverb(state.reverb??0)>0.01||state.reactiveWave!==false
+ const needGraph=!!state.eqEnabled||clampReverb(state.reverb??0)>0.01||reactiveAudioGraph()
  if(needGraph&&eqCanProcessUrl(url))audio.crossOrigin='anonymous'
  else if(!eqSource)audio.removeAttribute('crossorigin')
 }
@@ -292,7 +297,7 @@ function setPan(v){
 function applyEq(){
  const enabled=!!state.eqEnabled
  const gains=getEqGains()
- const needGraph=enabled||clampReverb(state.reverb??0)>0.01||!!state.normalize||!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.01||(state.reactiveWave!==false&&eqCanProcessUrl(audio.currentSrc||audio.src))
+ const needGraph=enabled||clampReverb(state.reverb??0)>0.01||!!state.normalize||!!state.mode8d||Math.abs(clampPan(state.pan??0))>0.01||(reactiveAudioGraph()&&eqCanProcessUrl(audio.currentSrc||audio.src))
  if(needGraph&&ensureEqGraph()){
   if(eqCtx.state==='suspended')eqCtx.resume().catch(()=>{})
  }

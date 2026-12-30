@@ -4,8 +4,9 @@
     "start": "node local.mjs",
     "start:web": "node server.mjs",
     "test": "node --test test.mjs",
+    "build:web": "node scripts/telegram-build.mjs",
     "build:telegram": "node scripts/telegram-build.mjs",
     "build": "node build.mjs"
   },
-  "version": "3.1.1"
+  "version": "3.1.2"
 }

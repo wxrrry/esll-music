@@ -6,12 +6,39 @@ function activeDiscordId(){
 }
 function systemTransport(action){
  const now=Date.now()
- if(now-lastCommand<220)return
- lastCommand=now
+ if((action==='nexttrack'||action==='previoustrack')&&now-lastCommand<220)return
+ if(action==='nexttrack'||action==='previoustrack')lastCommand=now
  if(action==='play'&&!starting&&!isPlaying())toggle()
  if(action==='pause'&&isPlaying())toggle()
  if(action==='nexttrack')step(1)
  if(action==='previoustrack')step(-1)
+}
+function mediaPosition(player){
+ const {duration,currentTime,playbackRate}=player
+ if(!Number.isFinite(duration)||duration<=0||!Number.isFinite(currentTime)||!(playbackRate>0))return
+ try{navigator.mediaSession?.setPositionState?.({
+  duration,position:Math.max(0,Math.min(duration,currentTime)),playbackRate
+ })}catch{}
+}
+function bindWebPlayback(player){
+ let last=0
+ const sync=()=>{
+  if(id<0||!tracks[id]||(tracks[id].source&&!usingAudio()))return
+  mediaPosition(player)
+  last=Date.now()
+ }
+ player.addEventListener('play',()=>{
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+ })
+ for(const name of ['playing','pause','durationchange','seeked','ratechange'])player.addEventListener(name,sync)
+ player.addEventListener('emptied',()=>{try{navigator.mediaSession?.setPositionState?.()}catch{}})
+ player.addEventListener('timeupdate',()=>{if(Date.now()-last>=5000)sync()})
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)saveResume(true)
+  else refreshIntegration(true)
+  sync()
+ })
+ window.addEventListener('pageshow',sync)
 }
 function registerTransport(){
  if(desktopMode||!navigator.mediaSession)return
@@ -135,6 +162,7 @@ function dismissUpdate(){
  if(bar)bar.hidden=true
 }
 async function checkUpdates(force=false){
+ if(typeof isWebMode==='function'&&isWebMode())return null
  if(!force&&Date.now()-lastUpdateCheck<4*60*1000)return updateInfo
  lastUpdateCheck=Date.now()
  try{
@@ -178,19 +206,20 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'3.1.1'
- const desc=updateInfo?.available
+ const ver=updateInfo?.current||'3.1.2'
+ const web=typeof isWebMode==='function'&&isWebMode()
+ const desc=web?'Изменения применятся при следующем открытии страницы.':updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest
   :'Проверяет новые выпуски на github.com/wxrrry/esll-music'
- const action=updateInfo?.available
+ const action=web?'':updateInfo?.available
   ?'<div class="chips"><button class="cta" '+(updateBusy?'disabled':'')+' onclick="installUpdate()">'+(updateBusy?'Загрузка…':'Обновиться до '+esc(updateInfo.latest))+'</button><button onclick="checkUpdates(true)">Проверить</button></div>'
   :'<button onclick="checkUpdates(true)">Проверить обновления</button>'
  const bgRow=(typeof isWebMode==='function'&&isWebMode())?(
   typeof isTelegramApp==='function'&&isTelegramApp()
-   ?settingRow('Фоновое воспроизведение','Чтобы музыка играла при закрытом Telegram, откройте плеер в браузере и добавьте на экран «Домой».','<button class="cta" onclick="openExternalPlayer()">Открыть в браузере</button>')
+   ?settingRow('Фоновое воспроизведение','Откройте плеер в браузере и запустите трек там. После этого Telegram можно закрыть.','<button class="cta" onclick="openExternalPlayer()">Открыть в браузере</button>')
    :typeof isStandalonePwa==='function'&&isStandalonePwa()
-    ?settingRow('Фоновое воспроизведение','Установлено как приложение — работает отдельно от Telegram.','<span class="sourceTag">PWA активно</span>')
-    :settingRow('Фоновое воспроизведение','Установите ESLL // MUSIC на экран «Домой» для отдельного запуска и фоновой работы.','<button class="cta" onclick="openExternalPlayer()">Установить на экран</button>')
+    ?settingRow('Фоновое воспроизведение','При прослушивании сверните приложение. При полном закрытии звук остановится.','<span class="sourceTag">PWA активно</span>')
+    :settingRow('Фоновое воспроизведение','Запустите музыку и сверните браузер или заблокируйте экран. Оставьте вкладку открытой. Поддержка зависит от источника и браузера.','<button class="cta" onclick="openExternalPlayer()">Установить на экран</button>')
  ):''
  const sources=catalogueStatus?settingRow('Поиск по каталогам','Spotify · '+(catalogueStatus.spotify?'API подключён':'по ссылке')+'   /   SoundCloud · '+(catalogueStatus.soundcloud?'API подключён':'открытые страницы'),''):''
  return bgRow+sources+settingRow('Диагностика','Последние сбои на этом устройстве без названий песен и адресов','<button onclick="openHealth()">Открыть журнал</button>')+settingRow('Обновления · v'+esc(ver),desc,'<div class="updateActions">'+action+'<button type="button" class="historyButton" onclick="openPatchNotes()">'+ic('history')+'История версий</button></div>')+(typeof desktopMode!=='undefined'&&desktopMode?settingRow('Предыдущая версия','Посмотреть доступный стабильный выпуск для Windows','<button onclick="previewRollback()">Откат</button>'):'')

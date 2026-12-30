@@ -91,7 +91,7 @@ function saveResume(force=false){
  if(!force&&now-lastResumeSave<3000)return
  lastResumeSave=now
  const t=tracks[id]
- const pos=(usingAudio()&&Number.isFinite(audio.currentTime))?audio.currentTime:(Number(seek.value)*(t.d||0)/1000)
+ const pos=pendingResumeTime||((!t.source||usingAudio())&&Number.isFinite(audio.currentTime)?audio.currentTime:Number(seek.value)*(t.d||0)/1000)
  const data={
   track:(t.source||t.localSaved)?t:null,
   key:t.key||'',
@@ -536,7 +536,9 @@ audio.ontimeupdate=()=>{if(!tracks[id]||tracks[id].source&&!usingAudio())return;
 seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
 vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
 audio.onvolumechange=()=>{if(typeof overlap!=='undefined'&&overlap)overlap.muted=audio.muted;if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
-window.addEventListener('beforeunload',()=>saveResume(true))
+window.addEventListener('pagehide',()=>saveResume(true))
+if(desktopMode)window.addEventListener('beforeunload',()=>saveResume(true))
+else bindWebPlayback(audio)
 let dropDepth=0
 function ensureDropVeil(){
  let d=document.getElementById('dropVeil')

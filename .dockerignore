@@ -5,3 +5,7 @@
 !web/**
 !drizzle/
 !drizzle/**
+
+!scripts/
+scripts/*
+!scripts/check-vps.mjs

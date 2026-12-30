@@ -55,6 +55,15 @@ function handleTelegramStartParam(raw) {
 }
 
 async function initTelegramApp() {
+  // Existing Telegram launchers may still use / with signed data in the fragment.
+  if(isWebMode()&&!window.Telegram?.WebApp&&new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')){
+    await new Promise(done=>{
+      const sdk=document.createElement('script')
+      sdk.onload=sdk.onerror=done
+      sdk.src='https://telegram.org/js/telegram-web-app.js'
+      document.head.append(sdk)
+    })
+  }
   if (!isTelegramApp()) return
   document.body.classList.add('tma')
   const tg = window.Telegram?.WebApp
@@ -156,7 +165,7 @@ async function openExternalPlayer() {
       '<div class="editor">' +
         '<p><b>iPhone (Safari):</b> нажмите «Поделиться» → «На экран «Домой»» → «Добавить».</p>' +
         '<p><b>Android (Chrome):</b> откройте меню <b>⋮</b> → «Установить приложение» или «Добавить на главный экран».</p>' +
-        '<p><small>После установки плеер запускается отдельно — Telegram можно полностью закрыть, а музыка продолжит играть в фоне.</small></p>' +
+        '<p><small>Запустите трек в установленном плеере и сверните его. При полном закрытии звук остановится. Встроенные плееры и аудиоэффекты могут ограничивать фоновую работу.</small></p>' +
         '<button type="button" class="cta" onclick="pop.close()">Понятно</button>' +
       '</div>'
     )

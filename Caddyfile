@@ -1,0 +1,8 @@
+{$PUBLIC_URL} {
+    encode zstd gzip
+    header {
+        -Server
+        Strict-Transport-Security "max-age=2592000"
+    }
+    reverse_proxy esll-music-web:8080
+}

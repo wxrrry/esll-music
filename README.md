@@ -13,11 +13,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wxrrry/esll-music/releases/download/v3.1.1/esll-music-3.1.1-Setup.exe"><strong>↓ Установить 3.1.1 для Windows x64</strong></a>　·　
+  <a href="https://github.com/wxrrry/esll-music/releases/download/v3.1.2/esll-music-3.1.2-Setup.exe"><strong>↓ Установить 3.1.2 для Windows x64</strong></a>　·　
   <a href="https://github.com/wxrrry/esll-music/releases/latest/download/esll-windows.zip">Portable ZIP</a>　·　
   <a href="TELEGRAM.md">Telegram Mini App</a>　·　
   <a href="https://github.com/wxrrry/esll-music/releases/latest">Последний выпуск</a>
 </p>
+
+## Версия 3.1.2
+
+[Веб-версия и PWA для телефона](WEB.md) · [Скачать архив для VPS](https://github.com/wxrrry/esll-music/releases/download/v3.1.2/esll-web.zip)
+
+Один HTTPS-адрес для телефона и компьютера. Добавили проверку источников с VPS, обновление позиции в системном плеере и сохранение очереди при сворачивании. Вкладка должна оставаться открытой.
 
 ## Версия 3.1.1
 
@@ -76,7 +82,7 @@
 
 ## Установка на Windows 10 и 11
 
-1. Скачайте файл с окончанием `-Setup.exe` из последнего выпуска. Для проверки файла выполните в PowerShell `Get-FileHash .\esll-music-3.1.1-Setup.exe` и сравните результат с SHA256SUMS.txt из того же выпуска.
+1. Скачайте файл с окончанием `-Setup.exe` из последнего выпуска. Для проверки файла выполните в PowerShell `Get-FileHash .\esll-music-3.1.2-Setup.exe` и сравните результат с SHA256SUMS.txt из того же выпуска.
 2. Запустите установщик с обложкой виниловой пластинки. Для его работы требуется .NET Framework 4.8. Выберите папку с правом записи и при желании создайте ярлык на рабочем столе. Права администратора по умолчанию не нужны.
 3. Откройте esll music через меню «Пуск». В комплект входит Node.js. Для отображения окна требуется [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 4. При появлении новой версии нажмите «Обновиться». Плеер заново запрашивает последний выпуск у GitHub и проверяет размер и SHA-256 по данным GitHub перед запуском. Если проверка не удалась, скачайте установщик вручную и проверьте контрольную сумму. Для удаления используйте раздел «Установленные приложения» Windows. Локальные данные остаются отдельно от файлов установки.

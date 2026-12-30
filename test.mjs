@@ -1516,12 +1516,13 @@ test('Очередь перемешивается один раз, ручной 
 test('После перезапуска восстанавливаются и треки вне медиатеки за пределами первых 40',()=>{
  const app=readFileSync('web/app.js','utf8')
  const tracks=Array.from({length:66},(_,i)=>({key:'au:'+i,source:'au',ref:String(i),name:'Трек '+i}))
- const ctx={libraryKey:key=>key,tracks,id:42,queue:tracks.map((_,i)=>i),shuffle:false,mix:false,repeat:'off',state:{},localStorage:{},usingAudio:()=>false,seek:{value:0},lastResumeSave:0,
+ const ctx={libraryKey:key=>key,tracks,id:42,pendingResumeTime:65,pos:{},time:String,queue:tracks.map((_,i)=>i),shuffle:false,mix:false,repeat:'off',state:{},localStorage:{},usingAudio:()=>false,seek:{value:0},lastResumeSave:0,
   remember(t){let n=ctx.tracks.findIndex(x=>x.key===t.key);return n<0?ctx.tracks.push(t)-1:n}}
  runInNewContext(app.slice(app.indexOf('function saveResume('),app.indexOf('function offlineSectionHtml')),ctx)
  ctx.saveResume(true)
- ctx.tracks=[];ctx.queue=[];ctx.id=-1
+ ctx.tracks=[];ctx.queue=[];ctx.id=-1;ctx.pendingResumeTime=0
  ctx.restoreResume()
+ assert.equal(ctx.pendingResumeTime,65)
  assert.equal(ctx.queue.length,66)
  assert.equal(ctx.tracks[ctx.id].key,'au:42')
  assert.deepEqual([...ctx.queue].map(n=>ctx.tracks[n].ref),tracks.map(t=>t.ref))
@@ -2161,4 +2162,37 @@ test('Bundled release history covers the installed version and searches descript
  assert.match(ctx.patchEntries('jAM 2.3.3'),/Общая очередь Jam/)
  assert.match(ctx.patchEntries('v0.1.0'),/v0\.1\.0/)
  assert.match(ctx.patchEntries('<img>'),/Совпадений нет/)
+})
+
+test('Mobile web keeps native audio for visuals, saves on hide and exposes lock screen position',()=>{
+ const handlers={},positions=[]
+ const target={addEventListener:(name,fn)=>{handlers[name]=fn}}
+ const player={...target,duration:150,currentTime:77,playbackRate:1.25}
+ const ctx={id:0,tracks:[{}],location:{hostname:'example.org'},document:{...target,hidden:true},
+  window:{...target,matchMedia:()=>({matches:true})},navigator:{audioSession:{},mediaSession:{setPositionState:v=>positions.push(v)}},
+  saveResume:()=>ctx.saved=true,refreshIntegration:()=>ctx.refreshed=true,isWebMode:()=>true,state:{reactiveWave:true}}
+ const fx=readFileSync('web/audiofx.js','utf8')
+ runInNewContext(fx.slice(fx.indexOf('function reactiveAudioGraph'),fx.indexOf('function prepareAudioCors')),ctx)
+ assert.equal(ctx.reactiveAudioGraph(),false)
+ ctx.isWebMode=()=>false
+ assert.equal(ctx.reactiveAudioGraph(),true)
+ const src=readFileSync('web/integrations.js','utf8')
+ runInNewContext(src.slice(0,src.indexOf('function winAction')),ctx)
+ ctx.bindWebPlayback(player)
+ handlers.play()
+ assert.equal(ctx.navigator.audioSession.type,'playback')
+ handlers.visibilitychange()
+ assert.equal(ctx.saved,true)
+ assert.equal(positions.at(-1).position,77)
+ assert.equal(positions.at(-1).playbackRate,1.25)
+ player.currentTime=155
+ handlers.seeked()
+ assert.equal(positions.at(-1).position,150)
+ player.duration=Infinity
+ ctx.document.hidden=false
+ handlers.visibilitychange()
+ assert.equal(ctx.refreshed,true)
+ assert.equal(positions.length,2)
+ handlers.emptied()
+ assert.equal(positions.at(-1),undefined)
 })

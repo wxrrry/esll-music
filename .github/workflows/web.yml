@@ -1,0 +1,38 @@
+name: Web deployment check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm run build:web
+      - name: Test release archive with Docker Compose and local HTTPS
+        run: |
+          set -eu
+          mkdir stage
+          unzip -q artifacts/esll-web.zip -d stage
+          cd stage
+          umask 077
+          printf 'PUBLIC_URL=https://localhost\nSESSION_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+          sudo install -d -o 1000 -g 1000 -m 700 data
+          trap 'docker compose --profile https logs --tail 35; docker compose --profile https down' EXIT
+          docker compose --profile https up --build --wait --wait-timeout 160
+          docker compose exec -T esll-music-web yt-dlp --version
+          docker compose exec -T esll-music-web node --check scripts/check-vps.mjs
+          for i in {1..20}; do docker compose --profile https exec -T https test -f /data/caddy/pki/authorities/local/root.crt && break; sleep 1; done
+          docker compose --profile https cp https:/data/caddy/pki/authorities/local/root.crt ./root.crt
+          curl --retry 5 --retry-all-errors --cacert root.crt -fsS https://localhost/healthz | grep '"ok":true'
+          curl --cacert root.crt -fsS https://localhost/ | grep -q 'data-web'
+          curl --cacert root.crt -fsS https://localhost/manifest.webmanifest | grep 'standalone'
+          curl --cacert root.crt -fsS 'https://localhost/?tg=1' | grep -q 'telegram-web-app'
+          curl --cacert root.crt -fsS https://localhost/api/account -o /dev/null
+          test "$(curl --cacert root.crt -fsS --range 0-9 https://localhost/icon.png | wc -c)" = 10
