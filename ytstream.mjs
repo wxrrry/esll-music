@@ -5,11 +5,15 @@ import {Readable} from 'node:stream'
 
 const SAFE_YT_ID=/^[\w-]{11}$/
 const CACHE_TTL=20*60*1000
+const VISITOR_TTL=30*60*1000
 // YouTube googlevideo throttles unbounded/non-ranged downloads to ~7-25 KB/s;
-// bounded 512 KB range chunks stream at full CDN speed (20-50 MB/s).
+// bounded 512 KB range chunks stream at full CDN speed.
 const STREAM_CHUNK_BYTES=512*1024
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+const VISIONOS_UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
 const streamCache=new Map()
+const inFlight=new Map()
+let visitorCache={value:'',expires:0}
 let cachedBin=undefined
 
 export function findYtDlp(){
@@ -38,34 +42,121 @@ function guessMime(url){
  return 'audio/mp4'
 }
 
+async function getVisitorData(force=false){
+ if(!force&&visitorCache.value&&visitorCache.expires>Date.now())return visitorCache.value
+ try{
+  const r=await fetch('https://www.youtube.com/youtubei/v1/guide?prettyPrint=false',{
+   method:'POST',
+   headers:{'Content-Type':'application/json','User-Agent':VISIONOS_UA},
+   body:JSON.stringify({context:{client:{clientName:'WEB',clientVersion:'2.20261201.00.00'}}}),
+   signal:AbortSignal.timeout(5000)
+  })
+  if(!r.ok)return ''
+  const data=await r.json().catch(()=>({}))
+  const value=String(data?.responseContext?.visitorData||'')
+  if(value)visitorCache={value,expires:Date.now()+VISITOR_TTL}
+  return value
+ }catch{return ''}
+}
+
+async function resolveViaVisionOS(videoId,retry=false){
+ const vis=await getVisitorData(retry)
+ if(!vis)return null
+ try{
+  const r=await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false',{
+   method:'POST',
+   headers:{
+    'Content-Type':'application/json',
+    'User-Agent':VISIONOS_UA,
+    'X-YouTube-Client-Name':'101',
+    'X-YouTube-Client-Version':'1.02',
+    'X-Goog-Visitor-Id':vis
+   },
+   body:JSON.stringify({
+    videoId,
+    context:{
+     client:{
+      clientName:'VISIONOS',
+      clientVersion:'1.02',
+      deviceMake:'Apple',
+      deviceModel:'RealityDevice17,1',
+      userAgent:VISIONOS_UA,
+      osName:'visionOS',
+      osVersion:'26.5.23O471',
+      visitorData:vis,
+      hl:'en',
+      gl:'DE'
+     }
+    },
+    contentCheckOk:true,
+    racyCheckOk:true
+   }),
+   signal:AbortSignal.timeout(6000)
+  })
+  if(!r.ok)return null
+  const data=await r.json().catch(()=>null)
+  const status=data?.playabilityStatus?.status
+  if(status!=='OK'){
+   if(!retry&&(status==='LOGIN_REQUIRED'||status==='UNPLAYABLE')){
+    visitorCache={value:'',expires:0}
+    return resolveViaVisionOS(videoId,true)
+   }
+   return null
+  }
+  const fmts=(data?.streamingData?.adaptiveFormats||[])
+   .filter(f=>typeof f?.url==='string'&&f.url.startsWith('https://')&&/^audio\//i.test(f.mimeType||''))
+  if(!fmts.length)return null
+  const pick=
+   fmts.find(f=>f.itag===140)||
+   fmts.filter(f=>/^audio\/mp4/i.test(f.mimeType||'')).sort((a,b)=>(b.bitrate||0)-(a.bitrate||0))[0]||
+   fmts.sort((a,b)=>(b.bitrate||0)-(a.bitrate||0))[0]
+  if(!pick)return null
+  const mime=/^audio\/webm/i.test(pick.mimeType||'')?'audio/webm':guessMime(pick.url)
+  return {url:pick.url,mime,ua:VISIONOS_UA}
+ }catch{return null}
+}
+
 export async function resolveYoutubeAudio(videoId){
  if(!SAFE_YT_ID.test(String(videoId||'')))return null
  const hit=streamCache.get(videoId)
  if(hit&&hit.expires>Date.now())return hit.data
- const bin=findYtDlp()
- if(!bin)return null
- const proxy=getProxy()
- const args=[
-  '--no-playlist',
-  '--no-warnings',
-  '--no-check-certificates',
-  ...(proxy?['--proxy',proxy]:[]),
-  '-f','bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best',
-  '-g',
-  'https://www.youtube.com/watch?v='+videoId
- ]
- const url=await new Promise(resolve=>{
-  execFile(bin,args,{timeout:20000,windowsHide:true},(err,stdout)=>{
-   if(err)return resolve('')
-   const first=String(stdout||'').split(/\r?\n/).map(s=>s.trim()).find(s=>s.startsWith('https://'))
-   resolve(first||'')
-  })
- })
- if(!url)return null
- const data={url,mime:guessMime(url)}
- if(streamCache.size>=80)streamCache.delete(streamCache.keys().next().value)
- streamCache.set(videoId,{data,expires:Date.now()+CACHE_TTL})
- return data
+ if(inFlight.has(videoId))return inFlight.get(videoId)
+ const task=(async()=>{
+  const proxy=getProxy()
+  let data=null
+  // Direct VISIONOS InnerTube resolves in ~60-120ms without spawning Python.
+  if(!proxy){
+   data=await resolveViaVisionOS(videoId)
+  }
+  if(!data){
+   const bin=findYtDlp()
+   if(bin){
+    const args=[
+     '--no-playlist',
+     '--no-warnings',
+     '--no-check-certificates',
+     ...(proxy?['--proxy',proxy]:[]),
+     '-f','bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best',
+     '-g',
+     'https://www.youtube.com/watch?v='+videoId
+    ]
+    const url=await new Promise(resolve=>{
+     execFile(bin,args,{timeout:20000,windowsHide:true},(err,stdout)=>{
+      if(err)return resolve('')
+      const first=String(stdout||'').split(/\r?\n/).map(s=>s.trim()).find(s=>s.startsWith('https://'))
+      resolve(first||'')
+     })
+    })
+    if(url)data={url,mime:guessMime(url),ua:UA}
+   }
+  }
+  if(!data)return null
+  if(streamCache.size>=120)streamCache.delete(streamCache.keys().next().value)
+  streamCache.set(videoId,{data,expires:Date.now()+CACHE_TTL})
+  return data
+ })().finally(()=>{inFlight.delete(videoId)})
+ inFlight.set(videoId,task)
+ return task
 }
 
 function parseHttpHeaderBlock(raw){
@@ -192,13 +283,14 @@ export async function streamYoutubeAudio(req,res,videoId){
  const start=parsed?parsed.start:0
  const requestedEnd=parsed?parsed.end:null
  const fetchChunk=async(from,to)=>{
-  const headers={'User-Agent':UA,'Range':`bytes=${from}-${to}`}
+  const headers={'User-Agent':info.ua||UA,'Range':`bytes=${from}-${to}`}
   let upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(15000)})
   if(upstream.status===403){
    streamCache.delete(videoId)
    const next=await resolveYoutubeAudio(videoId)
    if(!next)return null
    info=next
+   headers['User-Agent']=info.ua||UA
    upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(15000)})
   }
   return upstream
