@@ -71,17 +71,36 @@ async function postJson(url,headers,payload,proxy,timeoutMs=6000){
  })
 }
 
+async function getText(url,ua,proxy,timeoutMs=5000){
+ if(!proxy){
+  const r=await fetch(url,{headers:{'User-Agent':ua},signal:AbortSignal.timeout(timeoutMs)})
+  return r.ok?r.text():''
+ }
+ return new Promise(resolve=>{
+  const args=['-sS','--max-time',String(Math.max(2,Math.ceil(timeoutMs/1000))),'--proxy',proxy,'-A',ua,url]
+  execFile('curl',args,{timeout:timeoutMs+1500,maxBuffer:2*1024*1024,windowsHide:true},(err,stdout)=>{
+   if(err)return resolve('')
+   resolve(String(stdout||''))
+  })
+ })
+}
+
 async function getVisitorData(force=false,proxy=''){
  if(!force&&visitorCache.value&&visitorCache.expires>Date.now())return visitorCache.value
  try{
-  const data=await postJson(
-   'https://www.youtube.com/youtubei/v1/guide?prettyPrint=false',
-   {'Content-Type':'application/json','User-Agent':VISIONOS_UA},
-   {context:{client:{clientName:'WEB',clientVersion:'2.20261201.00.00'}}},
-   proxy,
-   5000
-  )
-  const value=String(data?.responseContext?.visitorData||'')
+  const sw=await getText('https://www.youtube.com/sw.js_data',VISIONOS_UA,proxy,5000)
+  const m=sw.match(/"(Cg[A-Za-z0-9%_-]{20,})"/)
+  let value=m?decodeURIComponent(m[1]):''
+  if(!value){
+   const data=await postJson(
+    'https://www.youtube.com/youtubei/v1/guide?prettyPrint=false',
+    {'Content-Type':'application/json','User-Agent':VISIONOS_UA},
+    {context:{client:{clientName:'WEB',clientVersion:'2.20261201.00.00'}}},
+    proxy,
+    5000
+   )
+   value=String(data?.responseContext?.visitorData||'')
+  }
   if(value)visitorCache={value,expires:Date.now()+VISITOR_TTL}
   return value
  }catch{return ''}
