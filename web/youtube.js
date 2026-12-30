@@ -71,7 +71,14 @@ async function tryDirectYouTubeAudio(i,t,valid){
   audio.src=data.url
   await (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play())
   return true
- }catch{return false}
+ }catch(e){
+  if(e?.name==='NotAllowedError'&&valid()){
+   starting=false;clearTimeout(clockTimer);draw()
+   if(typeof notice==='function')notice('Нажмите ▶ ещё раз, чтобы включить звук')
+   return true
+  }
+  return false
+ }
 }
 async function playYouTube(i,t,token){
  const valid=()=>token===playerSeq&&i===id

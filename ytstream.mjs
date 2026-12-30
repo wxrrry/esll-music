@@ -5,6 +5,9 @@ import {Readable} from 'node:stream'
 
 const SAFE_YT_ID=/^[\w-]{11}$/
 const CACHE_TTL=20*60*1000
+// YouTube googlevideo throttles unbounded/non-ranged downloads to ~7-25 KB/s;
+// bounded 512 KB range chunks stream at full CDN speed (20-50 MB/s).
+const STREAM_CHUNK_BYTES=512*1024
 const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
 const streamCache=new Map()
 let cachedBin=undefined
@@ -159,6 +162,21 @@ async function streamViaCurlProxy(req,res,videoId,info,proxy,retried=false){
  child.stderr.on('data',()=>{})
 }
 
+function parseRangeHeader(raw){
+ const m=String(raw||'').trim().match(/^bytes=(\d+)-(\d*)$/i)
+ if(!m)return null
+ const start=Number(m[1])
+ const end=m[2]!==''?Number(m[2]):null
+ if(!Number.isFinite(start)||start<0)return null
+ if(end!==null&&(!Number.isFinite(end)||end<start))return null
+ return {start,end}
+}
+
+function parseTotalFromContentRange(cr){
+ const m=String(cr||'').match(/\/(\d+)$/)
+ return m?Number(m[1]):0
+}
+
 export async function streamYoutubeAudio(req,res,videoId){
  if(!SAFE_YT_ID.test(String(videoId||''))){res.writeHead(400);return res.end()}
  let info=await resolveYoutubeAudio(videoId)
@@ -167,33 +185,99 @@ export async function streamYoutubeAudio(req,res,videoId){
  if(proxy){
   return streamViaCurlProxy(req,res,videoId,info,proxy,false)
  }
- const headers={'User-Agent':UA}
- if(req.headers.range)headers.Range=req.headers.range
- try{
-  let upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(20000)})
+ let closed=false
+ const onClose=()=>{closed=true}
+ res.on('close',onClose)
+ const parsed=parseRangeHeader(req.headers.range)
+ const start=parsed?parsed.start:0
+ const requestedEnd=parsed?parsed.end:null
+ const fetchChunk=async(from,to)=>{
+  const headers={'User-Agent':UA,'Range':`bytes=${from}-${to}`}
+  let upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(15000)})
   if(upstream.status===403){
    streamCache.delete(videoId)
-   info=await resolveYoutubeAudio(videoId)
-   if(!info){res.writeHead(502);return res.end()}
-   upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(20000)})
+   const next=await resolveYoutubeAudio(videoId)
+   if(!next)return null
+   info=next
+   upstream=await fetch(info.url,{headers,signal:AbortSignal.timeout(15000)})
   }
-  const outHeaders={
-   'Content-Type':upstream.headers.get('content-type')||info.mime,
-   'Accept-Ranges':'bytes',
-   'Cache-Control':'private, max-age=300'
+  return upstream
+ }
+ try{
+  let pos=start
+  let finalEnd=requestedEnd
+  let total=0
+  let firstChunk=true
+  let refCount=0
+  while(!closed){
+   const chunkEnd=finalEnd!==null?Math.min(pos+STREAM_CHUNK_BYTES-1,finalEnd):pos+STREAM_CHUNK_BYTES-1
+   const upstream=await fetchChunk(pos,chunkEnd)
+   if(!upstream||(!upstream.ok&&upstream.status!==206)){
+    if(!res.headersSent)res.writeHead(upstream?.status===416?416:502)
+    return res.end()
+   }
+   const cr=upstream.headers.get('content-range')
+   if(firstChunk){
+    firstChunk=false
+    total=parseTotalFromContentRange(cr)
+    if(!total){
+     const cl=Number(upstream.headers.get('content-length')||0)
+     if(upstream.status===200&&cl>0)total=cl
+    }
+    if(total>0){
+     if(start>=total){res.writeHead(416,{'Content-Range':`bytes */${total}`});return res.end()}
+     finalEnd=requestedEnd!==null?Math.min(requestedEnd,total-1):total-1
+    }
+    const outHeaders={
+     'Content-Type':upstream.headers.get('content-type')||info.mime,
+     'Accept-Ranges':'bytes',
+     'Cache-Control':'private, max-age=300'
+    }
+    if(parsed&&total>0){
+     outHeaders['Content-Range']=`bytes ${start}-${finalEnd}/${total}`
+     outHeaders['Content-Length']=String(finalEnd-start+1)
+     res.writeHead(206,outHeaders)
+    }else if(!parsed&&total>0){
+     outHeaders['Content-Length']=String(total)
+     res.writeHead(200,outHeaders)
+    }else{
+     const cl=upstream.headers.get('content-length')
+     if(cl)outHeaders['Content-Length']=cl
+     if(cr)outHeaders['Content-Range']=cr
+     res.writeHead(upstream.status===206?206:200,outHeaders)
+    }
+   }
+   if(!upstream.body)break
+   const reader=upstream.body.getReader()
+   let chunkBytes=0
+   try{
+    while(!closed){
+     const {done,value}=await reader.read()
+     if(done)break
+     if(!value?.byteLength)continue
+     chunkBytes+=value.byteLength
+     if(!res.write(value)){
+      await new Promise(resolve=>{
+       const doneWait=()=>{res.off('drain',doneWait);res.off('close',doneWait);resolve()}
+       res.once('drain',doneWait)
+       res.once('close',doneWait)
+      })
+     }
+    }
+   }finally{
+    try{reader.cancel()}catch{}
+   }
+   pos+=chunkBytes
+   refCount+=1
+   if(finalEnd!==null&&pos>finalEnd)break
+   if(chunkBytes===0||upstream.status===200)break
+   if(refCount>256)break
   }
-  const len=upstream.headers.get('content-length')
-  const cr=upstream.headers.get('content-range')
-  if(len)outHeaders['Content-Length']=len
-  if(cr)outHeaders['Content-Range']=cr
-  res.writeHead(upstream.status===206?206:upstream.ok?200:502,outHeaders)
-  if(!upstream.body)return res.end()
-  const stream=Readable.fromWeb(upstream.body)
-  stream.on('error',()=>res.destroy())
-  res.on('close',()=>stream.destroy())
-  stream.pipe(res)
+  if(!closed)res.end()
  }catch{
   if(!res.headersSent)res.writeHead(502)
-  res.end()
+  if(!closed)res.end()
+ }finally{
+  res.off('close',onClose)
  }
 }
