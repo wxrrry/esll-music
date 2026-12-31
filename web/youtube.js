@@ -57,14 +57,29 @@ function dismissVideo(){
 }
 async function tryDirectYouTubeAudio(i,t,valid){
  if(typeof fetch!=='function'||typeof audio==='undefined'||!t?.ref)return false
+ const YT_RELAY_ORIGIN='https://music.esllstudio.ru'
+ const bases=(typeof desktopMode!=='undefined'&&desktopMode)?[YT_RELAY_ORIGIN,'']:['']
+ let data=null,streamUrl=''
+ for(const base of bases){
+  try{
+   const r=await fetch(base+'/api/yt-audio?id='+encodeURIComponent(t.ref),{signal:AbortSignal.timeout(12000)})
+   if(!r.headers?.get?.('content-type')?.includes('json'))continue
+   const candidate=await r.json()
+   if(!valid())return false
+   if(candidate?.ok&&candidate.url){
+    data=candidate
+    streamUrl=/^https?:\/\//i.test(candidate.url)?candidate.url:(base+candidate.url)
+    break
+   }
+  }catch{
+   if(!valid())return false
+  }
+ }
+ if(!valid()||!data||!streamUrl)return false
  try{
-  const r=await fetch('/api/yt-audio?id='+encodeURIComponent(t.ref),{signal:AbortSignal.timeout(17000)})
-  if(!r.headers?.get?.('content-type')?.includes('json'))return false
-  const data=await r.json()
-  if(!valid()||!data?.ok||!data.url)return false
-  activeFile={url:data.url,ytDirect:true}
+  activeFile={url:streamUrl,ytDirect:true}
   loadedAudio=i
-  if(typeof prepareAudioCors==='function')prepareAudioCors(data.url)
+  if(typeof prepareAudioCors==='function')prepareAudioCors(streamUrl)
   const fail=()=>{if(valid()&&activeFile?.ytDirect){activeFile=null;closeOnline();retryRecording(i,t)}}
   const onTimeout=()=>{
    if(!valid()||!activeFile?.ytDirect)return
@@ -73,7 +88,7 @@ async function tryDirectYouTubeAudio(i,t,valid){
   }
   audio.onerror=fail
   clockTimer=setTimeout(onTimeout,15000)
-  audio.src=data.url
+  audio.src=streamUrl
   await (typeof partyLaunch==='function'?partyLaunch(()=>audio.play()):audio.play())
   if(valid()&&!audio.paused&&audio.currentTime>0.2){
    clearTimeout(clockTimer)
@@ -134,7 +149,11 @@ async function playYouTube(i,t,token){
     if(rm==='one'){player.seekTo(0,true);player.playVideo()}else advanceQueue()
    }
   }
-  clockTimer=setTimeout(fail,7500)
+  clockTimer=setTimeout(()=>{
+   if(!valid())return
+   try{if(player?.getPlayerState?.()===1||player?.getCurrentTime?.()>0.2){starting=false;draw();return}}catch{}
+   fail()
+  },15000)
   const frame=document.createElement('iframe')
   frame.id='videoFrame';frame.title='YouTube'
   frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'

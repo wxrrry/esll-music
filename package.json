@@ -8,5 +8,5 @@
     "build:telegram": "node scripts/telegram-build.mjs",
     "build": "node build.mjs"
   },
-  "version": "3.1.11"
+  "version": "3.1.12"
 }

@@ -2263,7 +2263,7 @@ test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in eco
 
 test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
  const sw=readFileSync('web/sw.js','utf8')
- assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.11'/)
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.12'/)
  assert.match(sw,/req\.headers\.has\('range'\)/)
  assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
  assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
@@ -2321,5 +2321,31 @@ test('Mobile layout hides unused top-left menu button and caps bottom nav safe-a
  assert.match(mobileBlock,/--tab-safe:\s*min\(var\(--safe-bottom\),\s*12px\)/)
  assert.match(mobileBlock,/#mobileTabs\s*\{[\s\S]*?height:\s*calc\(var\(--tab-h\)\s*\+\s*var\(--tab-safe\)\)/)
  assert.match(mobileBlock,/body:not\(\.expanded\)\s+footer\s*\{[\s\S]*?bottom:\s*calc\(var\(--tab-h\)\s*\+\s*var\(--tab-safe\)\s*\+\s*6px\)/)
+})
+
+test('Desktop mode routes direct YouTube audio via music.esllstudio.ru with CORS and guarded iframe timeout',async()=>{
+ const ytSrc=readFileSync('web/youtube.js','utf8')
+ const streamSrc=readFileSync('ytstream.mjs','utf8')
+ const seen=[]
+ const audio={paused:true,currentTime:0,src:'',onerror:null,play:async()=>{}}
+ const ctx={
+  desktopMode:true,activeFile:null,loadedAudio:-1,starting:true,clockTimer:null,stalledTimer:null,
+  AbortSignal:{timeout:()=>undefined},
+  audio,
+  fetch:async url=>{seen.push(url);return {headers:{get:()=>'application/json'},json:async()=>({ok:true,url:'/api/yt-stream?id=oxv5WWJ0oAo'})}},
+  setTimeout:()=>1,
+  clearTimeout(){},
+  closeOnline(){},
+  retryRecording(){},
+  draw(){}
+ }
+ runInNewContext(ytSrc.slice(ytSrc.indexOf('async function tryDirectYouTubeAudio('),ytSrc.indexOf('async function playYouTube(')),ctx)
+ assert.equal(await ctx.tryDirectYouTubeAudio(0,{ref:'oxv5WWJ0oAo'},()=>true),true)
+ assert.equal(seen[0],'https://music.esllstudio.ru/api/yt-audio?id=oxv5WWJ0oAo')
+ assert.equal(audio.src,'https://music.esllstudio.ru/api/yt-stream?id=oxv5WWJ0oAo')
+ assert.match(ytSrc,/player\?\.getPlayerState\?\.\(\)===1\|\|player\?\.getCurrentTime\?\.\(\)>0\.2/)
+ assert.match(ytSrc,/\},15000\)/)
+ assert.match(streamSrc,/'Access-Control-Allow-Origin':'\*'/)
+ assert.match(streamSrc,/'Access-Control-Expose-Headers':'Content-Range, Content-Length, Accept-Ranges'/)
 })
 

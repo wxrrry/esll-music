@@ -940,6 +940,19 @@ createServer(async (req, res) => {
         return room ? sendJson(res, { room }) : sendJson(res, { error: 'Комната не найдена' }, 404)
       }
 
+      if (url.pathname === '/api/yt-audio' || url.pathname === '/api/yt-stream') {
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges')
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+            'Access-Control-Allow-Headers': 'Range',
+            'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
+          })
+          return res.end()
+        }
+      }
       if (url.pathname === '/api/yt-audio') {
         const vid = url.searchParams.get('id') || ''
         const info = await resolveYoutubeAudio(vid)

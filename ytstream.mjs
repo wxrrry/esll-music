@@ -269,7 +269,9 @@ async function streamViaCurlProxy(req,res,videoId,info,proxy,retried=false){
    const outHeaders={
     'Content-Type':headers['content-type']||info.mime,
     'Accept-Ranges':'bytes',
-    'Cache-Control':'private, max-age=300'
+    'Cache-Control':'private, max-age=300',
+    'Access-Control-Allow-Origin':'*',
+    'Access-Control-Expose-Headers':'Content-Range, Content-Length, Accept-Ranges'
    }
    if(headers['content-length'])outHeaders['Content-Length']=headers['content-length']
    if(headers['content-range'])outHeaders['Content-Range']=headers['content-range']
@@ -422,7 +424,9 @@ export async function streamYoutubeAudio(req,res,videoId){
     const outHeaders={
      'Content-Type':upstream.headers.get('content-type')||info.mime,
      'Accept-Ranges':'bytes',
-     'Cache-Control':'private, max-age=300'
+     'Cache-Control':'private, max-age=300',
+     'Access-Control-Allow-Origin':'*',
+     'Access-Control-Expose-Headers':'Content-Range, Content-Length, Accept-Ranges'
     }
     if(parsed&&total>0){
      outHeaders['Content-Range']=`bytes ${start}-${finalEnd}/${total}`
