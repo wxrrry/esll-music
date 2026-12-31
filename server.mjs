@@ -395,7 +395,7 @@ function sendJson(res, data, status = 200) {
 
 createServer(async (req, res) => {
   try {
-    if (!['GET', 'POST', 'HEAD'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
+    if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
       res.writeHead(400)
       return res.end()
     }
@@ -404,6 +404,20 @@ createServer(async (req, res) => {
     res.setHeader('Cache-Control','no-store')
     const base = publicBase(req)
     const url = new URL(req.url, base)
+
+    if (req.method === 'OPTIONS') {
+      if (url.pathname === '/api/yt-audio' || url.pathname === '/api/yt-stream') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+          'Access-Control-Allow-Headers': 'Range',
+          'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
+        })
+        return res.end()
+      }
+      res.writeHead(400)
+      return res.end()
+    }
 
     if (req.method==='POST' && req.headers.origin && req.headers.origin!==new URL(base).origin && req.headers.cookie) {
       return sendJson(res,{error:'Origin mismatch'},403)
@@ -943,15 +957,6 @@ createServer(async (req, res) => {
       if (url.pathname === '/api/yt-audio' || url.pathname === '/api/yt-stream') {
         res.setHeader('Access-Control-Allow-Origin', '*')
         res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges')
-        if (req.method === 'OPTIONS') {
-          res.writeHead(204, {
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-            'Access-Control-Allow-Headers': 'Range',
-            'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
-          })
-          return res.end()
-        }
       }
       if (url.pathname === '/api/yt-audio') {
         const vid = url.searchParams.get('id') || ''
