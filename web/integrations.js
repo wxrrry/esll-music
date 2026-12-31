@@ -206,7 +206,7 @@ async function installUpdate(){
 }
 let catalogueStatus=null
 function updateSettings(){
- const ver=updateInfo?.current||'3.1.10'
+ const ver=updateInfo?.current||'3.1.11'
  const web=typeof isWebMode==='function'&&isWebMode()
  const desc=web?'Изменения применятся при следующем открытии страницы.':updateInfo?.available
   ?'Доступна новая версия '+updateInfo.latest

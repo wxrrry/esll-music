@@ -1,4 +1,4 @@
-const CACHE_NAME = 'esll-shell-v3.1.10'
+const CACHE_NAME = 'esll-shell-v3.1.11'
 
 self.addEventListener('install', () => {
   self.skipWaiting()

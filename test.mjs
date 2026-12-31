@@ -2263,7 +2263,7 @@ test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in eco
 
 test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
  const sw=readFileSync('web/sw.js','utf8')
- assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.10'/)
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.11'/)
  assert.match(sw,/req\.headers\.has\('range'\)/)
  assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
  assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
@@ -2312,5 +2312,14 @@ test('Friend top tracks rows are left-aligned and constrained against horizontal
  assert.match(trackRule,/min-width:0/)
  assert.match(cutRule,/flex:1\b/)
  assert.match(cutRule,/min-width:0/)
+})
+
+test('Mobile layout hides unused top-left menu button and caps bottom nav safe-area padding',()=>{
+ const css=readFileSync('web/mobile.css','utf8')
+ const mobileBlock=css.slice(css.indexOf('@media (max-width: 820px)'))
+ assert.match(mobileBlock,/aside,\s*#menu\s*\{\s*display:\s*none\s*!important;/)
+ assert.match(mobileBlock,/--tab-safe:\s*min\(var\(--safe-bottom\),\s*12px\)/)
+ assert.match(mobileBlock,/#mobileTabs\s*\{[\s\S]*?height:\s*calc\(var\(--tab-h\)\s*\+\s*var\(--tab-safe\)\)/)
+ assert.match(mobileBlock,/body:not\(\.expanded\)\s+footer\s*\{[\s\S]*?bottom:\s*calc\(var\(--tab-h\)\s*\+\s*var\(--tab-safe\)\s*\+\s*6px\)/)
 })
 

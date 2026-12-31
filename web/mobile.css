@@ -16,18 +16,29 @@ body.tma .discord {
 }
 
 @media (max-width: 820px), (hover: none) and (pointer: coarse) {
+  html, body {
+    height: 100%;
+    background: #070709;
+  }
+
   body {
     --side: 0px;
     --safe-top: var(--tg-safe-top, env(safe-area-inset-top, 0px));
     --safe-bottom: var(--tg-safe-bottom, env(safe-area-inset-bottom, 0px));
-    --tab-h: 60px;
-    --mini-h: 62px;
-    --foot: calc(var(--tab-h) + var(--mini-h) + var(--safe-bottom) + 12px);
+    --tab-h: 54px;
+    --tab-safe: min(var(--safe-bottom), 12px);
+    --mini-h: 60px;
+    --foot: calc(var(--tab-h) + var(--mini-h) + var(--tab-safe) + 10px);
     background: #070709;
     overscroll-behavior-y: none;
   }
 
-  aside {
+  body:not(.expanded) main {
+    height: calc(100% - var(--foot));
+  }
+
+  aside,
+  #menu {
     display: none !important;
   }
 
@@ -65,8 +76,8 @@ body.tma .discord {
     right: 0;
     bottom: 0;
     z-index: 30;
-    height: calc(var(--tab-h) + var(--safe-bottom));
-    padding: 6px 8px calc(6px + var(--safe-bottom));
+    height: calc(var(--tab-h) + var(--tab-safe));
+    padding: 4px 8px calc(4px + var(--tab-safe));
     background: rgba(10, 10, 14, 0.92);
     backdrop-filter: blur(20px);
     border-top: 1px solid #ffffff14;
@@ -78,7 +89,7 @@ body.tma .discord {
     align-items: center;
     justify-content: center;
     gap: 3px;
-    height: 48px;
+    height: 46px;
     border-radius: 12px;
     color: #9393a2;
     font-size: 11px;
@@ -116,7 +127,7 @@ body.tma .discord {
     position: fixed;
     left: 8px;
     right: 8px;
-    bottom: calc(var(--tab-h) + var(--safe-bottom) + 6px);
+    bottom: calc(var(--tab-h) + var(--tab-safe) + 6px);
     height: var(--mini-h);
     padding: 6px 10px;
     gap: 8px;
