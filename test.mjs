@@ -2263,7 +2263,7 @@ test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in eco
 
 test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
  const sw=readFileSync('web/sw.js','utf8')
- assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.9'/)
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.10'/)
  assert.match(sw,/req\.headers\.has\('range'\)/)
  assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
  assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
@@ -2300,5 +2300,17 @@ test('Direct YouTube startup timeout does not skip a track that is already playi
  assert.equal(await ctxStalled.tryDirectYouTubeAudio(0,{ref:'abc12345678'},()=>true),true)
  timerFn()
  assert.equal(retried,1)
+})
+
+test('Friend top tracks rows are left-aligned and constrained against horizontal overflow',()=>{
+ const css=readFileSync('web/account.css','utf8')
+ const listRule=css.match(/\.friendTopList\{([^}]*)\}/)?.[1]||''
+ const trackRule=css.match(/\.friendTopRow \.track\{([^}]*)\}/)?.[1]||''
+ const cutRule=css.match(/\.friendTopRow \.cut\{([^}]*)\}/)?.[1]||''
+ assert.match(listRule,/grid-template-columns:minmax\(0,1fr\)/)
+ assert.match(trackRule,/justify-content:flex-start/)
+ assert.match(trackRule,/min-width:0/)
+ assert.match(cutRule,/flex:1\b/)
+ assert.match(cutRule,/min-width:0/)
 })
 
