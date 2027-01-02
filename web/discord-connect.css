@@ -39,7 +39,14 @@
 .dcPrefStatus{font-size:12px;color:var(--sub,#aaa);overflow-wrap:anywhere}
 .dcPrefs small{color:var(--sub,#aaa);font-size:12px;line-height:1.5}
 .dcGuildRow>.dcGuildIcon{flex:0 0 32px;width:32px}
-.dcAuth{display:grid;gap:12px;padding:12px;border:1px solid #5865f242;border-radius:14px;background:#5865f20d}
+.dcAuth{display:grid;gap:10px;padding:12px 0;margin:6px 0;border:0;border-radius:0;background:transparent}
+.dcAuthActions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin:10px 0 14px}
+.dcAuth .dcAuthActions{margin:2px 0 0}
+.dcAuthSecondary{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;min-height:40px;padding:0 16px;border-radius:10px;background:#ffffff0b;color:#eee;font-size:13px;font-weight:600}
+.dcAuthSecondary:not(:disabled):hover{background:#ffffff18;color:#fff}
+.dcSettings .dcAuthActions>.dcConnectCta{flex:0 1 auto}
+.dcSettings .dcAuthActions>button:focus-visible{outline:2px solid #ff8190;outline-offset:3px}
+.dcSettings .dcAuth .dcError{margin:0}
 .dcAuth h3,.dcAuth p,.dcAuth .dcAccount{margin:0}
 .dcAuth .dcAccount{justify-content:flex-start}
 .dcAuth .dcAccount img{flex:none;border-radius:50%}
@@ -121,18 +128,29 @@
 }
 /* Compact primary controls in the original ESLL Connect device setup use
    the same 40px geometry, icon/label and accent glow as the My Wave CTA. */
-#pop .dcConnectCta{
- display:inline-flex;justify-content:center;width:auto;min-width:0;
- min-height:40px;height:40px;padding:0 24px;border-radius:10px;
+#pop .dcConnectCta,
+#pop .dcAuthActions>.dcConnectCta,
+.dcSettings .dcAuthActions>.dcConnectCta{
+ display:inline-flex;align-items:center;justify-content:center;flex:0 1 auto;width:auto;min-width:0;max-width:100%;
+ background:var(--red);color:#fff;border:0;
+ min-height:40px;height:40px;padding:0 26px;border-radius:10px;
  font-size:14px;font-weight:650;gap:8px;
  box-shadow:0 6px 24px color-mix(in srgb,var(--red,#ff3549) 32%,transparent);
 }
-#pop .dcConnectCta svg{
+#pop .dcConnectCta svg,.dcSettings .dcConnectCta svg{
  width:18px;height:18px;color:currentColor;
 }
-#pop .dcConnectCta:not(:disabled):hover{
+#pop .dcConnectCta:not(:disabled):is(:hover,:focus-visible),
+#pop .dcAuthActions>.dcConnectCta:not(:disabled):is(:hover,:focus-visible),
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):is(:hover,:focus-visible){
+ background:#ff5465;color:#fff;filter:none;
+}
+#pop .dcConnectCta:not(:disabled):hover,
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):hover{
  transform:translateY(-1px);
 }
-#pop .dcConnectCta:not(:disabled):active{
- transform:translateY(0);
+#pop .dcConnectCta:not(:disabled):active,
+#pop .dcAuthActions>.dcConnectCta:not(:disabled):active,
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):active{
+ background:var(--red);color:#fff;filter:none;transform:translateY(0);
 }

@@ -305,6 +305,26 @@ function discordAuthCandidate(account){
  const avatar=typeof account.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(account.avatarUrl)?account.avatarUrl:''
  return {id:account.id,username:account.username.slice(0,80),globalName:typeof account.globalName==='string'?account.globalName.slice(0,80):'',avatarUrl:avatar}
 }
+// Server returns only a fixed failure reason, never provider response text.
+const dcAuthFailureText=Object.freeze({
+ declined:'Вы отменили разрешение доступа в Discord.',
+ token_timeout:'Discord не ответил вовремя при завершении авторизации. Попробуйте ещё раз.',
+ token_network:'Сервер ESLL не смог подключиться к Discord для завершения авторизации.',
+ token_client_rejected:'Discord отклонил настройки авторизации приложения. Сообщите администратору ESLL.',
+ token_grant_rejected:'Discord не принял код авторизации. Начните привязку заново.',
+ token_rejected:'Discord отклонил запрос авторизации. Попробуйте ещё раз.',
+ token_invalid:'Discord вернул некорректный результат авторизации.',
+ profile_timeout:'Discord не успел вернуть профиль аккаунта.',
+ profile_network:'Сервер ESLL не смог получить профиль Discord из-за ошибки сети.',
+ profile_rejected:'Discord отказал в доступе к профилю аккаунта.',
+ profile_invalid:'Полученный профиль Discord не удалось подтвердить.',
+ account_conflict:'Этот аккаунт Discord уже связан с другим ESLL ID.',
+ busy:'Привязка Discord уже выполняется. Дождитесь её завершения или повторите попытку.',
+ server_error:'Сервер ESLL не смог завершить привязку Discord.'
+})
+function discordAuthFailureMessage(reason){
+ return typeof reason==='string'&&Object.hasOwn(dcAuthFailureText,reason)?dcAuthFailureText[reason]:'Не удалось завершить привязку Discord.'
+}
 function discordAuthRefreshUI(){
  discordRenderMenu()
  if(page==='settings')draw()
@@ -331,6 +351,8 @@ async function discordAuthPoll(){
    const account=discordAuthCandidate(result.account)
    if(!account)throw Error('Сервер не подтвердил аккаунт Discord')
    flow.status='ready';flow.authUrl='';flow.account=account;flow.error='';discordAuthRefreshUI()
+  }else if(result.status==='failed'){
+   flow.status='failed';flow.authUrl='';flow.account=null;flow.error=discordAuthFailureMessage(result.reason);discordAuthRefreshUI()
   }else if(result.status==='expired'){
    flow.status='expired';flow.authUrl='';discordAuthRefreshUI()
   }else if(!['authorizing','pending'].includes(result.status))throw Error('Неизвестный ответ авторизации')
@@ -383,22 +405,24 @@ async function discordAuthConfirm(){
   flow.error=e.message;discordAuthRefreshUI();discordAuthSchedule(flow);notice(e.message)
  }
 }
-function discordAuthHtml(buttonClass='deviceAction'){
+function discordAuthHtml(){
  const flow=dcAuthFlow
- const link='<button class="'+buttonClass+'" type="button" onclick="discordLink()">Привязать Discord</button>'
- if(!flow)return link
- const cancel='<button class="nav" type="button" onclick="discordAuthCancel()">Отменить</button>'
+ const primary=(handler,icon,label,disabled=false)=>'<button class="dcConnectCta" type="button" onclick="'+handler+'()" '+(disabled?'disabled ':'')+'>'+ic(icon)+label+'</button>'
+ const actions=buttons=>'<div class="dcAuthActions">'+buttons+'</div>'
+ const link=primary('discordLink','link','Привязать Discord')
+ if(!flow)return actions(link)
+ const cancel='<button class="dcAuthSecondary" type="button" onclick="discordAuthCancel()">Отменить</button>'
  const message=flow.error?'<small role="alert" class="dcError">'+esc(flow.error)+'</small>':''
- if(flow.status==='expired')return '<section class="dcAuth"><p role="status">Срок действия привязки истёк. Начните заново.</p>'+message+link+'</section>'
+ if(flow.status==='failed')return '<section class="dcAuth"><p role="status">Привязка Discord не завершена.</p>'+message+actions(primary('discordLink','refresh-cw','Повторить попытку'))+'</section>'
+ if(flow.status==='expired')return '<section class="dcAuth"><p role="status">Срок действия привязки истёк. Начните заново.</p>'+message+actions(link)+'</section>'
  if(flow.status==='ready'||flow.status==='confirming'){
   const a=flow.account
   const avatar=a.avatarUrl?'<img alt="" width="44" height="44" src="'+esc(a.avatarUrl)+'">':''
   return '<section class="dcAuth"><h3>Подтвердите аккаунт Discord</h3><div class="dcAccount">'+avatar+'<div><b>'+esc(a.globalName||a.username)+'</b><small>@'+esc(a.username)+' · '+esc(a.id)+'</small></div></div>'+
    '<p>Этот профиль будет связан с текущим ESLL ID.</p>'+message+
-   '<button class="deviceAction" type="button" onclick="discordAuthConfirm()" '+(flow.status==='confirming'?'disabled ':'')+'>'+(flow.status==='confirming'?'Подтверждение…':'Подтвердить привязку')+'</button>'+
-   (flow.status==='confirming'?'':cancel)+'</section>'
+   actions(primary('discordAuthConfirm','check',flow.status==='confirming'?'Подтверждение…':'Подтвердить привязку',flow.status==='confirming')+(flow.status==='confirming'?'':cancel))+'</section>'
  }
- return '<section class="dcAuth"><p role="status">'+(flow.status==='starting'?'Подготовка авторизации…':flow.status==='cancelling'?'Отмена…':'Завершите авторизацию Discord в открывшемся браузере, затем вернитесь в ESLL Music.')+'</p>'+message+(flow.status==='authorizing'&&flow.authUrl?'<button class="nav" type="button" onclick="discordAuthReopen()">Открыть Discord ещё раз</button>':'')+(flow.status==='cancelling'?'':cancel)+'</section>'
+ return '<section class="dcAuth"><p role="status">'+(flow.status==='starting'?'Подготовка авторизации…':flow.status==='cancelling'?'Отмена…':'Завершите авторизацию Discord в открывшемся браузере, затем вернитесь в ESLL Music.')+'</p>'+message+actions((flow.status==='authorizing'&&flow.authUrl?primary('discordAuthReopen','external-link','Открыть Discord ещё раз'):'')+(flow.status==='cancelling'?'':cancel))+'</section>'
 }
 function discordDetachedAuthUrl(authUrl){
  const u=new URL(authUrl)
@@ -427,7 +451,7 @@ async function discordOpenDesktopAuth(authUrl,detached){
 async function discordLink(){
  if(!dc.authenticated&&typeof isEsllIdReady==='function'&&!isEsllIdReady())return startEsllLogin()
  const desktop=typeof desktopMode!=='undefined'&&desktopMode
- if(desktop&&dcAuthFlow&&dcAuthFlow.status!=='expired'){discordAuthRefreshUI();return}
+ if(desktop&&dcAuthFlow&&!['expired','failed'].includes(dcAuthFlow.status)){discordAuthRefreshUI();return}
  const flow=desktop?{status:'starting',flowId:null,account:null,error:'',expiresAt:Date.now()+discordAuthTtl}:null
  if(flow){discordAuthReset();dcAuthFlow=flow;discordAuthRefreshUI()}
  try{
@@ -460,7 +484,26 @@ async function discordUnlink(){
  if(!confirm('Отвязать Discord? Активная сессия может быть остановлена.'))return
  try{const result=await discordApi('account',undefined,'DELETE');if(result.revoked===false)notice('Связь с ESLL удалена. Отзовите ESLL в Discord → Авторизованные приложения.');discordApply(null);discordAccountVersion++;dc.account=null;dc.loaded=false;dc.libraryLoaded=false;dc.library=[];dc.libraryChoice=null;dc.guilds=[];await discordRefreshStatus();discordRenderMenu();draw()}catch(e){notice(e.message)}
 }
-async function discordInvite(){try{const {url}=await discordApi('invite');discordExternal(url)}catch(e){notice(e.message)}}
+function discordInviteUrl(value){
+ const invalid=()=>Error('Некорректная ссылка приглашения Discord')
+ if(typeof value!=='string'||value.length>2000)throw invalid()
+ let u
+ try{u=new URL(value)}catch{throw invalid()}
+ if(u.origin!=='https://discord.com'||u.pathname!=='/oauth2/authorize'||u.username||u.password||u.hash)throw invalid()
+ const fields=new Set(['client_id','scope','permissions','integration_type'])
+ for(const field of u.searchParams.keys())if(!fields.has(field)||u.searchParams.getAll(field).length!==1)throw invalid()
+ const permissions=u.searchParams.get('permissions')||''
+ if(!/^\d{17,20}$/.test(u.searchParams.get('client_id')||'')||u.searchParams.get('scope')!=='bot'||
+    !/^\d{1,20}$/.test(permissions)||(BigInt(permissions)&8n)!==0n||u.searchParams.get('integration_type')!=='0')throw invalid()
+ return u.href
+}
+async function discordInvite(){
+ try{
+  const {url}=await discordApi('invite'),target=discordInviteUrl(url)
+  if(typeof desktopMode!=='undefined'&&desktopMode)await discordOpenDesktopAuth(target,true)
+  else discordExternal(target)
+ }catch(e){notice(e.message)}
+}
 async function discordLoadGuilds(){
  if(dc.loading)return;dc.loading=true;dc.problem='';discordRenderMenu()
  try{const {guilds}=await discordApi('guilds');dc.guilds=Array.isArray(guilds)?guilds:[];for(const g of dc.guilds)if(g.id===dc.session?.guildId||dc.settings.autoCurrent!==false&&g.currentChannelId)dc.opened.add(g.id);dc.loaded=true}catch(e){dc.problem=e.message}
@@ -548,8 +591,8 @@ async function discordSaveSettings(form){
 function discordSettingsPane(){
  if(!dc.enabled)return '<p>Discord Connect не настроен на сервере ESLL Music.</p>'
  const a=dc.account
- return '<section class="discord"><h3>Discord Connect</h3><p>Воспроизведение в голосовых каналах, управляемое через ESLL Music.</p>'+
- (a?'<div class="dcAccount">'+(typeof a.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(a.avatarUrl)?'<img alt="" width="36" height="36" style="border-radius:50%" src="'+esc(a.avatarUrl)+'">':'')+'<b>'+esc(a.globalName||a.username||a.name||a.id||'Discord')+'</b><button onclick="discordUnlink()">Отвязать</button></div>':discordAuthHtml('cta'))+
+ return '<section class="discord dcSettings"><h3>Discord Connect</h3><p>Воспроизведение в голосовых каналах, управляемое через ESLL Music.</p>'+
+ (a?'<div class="dcAccount">'+(typeof a.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(a.avatarUrl)?'<img alt="" width="36" height="36" style="border-radius:50%" src="'+esc(a.avatarUrl)+'">':'')+'<b>'+esc(a.globalName||a.username||a.name||a.id||'Discord')+'</b><button onclick="discordUnlink()">Отвязать</button></div>':discordAuthHtml())+
  '<div class="chips"><button onclick="openDiscordConnect()">Устройства и сессии</button><button onclick="discordInvite()">Пригласить бота</button></div>'+
  discordSettingsForm()+'</section>'
 }

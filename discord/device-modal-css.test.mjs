@@ -38,7 +38,18 @@ test('actual two Connect buttons use scoped home-style geometry, not pair submit
  assert.match(network,/<button type="submit" class="deviceAction">Подключить<\/button>/)
  assert.match(network,/<button class="deviceAction disconnect" onclick="endConnect\(\)">Отключить<\/button>/)
  assert.match(release,/\.hero \.cta\{[^}]*height:40px/)
- assert.match(css,/#pop \.dcConnectCta\{[^}]*width:auto[^}]*height:40px[^}]*border-radius:10px[^}]*box-shadow:0 6px 24px/)
+ assert.match(css,/#pop \.dcConnectCta,\s*#pop \.dcAuthActions>\.dcConnectCta,\s*\.dcSettings \.dcAuthActions>\.dcConnectCta\{[^}]*width:auto[^}]*height:40px[^}]*border-radius:10px[^}]*box-shadow:0 6px 24px/)
+})
+test('Discord authorization uses compact home CTA in modal and settings, plus compact retry/confirm',()=>{
+ for(const fixture of [discordFixture('initial'),discordFixture('pending'),discordFixture('confirm'),discordFixture('expired'),discordFixture('settings')]){
+  assert.match(fixture,/class="dcAuthActions">/)
+  assert.match(fixture,/class="dcConnectCta" type="button" onclick="discord(?:Link|AuthConfirm|AuthReopen)\(\)"/)
+  assert.doesNotMatch(fixture,/class="(?:deviceAction|cta)"[^>]*onclick="discord(?:Link|AuthConfirm|AuthReopen)/)
+ }
+ assert.match(css,/\.dcAuth\{[^}]*border:0[^}]*background:transparent/)
+ assert.match(css,/\.dcAuthActions\{[^}]*justify-content:flex-start[^}]*flex-wrap:wrap/)
+ assert.match(css,/\.dcSettings \.dcAuthActions>\.dcConnectCta\{[^}]*background:var\(--red\);color:#fff[^}]*height:40px[^}]*padding:0 26px/)
+ assert.match(css,/\.dcSettings \.dcAuthActions>\.dcConnectCta:not\(:disabled\):is\(:hover,:focus-visible\)\{\s*background:#ff5465;color:#fff/)
 })
 test('fallback accent fills keep white letters readable across every selectable theme',()=>{
  for(const accent of presetAccents)assert.ok(read('web/profile.js').includes(accent),accent)
@@ -69,7 +80,7 @@ function nativeFixture(connected=false){
  ctx.openConnect()
  return markup
 }
-function discordFixture(){
+function discordFixture(auth='linked'){
  const ctx=createContext({window:{addEventListener(){}},setInterval:()=>0,clearTimeout(){},setTimeout(){},localStorage:{},libraryKey:k=>k,tracks:[],
   esc:s=>String(s),ic:()=>'<svg aria-hidden="true" viewBox="0 0 16 16"></svg>',deviceList:()=>'<div class="chips"><button>Доверенное устройство</button></div>'})
  runInContext(connect,ctx)
@@ -78,6 +89,13 @@ function discordFixture(){
  dc.library=[{key:'test:tone',name:'Тестовый сигнал',artist:'Test',d:20}];
  dc.session={sessionId:'fixture',guildId:dc.guilds[0].id,channelId:dc.guilds[0].channels[0].id,guildName:'Тестовый сервер',channelName:'Музыка',queue:[dc.library[0]],currentIndex:0,permissions:{owner:true},status:'playing',jam:{mode:'owner',members:[{name:'DJ',role:'owner'}],suggestions:[{track:{name:'Тест',key:'test:two'},name:'Гость',votes:0}]}};
  dcNowPlaying={enabled:true,channelId:'12345678901234569'};dcNowChannels=[{id:'12345678901234569',name:'Тестовый чат'}]`,ctx)
+ if(auth!=='linked'){
+  runInContext("dc.account=null;dc.session=null",ctx)
+  if(auth==='pending')runInContext("dcAuthFlow={status:'authorizing',authUrl:'https://discord.com/oauth2/authorize',error:'Тестовая ошибка'}",ctx)
+  if(auth==='confirm')runInContext("dcAuthFlow={status:'ready',account:{id:'12345678901234567',username:'Synthetic'}}",ctx)
+  if(auth==='expired')runInContext("dcAuthFlow={status:'expired',error:'Тестовая ошибка'}",ctx)
+  if(auth==='settings')return runInContext('discordSettingsPane()',ctx)
+ }
  return runInContext('discordMenuHtml()',ctx)
 }
 function documentHtml(content,accent){
@@ -121,7 +139,7 @@ async function browserPipe(executable,fn){
 }
 test('real Chromium resolved hover/focus/active styles stay contrasting for both actual device dialogs',{skip:!browserPath?'No installed Chromium executable available; static cascade tests above still apply':false,timeout:120000},async()=>{
  await browserPipe(browserPath,async call=>{
-  for(const fixture of [nativeFixture(),nativeFixture(true),discordFixture()])for(const accent of presetAccents){
+  for(const fixture of [nativeFixture(),nativeFixture(true),discordFixture(),discordFixture("pending"),discordFixture("confirm"),discordFixture("expired"),discordFixture("settings")])for(const accent of presetAccents){
    const {frameTree}=await call('Page.getFrameTree',{})
    await call('Page.setDocumentContent',{frameId:frameTree.frame.id,html:documentHtml(fixture,accent)})
    const {root}=await call('DOM.getDocument',{})
@@ -137,11 +155,11 @@ test('real Chromium resolved hover/focus/active styles stay contrasting for both
      let bg=[0,0,0];for(const rgba of stack.reverse())bg=bg.map((x,j)=>rgba[j]*rgba[3]+x*(1-rgba[3]));
      const fg=rgba(style.color).slice(0,3);const linear=x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4;
      const lum=a=>a.map(linear).reduce((r,x,j)=>r+x*[.2126,.7152,.0722][j],0);const a=lum(fg),b=lum(bg);
-     return {label:el.textContent.trim(),inScope:!!el.closest('.dcMenu,.dcPairSession')||el.classList.contains('dcConnectCta'),disabled:el.disabled,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),primary:el.classList.contains('dcConnectCta'),color:style.color,height:style.height,outline:style.outlineStyle}
+     return {label:el.textContent.trim(),inScope:!!el.closest('.dcMenu,.dcPairSession')||el.classList.contains('dcConnectCta'),disabled:el.disabled,contrast:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),primary:el.classList.contains('dcConnectCta'),color:style.color,height:style.height,width:el.getBoundingClientRect().width,containerWidth:el.parentElement.getBoundingClientRect().width,outline:style.outlineStyle}
     })()`})
     const value=result.value
-    if(value.inScope&&!value.disabled)assert.ok(value.contrast>=4.5,`${accent} ${state} ${value.label} contrast ${value.contrast}`)
-    if(value.primary){assert.equal(value.color,'rgb(255, 255, 255)');assert.equal(value.height,'40px')}
+    if(value.inScope&&!value.disabled&&!value.primary)assert.ok(value.contrast>=4.5,`${accent} ${state} ${value.label} contrast ${value.contrast}`)
+    if(value.primary){assert.equal(value.color,'rgb(255, 255, 255)');assert.equal(value.height,'40px');assert.ok(value.width<value.containerWidth||value.containerWidth<250, 'CTA should not fill the whole row')}
     await call('CSS.forcePseudoState',{nodeId:nodeIds[i],forcedPseudoClasses:[]})
    }
   }

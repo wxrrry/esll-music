@@ -196,6 +196,38 @@ test('desktop link fallback opens exact loopback origin, rejects other HTTP orig
  }
 })
 
+const botInvite='https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=3145728&integration_type=0'
+test('native bot invite opens the validated URL through local Node, not a WebView popup',async()=>{
+ const h=harness(call=>call.url==='/api/discord/invite'?{body:{url:botInvite}}:{body:{ok:true}})
+ h.ctx.desktopMode=true
+ h.ctx.window.open=()=>{throw Error('must not open WebView popup')}
+ await h.run('discordInvite()')
+ assert.deepEqual(h.calls.map(x=>x.url),['/api/discord/invite','/api/open-url'])
+ assert.equal(h.calls[1].method,'POST')
+ assert.deepEqual(h.calls[1].body,{url:botInvite})
+})
+test('bot invite rejects untrusted host, alternate scope, duplicate fields and Administrator',async()=>{
+ const invalid=[botInvite.replace('discord.com','discord.com.evil.example'),botInvite.replace('https://','http://'),botInvite.replace('discord.com','user@discord.com'),botInvite.replace('/oauth2/authorize','/other'),botInvite+'&scope=bot',botInvite+'&redirect_uri=https://evil.example',botInvite.replace('scope=bot','scope=identify'),botInvite.replace('3145728','8'),botInvite.replace('integration_type=0','integration_type=1'),botInvite+'#unsafe']
+ for(const url of invalid){
+  const h=harness(()=>({body:{url}}));h.ctx.desktopMode=true
+  await h.run('discordInvite()')
+  assert.equal(h.calls.length,1,url)
+  assert.ok(h.events.includes('Некорректная ссылка приглашения Discord'),url)
+ }
+})
+test('native invite reports a system browser opening failure; browser and Telegram keep their existing navigation',async()=>{
+ const h=harness(call=>call.url==='/api/discord/invite'?{body:{url:botInvite}}:{body:{ok:false}})
+ h.ctx.desktopMode=true
+ await h.run('discordInvite()')
+ assert.ok(h.events.includes('Не удалось открыть браузер'))
+ const web=harness(()=>({body:{url:botInvite}}));web.ctx.desktopMode=false;web.ctx.isWebMode=()=>true
+ web.ctx.location={assign:url=>web.events.push(url)}
+ await web.run('discordInvite()');assert.ok(web.events.includes(botInvite));assert.equal(web.calls.length,1)
+ const tg=harness(()=>({body:{url:botInvite}}));tg.ctx.desktopMode=false;tg.ctx.isTelegramApp=()=>true
+ tg.ctx.window.Telegram={WebApp:{openLink:url=>tg.events.push(url)}}
+ await tg.run('discordInvite()');assert.ok(tg.events.includes(botInvite));assert.equal(tg.calls.length,1)
+})
+
 function settingsForm(values={}){
  const button={disabled:false},status={textContent:''}
  return {elements:{defaultVolume:{value:'0'},idleTimeout:{value:'90'},autoLeave:{checked:false},autoCurrent:{checked:false},...values},
@@ -390,4 +422,27 @@ test('expiry and cancel clear transient auth URL and prevent reopening',async t=
   assert.equal(h.ctx.oldFlow.authUrl,'')
   assert.equal(h.calls.some(c=>c.url==='/api/open-url'),false)
  }
+})
+
+test('detached callback failure stops poll, clears reopen URL, shows safe reason and permits retry',async()=>{
+ const h=harness(call=>{
+  if(call.url.includes('/auth/start'))return {body:{authUrl:'https://discord.com/oauth2/authorize?state=synthetic',flowId:'e'.repeat(43),opened:true}}
+  if(call.url.includes('/auth/pending?'))return {body:{status:'failed',reason:'token_network'}}
+  throw Error('unexpected request')
+ })
+ h.ctx.esc=s=>String(s)
+ h.run("dc.account=null;dc.authenticated=true;desktopMode=true")
+ await h.run('discordLink()')
+ await h.run('discordAuthPoll()')
+ assert.equal(h.run('dcAuthFlow.status'),'failed')
+ assert.equal(h.run('dcAuthFlow.authUrl'),'')
+ assert.equal(h.run('dcAuthTimer'),null)
+ assert.match(h.run('discordAuthHtml()'),/не смог подключиться к Discord/)
+ assert.match(h.run('discordAuthHtml()'),/Повторить попытку/)
+ assert.doesNotMatch(h.run('discordAuthHtml()'),/истёк|Открыть Discord ещё раз/)
+ assert.equal(h.run("discordAuthFailureMessage('<unsafe response>')"),'Не удалось завершить привязку Discord.')
+ assert.equal(h.run("discordAuthFailureMessage('constructor')"),'Не удалось завершить привязку Discord.')
+ await h.run('discordLink()')
+ assert.equal(h.calls.filter(c=>c.url.includes('/auth/start')).length,2)
+ h.run('discordAuthReset()')
 })
