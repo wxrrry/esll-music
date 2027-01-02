@@ -12,3 +12,6 @@ desktop/gen/
 artifacts/
 
 /data/
+
+node_modules/
+!.env.example
