@@ -22,18 +22,52 @@ export function discordServerOrigin(configured=process.env.DISCORD_SERVER_URL){
  throw invalid()
 }
 
+// A packaged desktop may use a maintainer-selected HTTPS origin. No URL
+// is invented by the client and no UI-controlled URL can receive ESLL tokens.
+// The persisted local-test marker is deliberately limited to the owned sidecar.
+const LOCAL_TEST_ORIGIN='http://127.0.0.1:8080'
+const HEX_32=/^[a-f0-9]{64}$/
+const desktopConfigError=()=>Object.assign(Error('Некорректная конфигурация Discord Connect'),{status:503})
+function localDesktopMarker(dataDir){return join(dataDir,'discord-desktop.json')}
+export function isDiscordDesktopConfigured(dataDir,env=process.env){
+ if(env.DISCORD_SERVER_URL!==undefined)return Boolean(String(env.DISCORD_SERVER_URL).trim())
+ return existsSync(localDesktopMarker(dataDir))||Boolean(String(env.ESLL_DESKTOP_DISCORD_ORIGIN||'').trim())
+}
+export function desktopDiscordTarget(dataDir,env=process.env){
+ // An explicit operator environment override retains the development contract.
+ if(env.DISCORD_SERVER_URL!==undefined){
+  const raw=String(env.DISCORD_SERVER_URL).trim()
+  return raw?{base:discordServerOrigin(raw),proofKey:null}:null
+ }
+ const marker=localDesktopMarker(dataDir)
+ if(existsSync(marker)){
+  let config
+  try{config=JSON.parse(readFileSync(marker,'utf8'))}catch{throw desktopConfigError()}
+  if(!config||config.mode!=='local-test'||config.origin!==LOCAL_TEST_ORIGIN||
+     Object.keys(config).length!==2||!HEX_32.test(env.ESLL_LOCAL_HOST_PROOF_KEY||''))throw desktopConfigError()
+  return {base:discordServerOrigin(LOCAL_TEST_ORIGIN),proofKey:env.ESLL_LOCAL_HOST_PROOF_KEY}
+ }
+ const raw=String(env.ESLL_DESKTOP_DISCORD_ORIGIN||'').trim()
+ if(!raw)return null
+ const base=discordServerOrigin(raw)
+ if(base.protocol!=='https:'||(raw!==base.origin&&raw!==base.origin+'/'))throw desktopConfigError()
+ return {base,proofKey:null}
+}
+
 // A dedicated direct HTTP agent avoids environment/system proxy dispatchers.
 // The loopback bearer never crosses a configured proxy, follows redirects, or
-// leaves the fixed 127.0.0.1:8080 or :5195 target. Used only for allowed dev origins.
-function requestDiscordLoopback(target,init){
+// leaves the fixed 127.0.0.1:8080 or :5195 target. In managed local-test mode a
+// fresh proof is required on the exact same TCP connection before adding the
+// bearer header. A foreign listener or a closed/replaced socket fails closed.
+function directLoopbackRequest(target,init,agent,expectedSocket=null){
  const port=DISCORD_LOCAL_PORTS.get(target.origin)
- if(!port)throw Object.assign(Error('Недопустимый локальный адрес Discord Connect'),{status:503})
- const agent=new HttpAgent({keepAlive:false})
+ if(!port)throw desktopConfigError()
  return new Promise((resolve,reject)=>{
   const fail=()=>Object.assign(Error('Локальный Discord Connect недоступен'),{status:502})
+  let socket
   const req=httpRequest({
    hostname:'127.0.0.1',port,path:target.pathname+target.search,
-   method:init.method,headers:init.headers,agent,signal:init.signal,
+   method:init.method,agent,signal:init.signal,
   },res=>{
    const status=res.statusCode||502
    if(status>=300&&status<400){res.destroy();reject(fail());return}
@@ -45,11 +79,37 @@ function requestDiscordLoopback(target,init){
    })
    res.on('error',()=>reject(fail()))
    res.on('aborted',()=>reject(fail()))
-   res.on('end',()=>resolve({status,json:async()=>JSON.parse(Buffer.concat(chunks).toString('utf8'))}))
+   res.on('end',()=>resolve({status,socket,json:async()=>JSON.parse(Buffer.concat(chunks).toString('utf8'))}))
   })
   req.on('error',()=>reject(fail()))
-  req.end(init.body)
- }).finally(()=>agent.destroy())
+  req.once('socket',current=>{
+   socket=current
+   if(expectedSocket&&current!==expectedSocket){req.destroy();reject(fail());return}
+   try{
+    for(const [key,value] of Object.entries(init.headers||{}))req.setHeader(key,value)
+    req.end(init.body)
+   }catch{req.destroy();reject(fail())}
+  })
+ })
+}
+async function requestDiscordLoopback(target,init,proofKey=null){
+ const agent=new HttpAgent({keepAlive:Boolean(proofKey),maxSockets:1})
+ try{
+  let verifiedSocket=null
+  if(proofKey){
+   const nonce=crypto.randomBytes(32).toString('hex')
+   const proofUrl=new URL('/api/discord/local-proof',target.origin)
+   proofUrl.searchParams.set('nonce',nonce)
+   const result=await directLoopbackRequest(proofUrl,{method:'GET',signal:AbortSignal.timeout(3000)},agent)
+   const data=await result.json().catch(()=>null)
+   const expected=crypto.createHmac('sha256',Buffer.from(proofKey,'hex')).update(nonce).digest()
+   if(result.status!==200||!HEX_32.test(data?.proof||'')||
+      !crypto.timingSafeEqual(Buffer.from(data.proof,'hex'),expected)||!result.socket)
+    throw Object.assign(Error('Локальный Discord Connect не подтверждён'),{status:502})
+   verifiedSocket=result.socket
+  }
+  return await directLoopbackRequest(target,init,agent,verifiedSocket)
+ }finally{agent.destroy()}
 }
 
 export async function resilientFetch(url,init={},retries=2){
@@ -205,7 +265,7 @@ small{color:#666;font-size:13px}</style>
 <div class="card"><div class="badge">${ok?'УСПЕШНО':'ОШИБКА'}</div><h1>${title}</h1><p>${message}</p><small>Можете закрыть эту вкладку и вернуться в esll // music.</small></div></html>`
 }
 
-export function createEsllIdClient({dataDir='private-data',issuer=null,openBrowser=openExternalUrl}={}){
+export function createEsllIdClient({dataDir='private-data',issuer=null,openBrowser=openExternalUrl,desktopProofKey=process.env.ESLL_LOCAL_HOST_PROOF_KEY}={}){
  const sessionFile=join(dataDir,'esll-id-session.json')
  let pending=null
  let lastError=''
@@ -459,9 +519,9 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
  // an explicitly configured HTTPS Discord Connect host (or exact development
  // loopback); never to browser JS.
  async function discordCall(path,opts={}){
-  const configured=String(process.env.DISCORD_SERVER_URL||'').trim()
+  const configured=desktopDiscordTarget(dataDir,{...process.env,ESLL_LOCAL_HOST_PROOF_KEY:desktopProofKey})
   if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
-  const base=discordServerOrigin(configured)
+  const {base,proofKey}=configured
   const authMethod=DISCORD_AUTH_ROUTES.get(path)
   if(!authMethod&&!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
   const method=opts.method||'GET'
@@ -487,8 +547,8 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
   if(path==='/api/discord/auth/pending')target.searchParams.set('flowId',flowId)
   const request=async(access)=>{
-   const init={method,redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(45000)}
-   return DISCORD_LOCAL_PORTS.has(base.origin)?requestDiscordLoopback(target,init):fetch(target.href,init)
+   const init={method,redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(path==='/api/discord/status'?10000:45000)}
+   return DISCORD_LOCAL_PORTS.has(base.origin)?requestDiscordLoopback(target,init,proofKey):fetch(target.href,init)
   }
   let r=await request(token)
   if(r.status===401){token=await ensureAccessToken(true);r=await request(token)}
@@ -517,5 +577,5 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {buf,contentType}
  }
 
- return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,getFriendProfile,updateProfile,fetchAvatar,logout,discordCall}
+ return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,getFriendProfile,updateProfile,fetchAvatar,logout,discordCall,discordConfigured:()=>isDiscordDesktopConfigured(dataDir)}
 }

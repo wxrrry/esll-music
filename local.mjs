@@ -7,7 +7,10 @@ import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
 import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
-const esllId=createEsllIdClient()
+// Keep the owned host's ephemeral proof out of unrelated spawned processes.
+const desktopProofKey=process.env.ESLL_LOCAL_HOST_PROOF_KEY
+delete process.env.ESLL_LOCAL_HOST_PROOF_KEY
+const esllId=createEsllIdClient({desktopProofKey})
 let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
 function consumeExternalTrack(){const t=externalTrackToken;externalTrackToken='';return t}
@@ -87,8 +90,11 @@ createServer(async(req,res)=>{
     // arguments, registered callback and opaque flow before any OS browser open.
     const response=url.pathname==='/api/discord/auth/start'&&status>=200&&status<300
       ?{authUrl:data.authUrl,flowId:data.flowId,opened:openExternalUrl(data.authUrl)}:data
-    result=Response.json(response,{status})
-   }catch(e){result=Response.json({error:e.status>=400&&e.status<500?e.message:'Discord Connect недоступен'},{status:e.status||502})}
+    // A configured legacy backend may answer 500 without the new status
+    // hint. Keep Discord visible and retryable; an ordinary 404 stays legacy.
+    const unavailable=url.pathname==='/api/discord/status'&&status>=500&&status<600&&esllId.discordConfigured()
+    result=Response.json(unavailable?{...response,configured:true}:response,{status})
+   }catch(e){result=Response.json({error:e.status>=400&&e.status<500?e.message:'Discord Connect недоступен',...(url.pathname==='/api/discord/status'&&esllId.discordConfigured()?{configured:true}:{})},{status:e.status||502})}
   }else if(url.pathname==='/api/channel'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    try{result=Response.json(await exchangeChannel(await readJson(req,45000)))}

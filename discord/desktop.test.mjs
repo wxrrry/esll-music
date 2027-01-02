@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { createHmac } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,7 @@ import { createServer } from 'node:net'
 import { createServer as createHttpServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { createEsllIdClient, discordServerOrigin } from '../esll-id.mjs'
+import { createEsllIdClient, discordServerOrigin, desktopDiscordTarget, isDiscordDesktopConfigured } from '../esll-id.mjs'
 
 const ORIGIN = 'https://discord-connect.test.example'
 const LOOPBACK = 'http://127.0.0.1:8080'
@@ -34,10 +35,11 @@ function useServer(t,url) {
   else process.env.DISCORD_SERVER_URL=url
   t.after(()=>{if(prior===undefined)delete process.env.DISCORD_SERVER_URL;else process.env.DISCORD_SERVER_URL=prior})
 }
-function client(t,session=true){
+function client(t,session=true,localMarker=null){
   const dir=mkdtempSync(join(tmpdir(),'esll-desktop-proxy-test-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   if(session)writeFileSync(join(dir,'esll-id-session.json'),JSON.stringify(FIXTURE),{mode:0o600})
+  if(localMarker)writeFileSync(join(dir,'discord-desktop.json'),JSON.stringify(localMarker),{mode:0o600})
   return createEsllIdClient({dataDir:dir,issuer:ISSUER,openBrowser:()=>{throw Error('No external browser allowed in test')}})
 }
 function remoteMock(t, fn) {
@@ -175,7 +177,7 @@ async function freePort(){
   return port
 }
 
-async function startLocal(t,configured,{maliciousStart=false}={}){
+async function startLocal(t,configured,{maliciousStart=false,buildOrigin,localMarker,statusCode=200}={}){
   const dir=mkdtempSync(join(tmpdir(),'esll-discord-local-entry-test-'))
   // Explicit project code files only: never copy real private-data or account files.
   const files=['local.mjs','catalog.mjs','presence.mjs','friends.mjs','esll-id.mjs','social.mjs','db.mjs','update.mjs','offline.mjs','party.mjs','ytstream.mjs','package.json','drizzle/0000_library.sql','web/matching.js']
@@ -185,7 +187,8 @@ async function startLocal(t,configured,{maliciousStart=false}={}){
     copyFileSync(join(root,name),target)
   }
   mkdirSync(join(dir,'private-data'),{recursive:true})
-  if(configured)writeFileSync(join(dir,'private-data','esll-id-session.json'),JSON.stringify(FIXTURE),{mode:0o600})
+  if(configured||buildOrigin||localMarker)writeFileSync(join(dir,'private-data','esll-id-session.json'),JSON.stringify(FIXTURE),{mode:0o600})
+  if(localMarker)writeFileSync(join(dir,'private-data','discord-desktop.json'),JSON.stringify(localMarker),{mode:0o600})
   // Block every external process launch and all network fetches in the child.
   // Local HTTP itself is exercised using a genuine loopback listener.
   writeFileSync(join(dir,'bootstrap.mjs'),`
@@ -197,7 +200,7 @@ async function startLocal(t,configured,{maliciousStart=false}={}){
     globalThis.fetch=async (url, init)=>{
       if(String(url)===${JSON.stringify(ORIGIN+'/api/discord/status')}){
         appendFileSync('effects.log',JSON.stringify({route:'status',bearer:init.headers.Authorization===${JSON.stringify('Bearer '+ACCESS)},redirect:init.redirect})+'\\n')
-        return Response.json({enabled:true,authenticated:true,account:null})
+        return Response.json(${statusCode}===200?{enabled:true,authenticated:true,account:null}:{error:'Legacy backend failure'},{status:${statusCode}})
       }
       const target=new URL(String(url))
       if(target.origin===${JSON.stringify(ORIGIN)}&&target.pathname.startsWith('/api/discord/auth/')){
@@ -216,6 +219,9 @@ async function startLocal(t,configured,{maliciousStart=false}={}){
   delete env.ESLL_ENGINE
   delete env.NODE_OPTIONS
   delete env.DISCORD_SERVER_URL
+  delete env.ESLL_DESKTOP_DISCORD_ORIGIN
+  delete env.ESLL_LOCAL_HOST_PROOF_KEY
+  if(buildOrigin)env.ESLL_DESKTOP_DISCORD_ORIGIN=buildOrigin
   if(configured)env.DISCORD_SERVER_URL=typeof configured==='string'?configured:ORIGIN
   const child=spawn(process.execPath,['bootstrap.mjs'],{cwd:dir,env,stdio:['ignore','pipe','pipe']})
   t.after(async()=>{
@@ -476,4 +482,146 @@ test('detached local HTTP never opens an untrusted upstream OAuth URL',async t=>
   assert.ok(!JSON.stringify(result).includes('evil.test.example'))
   assert.ok(!o.effects().includes('launch'))
   assert.ok(o.effects().includes('/api/discord/auth/start'))
+})
+
+const MANAGED_LOCAL={mode:'local-test',origin:LOOPBACK}
+const LOCAL_PROOF='a'.repeat(64)
+function localDesktopEnv(t,{buildOrigin,proofKey}={}){
+  useServer(t,undefined)
+  const pairs=[['ESLL_DESKTOP_DISCORD_ORIGIN',buildOrigin],['ESLL_LOCAL_HOST_PROOF_KEY',proofKey]]
+  for(const [name,value] of pairs){
+    const previous=process.env[name]
+    if(value===undefined)delete process.env[name]
+    else process.env[name]=value
+    t.after(()=>{if(previous===undefined)delete process.env[name];else process.env[name]=previous})
+  }
+}
+function markerDir(t){
+  const dir=mkdtempSync(join(tmpdir(),'esll-discord-marker-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  return dir
+}
+test('desktop installed build origin is explicit HTTPS; absent config stays disabled; env override keeps compatibility',t=>{
+  const dir=markerDir(t)
+  assert.equal(desktopDiscordTarget(dir,{}),null)
+  assert.equal(isDiscordDesktopConfigured(dir,{}),false)
+  assert.equal(desktopDiscordTarget(dir,{ESLL_DESKTOP_DISCORD_ORIGIN:ORIGIN}).base.origin,ORIGIN)
+  assert.equal(isDiscordDesktopConfigured(dir,{ESLL_DESKTOP_DISCORD_ORIGIN:ORIGIN}),true)
+  assert.equal(desktopDiscordTarget(dir,{ESLL_DESKTOP_DISCORD_ORIGIN:ORIGIN,DISCORD_SERVER_URL:''}),null)
+  assert.equal(desktopDiscordTarget(dir,{ESLL_DESKTOP_DISCORD_ORIGIN:ORIGIN,DISCORD_SERVER_URL:ESLL_LOOPBACK}).base.origin,ESLL_LOOPBACK)
+  for(const invalid of [LOOPBACK,ORIGIN+'/a',ORIGIN+'/a/..','https://user@discord-connect.test.example',ORIGIN+'?a=1',ORIGIN+'#anchor'])
+    assert.throws(()=>desktopDiscordTarget(dir,{ESLL_DESKTOP_DISCORD_ORIGIN:invalid}),{status:503})
+})
+test('managed local marker is narrow, opt-in and fails closed before any network without ephemeral key',async t=>{
+  localDesktopEnv(t,{buildOrigin:ORIGIN})
+  const c=client(t,true,MANAGED_LOCAL)
+  const calls=remoteMock(t,()=>{throw Error('Network forbidden')})
+  assert.equal(c.discordConfigured(),true)
+  await assert.rejects(()=>c.discordCall('/api/discord/status'),{status:503})
+  assert.equal(calls.length,0)
+  const dir=markerDir(t), file=join(dir,'discord-desktop.json')
+  for(const marker of [{mode:'local-test',origin:ORIGIN},{mode:'local-test',origin:ESLL_LOOPBACK},{...MANAGED_LOCAL,command:'evil.exe'},{mode:'production',origin:LOOPBACK}]){
+    writeFileSync(file,JSON.stringify(marker))
+    assert.throws(()=>desktopDiscordTarget(dir,{ESLL_LOCAL_HOST_PROOF_KEY:LOCAL_PROOF,ESLL_DESKTOP_DISCORD_ORIGIN:ORIGIN}),{status:503})
+  }
+  writeFileSync(file,JSON.stringify(MANAGED_LOCAL))
+  assert.equal(desktopDiscordTarget(dir,{ESLL_LOCAL_HOST_PROOF_KEY:LOCAL_PROOF}).proofKey,LOCAL_PROOF)
+})
+test('installed local HTTP entrypoint: configured build origin works without DISCORD_SERVER_URL',async t=>{
+  const o=await startLocal(t,false,{buildOrigin:ORIGIN})
+  const r=await localFetch(o,'status')
+  assert.equal(r.status,200)
+  assert.equal((await r.json()).enabled,true)
+  const effects=o.effects().trim().split('\n').map(x=>JSON.parse(x))
+  assert.equal(effects[0].bearer,true)
+  assert.equal(effects[0].redirect,'error')
+})
+test('installed local HTTP entrypoint: unavailable managed host is configured, not disabled',async t=>{
+  const o=await startLocal(t,false,{localMarker:MANAGED_LOCAL})
+  const r=await localFetch(o,'status')
+  assert.equal(r.status,503)
+  assert.equal((await r.json()).configured,true)
+  assert.equal(o.effects(),'')
+})
+for(const scenario of ['valid','foreign','closed'])test('managed local host proof: '+scenario,async t=>{
+  localDesktopEnv(t,{proofKey:LOCAL_PROOF})
+  const c=client(t,true,MANAGED_LOCAL)
+  const requests=[]
+  const host=createHttpServer((req,res)=>{
+    const u=new URL(req.url,LOOPBACK)
+    requests.push({path:u.pathname,auth:req.headers.authorization,socket:req.socket})
+    res.setHeader('content-type','application/json')
+    if(u.pathname==='/api/discord/local-proof'){
+      const nonce=u.searchParams.get('nonce')
+      assert.match(nonce,/^[a-f0-9]{64}$/)
+      const proof=scenario==='foreign'?'0'.repeat(64):createHmac('sha256',Buffer.from(LOCAL_PROOF,'hex')).update(nonce).digest('hex')
+      if(scenario==='closed')res.setHeader('connection','close')
+      res.end(JSON.stringify({proof}))
+      return
+    }
+    res.end(JSON.stringify({enabled:true,authenticated:true,account:null}))
+  })
+  await new Promise((resolve,reject)=>{host.once('error',reject);host.listen(8080,'127.0.0.1',resolve)})
+  t.after(()=>new Promise(resolve=>{host.closeAllConnections();host.close(resolve)}))
+  if(scenario==='valid'){
+    const result=await c.discordCall('/api/discord/status')
+    assert.equal(result.status,200)
+    assert.equal(result.data.enabled,true)
+    assert.equal(requests.length,2)
+    assert.equal(requests[0].auth,undefined)
+    assert.equal(requests[1].auth,'Bearer '+ACCESS)
+    assert.equal(requests[0].socket,requests[1].socket)
+    assert.equal((await c.discordCall('/api/discord/status')).status,200)
+    assert.equal(requests.length,4)
+  }else{
+    await assert.rejects(()=>c.discordCall('/api/discord/status'),{status:502})
+    assert.equal(requests.filter(r=>r.auth).length,0)
+    assert.equal(requests[0].path,'/api/discord/local-proof')
+  }
+})
+
+test('managed local host restart: an old desktop cannot authenticate a replacement listener, fresh proof is required',async t=>{
+  localDesktopEnv(t,{proofKey:LOCAL_PROOF})
+  const staleClient=client(t,true,MANAGED_LOCAL)
+  const requests=[]
+  let server
+  async function start(proofKey){
+    server=createHttpServer((req,res)=>{
+      const u=new URL(req.url,LOOPBACK)
+      requests.push({path:u.pathname,auth:req.headers.authorization})
+      res.setHeader('content-type','application/json')
+      if(u.pathname==='/api/discord/local-proof'){
+        const proof=createHmac('sha256',Buffer.from(proofKey,'hex')).update(u.searchParams.get('nonce')).digest('hex')
+        res.end(JSON.stringify({proof}))
+      }else res.end(JSON.stringify({enabled:true,account:null}))
+    })
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(8080,'127.0.0.1',resolve)})
+  }
+  async function stop(){
+    if(!server)return
+    const old=server
+    server=null
+    await new Promise(resolve=>{old.closeAllConnections();old.close(resolve)})
+  }
+  t.after(stop)
+  await start(LOCAL_PROOF)
+  assert.equal((await staleClient.discordCall('/api/discord/status')).status,200)
+  await stop()
+  const freshKey='b'.repeat(64)
+  await start(freshKey)
+  const previous=requests.length
+  await assert.rejects(()=>staleClient.discordCall('/api/discord/status'),{status:502})
+  assert.equal(requests.slice(previous).filter(r=>r.auth).length,0)
+  process.env.ESLL_LOCAL_HOST_PROOF_KEY=freshKey
+  const freshClient=client(t,true,MANAGED_LOCAL)
+  assert.equal((await freshClient.discordCall('/api/discord/status')).status,200)
+})
+
+for(const status of [500,502,404])test('configured desktop status preserves legacy backend HTTP '+status+' semantics',async t=>{
+  const o=await startLocal(t,false,{buildOrigin:ORIGIN,statusCode:status})
+  const r=await localFetch(o,'status')
+  assert.equal(r.status,status)
+  const data=await r.json()
+  assert.equal(data.configured,status>=500?true:undefined)
+  assert.equal(data.error,'Legacy backend failure')
 })
