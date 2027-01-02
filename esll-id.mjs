@@ -328,6 +328,28 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {ok:true}
  }
 
+ // The desktop server keeps the ESLL bearer private and sends it only to
+ // an explicitly configured HTTPS Discord Connect host; never to browser JS.
+ async function discordCall(path,opts={}){
+  const configured=String(process.env.DISCORD_SERVER_URL||'').trim()
+  if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
+  const base=new URL(configured)
+  if(base.protocol!=='https:'||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Object.assign(Error('DISCORD_SERVER_URL должен быть HTTPS origin'),{status:503})
+  if(!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+  let token
+  try{token=await ensureAccessToken()}catch(e){
+   if(path==='/api/discord/status'&&e.status===401)return {data:{enabled:true,account:null,authenticated:false,linkUrl:base.origin+'/'},status:200}
+   throw e
+  }
+  const target=new URL(path,base.origin)
+  if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
+  const request=async(access)=>fetch(target.href,{method:opts.method||'GET',redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:opts.body===undefined?undefined:JSON.stringify(opts.body),signal:AbortSignal.timeout(45000)})
+  let r=await request(token)
+  if(r.status===401){token=await ensureAccessToken(true);r=await request(token)}
+  const data=await r.json().catch(()=>({error:'Некорректный ответ Discord Connect'}))
+  if(path==='/api/discord/status')data.linkUrl=base.origin+'/'
+  return {data,status:r.status}
+ }
  async function fetchAvatar(rawUrl){
   const issuerUrl=new URL(getIssuer())
   const raw=String(rawUrl||'').trim()
@@ -348,5 +370,5 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   return {buf,contentType}
  }
 
- return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,getFriendProfile,updateProfile,fetchAvatar,logout}
+ return {getStatus,startAuth,openRegister,openAccount,handleCallback,pullSync,pushSync,friendAction,getFriendProfile,updateProfile,fetchAvatar,logout,discordCall}
 }

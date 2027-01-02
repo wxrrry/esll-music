@@ -58,7 +58,7 @@ async function readJson(req,limit=8000){
 }
 createServer(async(req,res)=>{
  try{
- if(req.headers.host!==host||!['GET','POST'].includes(req.method)||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
+ if(req.headers.host!==host||(!['GET','POST'].includes(req.method)&&!(req.method==='DELETE'&&req.url.startsWith('/api/discord/')))||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
  const url=new URL(req.url,'http://'+host)
  if(url.pathname==='/auth/callback'&&req.method==='GET'){
   const html=await esllId.handleCallback(url,port)
@@ -67,7 +67,22 @@ createServer(async(req,res)=>{
  }
  if(url.pathname.startsWith('/api/')){
   let result
-  if(url.pathname==='/api/channel'){
+  if(url.pathname.startsWith('/api/discord/')){
+   if(req.method!=='GET'&&(req.headers.origin!=='http://'+host||req.headers['x-esll-discord']!=='1'||!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))){res.writeHead(403);return res.end()}
+   try{
+    if(url.pathname==='/api/discord/auth/start'){
+     if(req.method!=='POST')throw Object.assign(Error('Метод не поддерживается'),{status:405})
+     const cfg=String(process.env.DISCORD_SERVER_URL||'')
+     const base=new URL(cfg)
+     if(base.protocol!=='https:'||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Object.assign(Error('Discord Connect не настроен'),{status:503})
+     result=Response.json({authUrl:base.origin+'/',opened:openExternalUrl(base.origin+'/')})
+    }else{
+     const body=req.method==='GET'?undefined:await readJson(req,128*1024)
+     const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined})
+     result=Response.json(data,{status})
+    }
+   }catch(e){result=Response.json({error:e.status>=400&&e.status<500?e.message:'Discord Connect недоступен'},{status:e.status||502})}
+  }else if(url.pathname==='/api/channel'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    try{result=Response.json(await exchangeChannel(await readJson(req,45000)))}
    catch(e){result=Response.json({error:e.message},{status:400})}
