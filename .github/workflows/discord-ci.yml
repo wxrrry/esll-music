@@ -2,7 +2,8 @@ name: Discord Connect checks
 on:
   pull_request:
   push:
-    branches: ['feature/discord-connect', 'feature/audius-check']
+    branches: ['feature/**']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -15,6 +16,7 @@ jobs:
     timeout-minutes: 60
     env:
       DISCORD_ENABLED: 'false'
+      ESLL_DISCORD_SERVER_URL: ''
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -30,6 +32,10 @@ jobs:
         run: choco install ffmpeg -y --no-progress
       - run: npm ci
       - run: npm test
+      # Both desktop tests and the local host adapter exercise fixed loopback
+      # port 8080. Keep them in separate Node test invocations.
+      - name: Verify the optional local Discord host
+        run: node --test scripts/local-discord-host.test.mjs
       - run: ffmpeg -version
       - run: npm run build:web
       - run: npm run build
@@ -82,13 +88,39 @@ jobs:
       - name: Compile Desktop application for PR checks
         if: runner.os == 'Windows' && github.event_name == 'pull_request'
         run: cargo build --locked --manifest-path desktop/Cargo.toml
-      # This is an expiring Actions artifact, not a GitHub Release. It is built
-      # only from an explicit push to the feature branch, never from PRs or tags.
+      - name: Smoke-test optional Windows host kit assembly
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:ChocolateyInstall 'lib/ffmpeg/tools'
+          # Get-Command ffmpeg.exe may resolve to the Chocolatey shim, not the actual binary.
+          $ffmpeg = @(Get-ChildItem $tools -Recurse -Filter ffmpeg.exe -File)
+          if ($ffmpeg.Count -ne 1) { throw 'Expected one actual FFmpeg executable' }
+          $ffprobe = Join-Path $ffmpeg[0].Directory.FullName 'ffprobe.exe'
+          if (!(Test-Path $ffprobe -PathType Leaf)) { throw 'FFprobe missing' }
+          $kit = Join-Path $env:RUNNER_TEMP 'esll-discord-host-kit'
+          node scripts/package-local-host.mjs --out $kit --node (Get-Command node.exe).Source --ffmpeg ($ffmpeg[0].FullName) --ffprobe $ffprobe
+          if ($LASTEXITCODE -ne 0) { throw 'Local host kit assembly failed' }
+          foreach ($file in @('node.exe','ffmpeg.exe','ffprobe.exe','app/server.mjs','app/scripts/local-discord-host.mjs','app/package-lock.json','app/node_modules/@snazzah/davey-win32-x64-msvc/package.json','DISCORD-LOCAL-HOST.md')) {
+            if (!(Test-Path (Join-Path $kit $file) -PathType Leaf)) { throw "Missing $file in host kit" }
+          }
+          foreach ($dir in @('private-config','server-data')) {
+            $privateDir = Join-Path $kit $dir
+            if (!(Test-Path $privateDir -PathType Container) -or (Get-ChildItem $privateDir -Force)) { throw "Expected empty $dir in host kit" }
+          }
+          foreach ($binary in @('node.exe','ffmpeg.exe','ffprobe.exe')) {
+            $arg = if ($binary -eq 'node.exe') { '--version' } else { '-version' }
+            & (Join-Path $kit $binary) $arg
+            if ($LASTEXITCODE -ne 0) { throw "Invalid staged executable: $binary" }
+          }
+          if (Get-ChildItem $kit -Recurse -Force -File | Where-Object { $_.Name -like '*.sqlite*' -or ($_.Name -like '.env*' -and $_.Name -ne '.env.example') }) { throw 'Unexpected private files in host kit' }
+      # Expiring test artifacts only. Never publish a GitHub Release from this workflow.
       - name: Build Windows test application
-        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
+        if: runner.os == 'Windows' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: cargo build --release --locked --manifest-path desktop/Cargo.toml
       - name: Create Windows test installer and portable ZIP
-        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
+        if: runner.os == 'Windows' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -98,7 +130,7 @@ jobs:
           ./scripts/package.ps1 -Compiler $iscc
           if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
       - name: Verify Windows test artifacts and install into temporary directory
-        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
+        if: runner.os == 'Windows' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -131,7 +163,7 @@ jobs:
             if (Get-ChildItem $root -Recurse -Force -Include private-data,*.sqlite*,.env*) { throw 'Unexpected private files in Windows test package' }
           }
       - name: Upload Windows test build (no GitHub release)
-        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
+        if: runner.os == 'Windows' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v5
         with:
           name: esll-discord-connect-windows-${{ github.sha }}
