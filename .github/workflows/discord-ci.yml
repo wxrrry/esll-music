@@ -36,7 +36,7 @@ jobs:
       - name: Check packaged application with no Discord credentials
         if: runner.os == 'Linux'
         run: |
-          set -eu
+          set -euo pipefail
           mkdir stage
           unzip -q artifacts/esll-web.zip -d stage
           cd stage
@@ -65,10 +65,13 @@ jobs:
             if compose exec -T https test -f /data/caddy/pki/authorities/local/root.crt; then break; fi
             sleep 1
           done
-          compose cp https:/data/caddy/pki/authorities/local/root.crt ./root.crt
-          compose cp ./root.crt esll-music-web:/tmp/esll-ci-root.crt
-          compose exec -T esll-music-web curl --retry 5 --retry-all-errors --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/healthz | grep '"ok":true'
-          compose exec -T esll-music-web curl --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/api/discord/status | grep '"enabled":false'
+          # Copy only the public CA certificate through stdin. docker cp can
+          # preserve root ownership/restrictive modes unreadable by the node user.
+          compose exec -T https cat /data/caddy/pki/authorities/local/root.crt | \
+            compose exec -T esll-music-web sh -c 'umask 077; cat > /tmp/esll-ci-root.crt'
+          compose exec -T esll-music-web sh -c 'test -r /tmp/esll-ci-root.crt && test -s /tmp/esll-ci-root.crt && grep -q "BEGIN CERTIFICATE" /tmp/esll-ci-root.crt'
+          compose exec -T esll-music-web curl --retry 5 --retry-all-errors --noproxy '*' --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/healthz | grep '"ok":true'
+          compose exec -T esll-music-web curl --noproxy '*' --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/api/discord/status | grep '"enabled":false'
       - uses: Swatinem/rust-cache@v2
         if: runner.os == 'Windows'
         with:
