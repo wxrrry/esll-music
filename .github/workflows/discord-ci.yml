@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       DISCORD_ENABLED: 'false'
     steps:
@@ -43,13 +43,32 @@ jobs:
           umask 077
           printf 'PUBLIC_URL=https://localhost\nSESSION_SECRET=%s\nDISCORD_ENABLED=false\n' "$(openssl rand -hex 32)" > .env
           sudo install -d -o 1000 -g 1000 -m 700 data
-          trap 'docker compose --profile https logs --tail 35; docker compose --profile https down' EXIT
-          docker compose --profile https up --build --wait --wait-timeout 180
-          docker compose exec -T esll-music-web ffmpeg -version
-          curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8080/healthz | grep '"ok":true'
-          curl -fsS http://127.0.0.1:8080/ -o /tmp/esll-discord-ci.html
-          grep -q 'data-web' /tmp/esll-discord-ci.html
-          curl -fsS http://127.0.0.1:8080/api/discord/status | grep '"enabled":false'
+          # CI does not own host ports (another runner service may use 443).
+          # Keep the actual packaged reverse proxy, but check over its private network.
+          cat > compose.ci.yml <<'EOF'
+          services:
+            esll-music-web:
+              ports: !override []
+            https:
+              ports: !override []
+          EOF
+          compose() { docker compose -f docker-compose.yml -f compose.ci.yml --profile https "$@"; }
+          compose config -q
+          trap 'compose logs --tail 35; compose down --volumes' EXIT
+          compose up --build --wait --wait-timeout 180
+          compose exec -T esll-music-web ffmpeg -version
+          compose exec -T esll-music-web curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8080/healthz | grep '"ok":true'
+          compose exec -T esll-music-web curl -fsS http://127.0.0.1:8080/ -o /tmp/esll-discord-ci.html
+          compose exec -T esll-music-web grep -q 'data-web' /tmp/esll-discord-ci.html
+          compose exec -T esll-music-web curl -fsS http://127.0.0.1:8080/api/discord/status | grep '"enabled":false'
+          for i in {1..20}; do
+            if compose exec -T https test -f /data/caddy/pki/authorities/local/root.crt; then break; fi
+            sleep 1
+          done
+          compose cp https:/data/caddy/pki/authorities/local/root.crt ./root.crt
+          compose cp ./root.crt esll-music-web:/tmp/esll-ci-root.crt
+          compose exec -T esll-music-web curl --retry 5 --retry-all-errors --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/healthz | grep '"ok":true'
+          compose exec -T esll-music-web curl --cacert /tmp/esll-ci-root.crt --connect-to localhost:443:https:443 -fsS https://localhost/api/discord/status | grep '"enabled":false'
       - uses: Swatinem/rust-cache@v2
         if: runner.os == 'Windows'
         with:
@@ -57,6 +76,66 @@ jobs:
       - name: Verify Desktop Rust tests
         if: runner.os == 'Windows'
         run: cargo test --locked --manifest-path desktop/Cargo.toml
-      - name: Compile Desktop application (no packaging or release)
-        if: runner.os == 'Windows'
+      - name: Compile Desktop application for PR checks
+        if: runner.os == 'Windows' && github.event_name == 'pull_request'
         run: cargo build --locked --manifest-path desktop/Cargo.toml
+      # This is an expiring Actions artifact, not a GitHub Release. It is built
+      # only from an explicit push to the feature branch, never from PRs or tags.
+      - name: Build Windows test application
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+      - name: Create Windows test installer and portable ZIP
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler missing' }
+          ./scripts/package.ps1 -Compiler $iscc
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
+      - name: Verify Windows test artifacts and install into temporary directory
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $setupName = "esll-music-$version-Setup.exe"
+          $expected = @($setupName, 'esll-windows.zip')
+          $manifest = @(Get-Content artifacts/SHA256SUMS.txt)
+          if ($manifest.Count -ne $expected.Count) { throw 'Unexpected Windows checksum manifest' }
+          foreach ($name in $expected) {
+            $candidate = Join-Path artifacts $name
+            if (!(Test-Path $candidate -PathType Leaf)) { throw "Missing artifact: $name" }
+            $sha = (Get-FileHash $candidate -Algorithm SHA256).Hash
+            if ($manifest -cnotcontains "$sha  $name") { throw "Checksum mismatch: $name" }
+          }
+          $portable = Join-Path $env:RUNNER_TEMP 'esll-discord-portable'
+          New-Item $portable -ItemType Directory -Force | Out-Null
+          Expand-Archive artifacts/esll-windows.zip -DestinationPath $portable -Force
+          $setup = Get-Item (Join-Path artifacts $setupName)
+          $destination = Join-Path $env:RUNNER_TEMP 'esll discord setup smoke'
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="' + $destination + '"') -Wait -WindowStyle Hidden -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Test installer failed' }
+          $required = @('esll-music.exe','node.exe','yt-dlp.exe','local.mjs','esll-id.mjs','package.json','README.md','DISCORD.md','web/discord-connect.js','web/discord-connect.css')
+          foreach ($root in @($portable, $destination)) {
+            foreach ($file in $required) {
+              if (!(Test-Path (Join-Path $root $file) -PathType Leaf)) { throw "Missing $file in $root" }
+            }
+            $actualVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+            if ($actualVersion -ne $version) { throw 'Windows test artifact version mismatch' }
+            if (Get-ChildItem $root -Recurse -Force -Include private-data,*.sqlite*,.env*) { throw 'Unexpected private files in Windows test package' }
+          }
+      - name: Upload Windows test build (no GitHub release)
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        uses: actions/upload-artifact@v5
+        with:
+          name: esll-discord-connect-windows-${{ github.sha }}
+          path: |
+            artifacts/*-Setup.exe
+            artifacts/esll-windows.zip
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
