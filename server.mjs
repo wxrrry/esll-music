@@ -431,6 +431,20 @@ const httpServer=createServer(async (req, res) => {
     if (req.method==='POST' && req.headers.origin && req.headers.origin!==new URL(base).origin && req.headers.cookie) {
       return sendJson(res,{error:'Origin mismatch'},403)
     }
+    if (url.pathname === '/api/discord/local-proof') {
+      // Only the explicit app-owned same-machine sidecar can prove its
+      // identity. Never expose a proof oracle on a shared/public server.
+      const key = process.env.ESLL_LOCAL_HOST_PROOF_KEY || ''
+      const nonce = url.searchParams.get('nonce') || ''
+      if (HOST !== '127.0.0.1' || PORT !== 8080 || process.env.NODE_ENV === 'production' ||
+          process.env.PUBLIC_URL !== 'http://127.0.0.1:8080' ||
+          req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== '127.0.0.1:8080' ||
+          req.method !== 'GET' || !/^[0-9a-f]{64}$/.test(key) ||
+          !/^[0-9a-f]{64}$/.test(nonce) || url.searchParams.size !== 1) {
+        return sendJson(res, {error:'Not found'},404)
+      }
+      return sendJson(res, {proof:crypto.createHmac('sha256',Buffer.from(key,'hex')).update(nonce,'ascii').digest('hex')})
+    }
     if (url.pathname.startsWith('/api/discord/')) return discordRuntime.handle(req,res,url)
     if (url.pathname === '/healthz') {
       return sendJson(res, { ok: true, mode: 'web' })
@@ -1152,16 +1166,16 @@ const httpServer=createServer(async (req, res) => {
   startTelegramPolling()
 })
 
+let stopping=false
+export async function stopServer(){
+  if(stopping)return
+  stopping=true
+  const deadline=setTimeout(()=>process.exit(1),10000)
+  deadline.unref()
+  httpServer.close()
+  try{await discordRuntime.close()}finally{clearTimeout(deadline);process.exit(0)}
+}
 if(process.env.DISCORD_ENABLED==='true'){
-  let stopping=false
-  const stop=async()=>{
-    if(stopping)return
-    stopping=true
-    const deadline=setTimeout(()=>process.exit(1),10000)
-    deadline.unref()
-    httpServer.close()
-    try{await discordRuntime.close()}finally{clearTimeout(deadline);process.exit(0)}
-  }
-  process.once('SIGINT',stop)
-  process.once('SIGTERM',stop)
+  process.once('SIGINT',stopServer)
+  process.once('SIGTERM',stopServer)
 }

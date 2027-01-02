@@ -1,0 +1,148 @@
+// Fixed-port integration acceptance test; run after (not concurrently
+// with) npm test, whose desktop tests also bind the two local dev ports.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHmac, randomBytes } from 'node:crypto'
+import { createServer } from 'node:net'
+import { request } from 'node:http'
+import { once } from 'node:events'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, cpSync, readdirSync, existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+
+const repo = resolve(fileURLToPath(new URL('../', import.meta.url)))
+const base = 'http://127.0.0.1:8080'
+const makeFixture = () => {
+  const root = mkdtempSync(join(tmpdir(), 'esll-host-'))
+  const app = join(root, 'app'), media = join(root, 'authorized-media')
+  mkdirSync(app); mkdirSync(join(app, 'scripts'))
+  for (const name of readdirSync(repo).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))) {
+    cpSync(join(repo, name), join(app, name))
+  }
+  for (const name of ['discord', 'web', 'drizzle']) cpSync(join(repo, name), join(app, name), { recursive: true })
+  cpSync(join(repo, 'package.json'), join(app, 'package.json'))
+  cpSync(join(repo, 'scripts', 'local-discord-host.mjs'), join(app, 'scripts', 'local-discord-host.mjs'))
+  mkdirSync(join(root, 'private-config')); mkdirSync(join(root, 'server-data'))
+  mkdirSync(media); writeFileSync(join(media, 'manifest.json'), '{"tracks":{}}')
+  // Merely existence-checked during startup: never invoked by these tests.
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  writeFileSync(join(root, 'ffmpeg' + suffix), '')
+  writeFileSync(join(root, 'ffprobe' + suffix), '')
+  const cfg = {
+    SESSION_SECRET: 'synthetic-only-session-secret-never-live',
+    DISCORD_ENABLED: 'true', DISCORD_BOT_TOKEN: 'synthetic-not-a-live-token',
+    DISCORD_CLIENT_ID: '123456789012345678', DISCORD_CLIENT_SECRET: 'synthetic-client-secret',
+    DISCORD_REDIRECT_URI: base + '/api/discord/callback',
+    DISCORD_TOKEN_KEY: 'aa'.repeat(32), DISCORD_MEDIA_ROOT: media,
+    DISCORD_MEDIA_MANIFEST: join(media, 'manifest.json'),
+    DISCORD_AUDIUS_ENABLED: 'false', DISCORD_AUDIUS_MATCHING: 'false',
+    // Not whitelisted; must never cause execution or change the address.
+    HOST: '0.0.0.0', PORT: '9876', NODE_OPTIONS: '--bad-untrusted-option',
+  }
+  writeFileSync(join(root, 'private-config', '.env'), '\uFEFF' + Object.entries(cfg).map(([k, v]) => k + '="' + v + '"').join('\n'))
+  return root
+}
+const launch = root => spawn(process.execPath, [join(root, 'app', 'scripts', 'local-discord-host.mjs')], {
+  cwd: join(root, 'app'), stdio: ['pipe', 'pipe', 'pipe'],
+  env: { ...process.env, HOST: '0.0.0.0', PORT: '9999', DISCORD_ENABLED: 'false', ESLL_LOCAL_HOST_PROOF_KEY: 'ff'.repeat(32) },
+  windowsHide: true,
+})
+const waitForExit = async child => {
+  if (child.exitCode !== null || child.signalCode !== null) return child.exitCode
+  return new Promise((ok, reject) => {
+    const timeout = setTimeout(() => { child.kill(); reject(Error('Local host did not stop')) }, 12000)
+    child.once('exit', code => { clearTimeout(timeout); ok(code) })
+  })
+}
+const waitForReady = child => new Promise((ok, reject) => {
+  let payload = ''
+  const timeout = setTimeout(() => { child.kill(); reject(Error('Host did not become ready')) }, 15000)
+  const finish = (err, value) => {
+    clearTimeout(timeout)
+    child.stdout.off('data', data)
+    child.off('exit', exit)
+    err ? reject(err) : ok(value)
+  }
+  const exit = () => finish(Error('Host stopped before readiness'))
+  const data = chunk => {
+    payload += chunk
+    if (payload.length > 1024) return finish(Error('Invalid startup handshake'))
+    if (!payload.includes('\n')) return
+    try { finish(null, JSON.parse(payload.split('\n')[0])) }
+    catch { finish(Error('Invalid startup handshake')) }
+  }
+  child.stdout.on('data', data)
+  child.once('exit', exit)
+})
+const call = (path, headers = {}, method = 'GET') => new Promise((ok, reject) => {
+  const req = request(base + path, { method, headers, agent: false }, res => {
+    let body = ''
+    res.on('data', c => { body += c })
+    res.on('end', () => ok({ status: res.statusCode, data: JSON.parse(body) }))
+    res.on('error', reject)
+  })
+  req.on('error', reject)
+  req.setTimeout(3000, () => req.destroy(Error('Local host timeout')))
+  req.end()
+})
+const checkProof = async ready => {
+  assert.equal(ready.type, 'esll-local-host-ready')
+  assert.equal(ready.origin, base)
+  assert.ok(/^[0-9a-f]{64}$/.test(ready.proofKey), 'Ephemeral key missing')
+  const nonce = randomBytes(32).toString('hex')
+  const path = '/api/discord/local-proof?nonce=' + nonce
+  const proof = await call(path)
+  assert.equal(proof.status, 200)
+  const expected = createHmac('sha256', Buffer.from(ready.proofKey, 'hex')).update(nonce, 'ascii').digest('hex')
+  assert.ok(proof.data.proof === expected, 'Proof did not match owning child')
+  assert.equal((await call(path + '&nonce=' + nonce)).status, 404)
+  assert.equal((await call(path, { Host: 'untrusted.invalid' })).status, 404)
+  assert.equal((await call(path, {}, 'POST')).status, 404)
+  assert.equal((await call('/api/discord/local-proof?nonce=bad')).status, 404)
+  assert.deepEqual((await call('/healthz')).data, { ok: true, mode: 'web' })
+}
+test('app-owned sidecar proves identity, refuses foreign listener and preserves data on close', { timeout: 50000 }, async t => {
+  // Do not probe a pre-existing service or displace it. Test requires isolated
+  // environment and a free fixed port. CI runs this after npm test.
+  const occupied = createServer()
+  occupied.listen({ port: 8080, host: '127.0.0.1', exclusive: true })
+  try { await once(occupied, 'listening') }
+  catch { throw Error('Fixed local test port unavailable; stop only your own test server and rerun') }
+  const root = makeFixture()
+  const children = new Set()
+  t.after(async () => {
+    for (const c of children) { c.stdin.destroy(); if (c.exitCode === null && c.signalCode === null) c.kill(); await waitForExit(c).catch(() => {}) }
+    if (occupied.listening) await new Promise(ok => occupied.close(ok))
+    rmSync(root, { force: true, recursive: true })
+  })
+  const busy = launch(root); busy.stderr.resume(); busy.stdout.resume(); children.add(busy)
+  assert.equal(await waitForExit(busy), 1)
+  assert.equal(occupied.listening, true, 'An unrelated listener was touched')
+  await new Promise(ok => occupied.close(ok))
+  const configPath = join(root, 'private-config', '.env')
+  const configBytes = readFileSync(configPath)
+  try {
+    writeFileSync(configPath, 'DISCORD_ENABLED=true\nDISCORD_BOT_TOKEN=synthetic-secret-never-print')
+    const invalid = launch(root); children.add(invalid); invalid.stdout.resume()
+    let errors = ''; invalid.stderr.on('data', chunk => { errors += chunk })
+    assert.equal(await waitForExit(invalid), 1)
+    assert.ok(!errors.includes('synthetic-secret-never-print'), 'Private config values were emitted')
+  } finally { writeFileSync(configPath, configBytes) }
+  const first = launch(root); first.stderr.resume(); children.add(first)
+  const ready = await waitForReady(first)
+  await checkProof(ready)
+  const sentinel = join(root, 'server-data', 'preserve.txt')
+  writeFileSync(sentinel, 'existing state')
+  assert.ok(existsSync(join(root, 'server-data', 'web-sessions.sqlite')))
+  first.stdin.end()
+  assert.equal(await waitForExit(first), 0)
+  const second = launch(root); second.stderr.resume(); children.add(second)
+  const ready2 = await waitForReady(second)
+  assert.ok(ready.proofKey !== ready2.proofKey, 'Proof key must be fresh per launch')
+  await checkProof(ready2)
+  assert.ok(existsSync(sentinel), 'Existing server data was replaced')
+  second.stdin.end()
+  assert.equal(await waitForExit(second), 0)
+})
