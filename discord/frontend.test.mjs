@@ -171,3 +171,27 @@ test('authorized server library test signal can start without local track and ca
  await h.run("discordCommand('disconnect')")
  assert.equal(h.run('id'),-1);assert.equal(h.run('queue.length'),0)
 })
+
+test('desktop Discord link always delegates validated opening to local Node',async()=>{
+ const h=harness(()=>({body:{opened:true,authUrl:'http://127.0.0.1:8080/'}}))
+ h.ctx.desktopMode=true
+ h.ctx.navigateEsllExternal=()=>{throw Error('must not navigate cached linkUrl')}
+ h.run("dc.authenticated=true;dc.linkUrl='https://untrusted.invalid/'")
+ await h.run('discordLink()')
+ assert.equal(h.calls.length,1)
+ assert.equal(h.calls[0].url,'/api/discord/auth/start')
+ assert.equal(h.calls[0].method,'POST')
+ assert.equal(h.calls[0].headers['X-ESLL-Discord'],'1')
+ assert.deepEqual(h.calls[0].body,{})
+})
+test('desktop link fallback opens exact loopback origin, rejects other HTTP origins',async()=>{
+ for(const [url,allowed] of [['http://127.0.0.1:8080/',true],['https://music.example.org/',true],['http://127.0.0.1:8081/',false],['http://localhost:8080/',false],['https://music.example.org/callback?token=unsafe',false]]){
+  const h=harness(call=>call.url==='/api/discord/auth/start'?{body:{opened:false,authUrl:url}}:{body:{ok:true}})
+  h.ctx.desktopMode=true
+  h.run('dc.authenticated=true')
+  await h.run('discordLink()')
+  const fallback=h.calls.find(c=>c.url==='/api/open-url')
+  assert.equal(!!fallback,allowed,url)
+  if(allowed)assert.deepEqual(fallback.body,{url})
+ }
+})

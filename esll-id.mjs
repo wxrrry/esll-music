@@ -2,9 +2,53 @@ import crypto from 'node:crypto'
 import {existsSync,mkdirSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs'
 import {join} from 'node:path'
 import {spawn} from 'node:child_process'
+import {Agent as HttpAgent,request as httpRequest} from 'node:http'
 
 export const DEFAULT_ESLL_ID_URL='https://id.esllstudio.ru'
 export const ESLL_MUSIC_CLIENT_ID='esll-music'
+
+// HTTP is a deliberate exception for the single, explicit same-machine test
+// server. All non-loopback deployments still require the operator's HTTPS origin.
+const DISCORD_LOCAL_ORIGIN='http://127.0.0.1:8080'
+export function discordServerOrigin(configured=process.env.DISCORD_SERVER_URL){
+ const raw=String(configured||'').trim()
+ const invalid=()=>Object.assign(Error('DISCORD_SERVER_URL должен быть HTTPS origin или http://127.0.0.1:8080 для локальной проверки'),{status:503})
+ let base
+ try{base=new URL(raw)}catch{throw invalid()}
+ if(base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw invalid()
+ if(base.protocol==='https:')return base
+ if(base.origin===DISCORD_LOCAL_ORIGIN&&(raw===DISCORD_LOCAL_ORIGIN||raw===DISCORD_LOCAL_ORIGIN+'/'))return base
+ throw invalid()
+}
+
+// A dedicated direct HTTP agent avoids environment/system proxy dispatchers.
+// The loopback bearer never crosses a configured proxy, follows redirects, or
+// leaves 127.0.0.1:8080. This adapter is used only for the explicit dev origin.
+function requestDiscordLoopback(target,init){
+ if(target.origin!==DISCORD_LOCAL_ORIGIN)throw Object.assign(Error('Недопустимый локальный адрес Discord Connect'),{status:503})
+ const agent=new HttpAgent({keepAlive:false})
+ return new Promise((resolve,reject)=>{
+  const fail=()=>Object.assign(Error('Локальный Discord Connect недоступен'),{status:502})
+  const req=httpRequest({
+   hostname:'127.0.0.1',port:8080,path:target.pathname+target.search,
+   method:init.method,headers:init.headers,agent,signal:init.signal,
+  },res=>{
+   const status=res.statusCode||502
+   if(status>=300&&status<400){res.destroy();reject(fail());return}
+   const chunks=[];let size=0
+   res.on('data',chunk=>{
+    size+=chunk.length
+    if(size>8*1024*1024){res.destroy();reject(fail());return}
+    chunks.push(chunk)
+   })
+   res.on('error',()=>reject(fail()))
+   res.on('aborted',()=>reject(fail()))
+   res.on('end',()=>resolve({status,json:async()=>JSON.parse(Buffer.concat(chunks).toString('utf8'))}))
+  })
+  req.on('error',()=>reject(fail()))
+  req.end(init.body)
+ }).finally(()=>agent.destroy())
+}
 
 export async function resilientFetch(url,init={},retries=2){
  let lastErr=null
@@ -329,12 +373,12 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
  }
 
  // The desktop server keeps the ESLL bearer private and sends it only to
- // an explicitly configured HTTPS Discord Connect host; never to browser JS.
+ // an explicitly configured HTTPS Discord Connect host (or exact development
+ // loopback); never to browser JS.
  async function discordCall(path,opts={}){
   const configured=String(process.env.DISCORD_SERVER_URL||'').trim()
   if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
-  const base=new URL(configured)
-  if(base.protocol!=='https:'||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Object.assign(Error('DISCORD_SERVER_URL должен быть HTTPS origin'),{status:503})
+  const base=discordServerOrigin(configured)
   if(!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
   let token
   try{token=await ensureAccessToken()}catch(e){
@@ -343,7 +387,10 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   }
   const target=new URL(path,base.origin)
   if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
-  const request=async(access)=>fetch(target.href,{method:opts.method||'GET',redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:opts.body===undefined?undefined:JSON.stringify(opts.body),signal:AbortSignal.timeout(45000)})
+  const request=async(access)=>{
+   const init={method:opts.method||'GET',redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:opts.body===undefined?undefined:JSON.stringify(opts.body),signal:AbortSignal.timeout(45000)}
+   return base.origin===DISCORD_LOCAL_ORIGIN?requestDiscordLoopback(target,init):fetch(target.href,init)
+  }
   let r=await request(token)
   if(r.status===401){token=await ensureAccessToken(true);r=await request(token)}
   const data=await r.json().catch(()=>({error:'Некорректный ответ Discord Connect'}))

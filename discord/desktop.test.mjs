@@ -5,11 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { createEsllIdClient } from '../esll-id.mjs'
+import { createEsllIdClient, discordServerOrigin } from '../esll-id.mjs'
 
 const ORIGIN = 'https://discord-connect.test.example'
+const LOOPBACK = 'http://127.0.0.1:8080'
 const ISSUER = 'https://id.test.example'
 const ACCESS = 'fixture-only-not-a-real-access-token'
 const REFRESH = 'fixture-only-not-a-real-refresh-token'
@@ -76,6 +78,10 @@ test('desktop refuses HTTP, origin with query, credentials, fragment or path',as
   const calls=remoteMock(t,()=>{throw Error('No network')})
   for(const url of [
     'http://discord-connect.test.example',
+    'http://localhost:8080', 'http://127.0.0.1:8081',
+    'http://127.0.0.2:8080', 'http://[::1]:8080',
+    'http://2130706433:8080', 'http://0x7f000001:8080',
+    LOOPBACK+'/other', LOOPBACK+'?next=fake',
     'https://user:password@discord-connect.test.example',
     ORIGIN+'/other',
     ORIGIN+'?next=https://evil.example',
@@ -175,7 +181,7 @@ async function startLocal(t,configured){
     import cp from 'node:child_process'
     import {syncBuiltinESMExports} from 'node:module'
     import {appendFileSync} from 'node:fs'
-    cp.spawn=()=>{appendFileSync('effects.log','launch\\n');return {unref(){}}}
+    cp.spawn=(...args)=>{appendFileSync('effects.log','launch\\n'+JSON.stringify(args)+'\\n');return {unref(){}}}
     syncBuiltinESMExports()
     globalThis.fetch=async (url, init)=>{
       if(String(url)===${JSON.stringify(ORIGIN+'/api/discord/status')}){
@@ -191,7 +197,7 @@ async function startLocal(t,configured){
   delete env.ESLL_ENGINE
   delete env.NODE_OPTIONS
   delete env.DISCORD_SERVER_URL
-  if(configured)env.DISCORD_SERVER_URL=ORIGIN
+  if(configured)env.DISCORD_SERVER_URL=typeof configured==='string'?configured:ORIGIN
   const child=spawn(process.execPath,['bootstrap.mjs'],{cwd:dir,env,stdio:['ignore','pipe','pipe']})
   t.after(async()=>{
     if(child.exitCode===null&&child.signalCode===null){child.kill();await once(child,'close').catch(()=>{})}
@@ -209,8 +215,8 @@ async function startLocal(t,configured){
   })
   return {origin:'http://127.0.0.1:'+port,dir,effects:()=>existsSync(join(dir,'effects.log'))?readFileSync(join(dir,'effects.log'),'utf8'):''}
 }
-function localFetch(o,path,opts={}){
-  return fetch(o.origin+'/api/discord/'+path,{...opts,redirect:'manual',signal:AbortSignal.timeout(5000)})
+function localFetch(o,path,opts={},fetchImpl=globalThis.fetch){
+  return fetchImpl(o.origin+'/api/discord/'+path,{...opts,redirect:'manual',signal:AbortSignal.timeout(5000)})
 }
 
 test('local HTTP entrypoint: disabled status is safe, GET auth/start never launches browser',async t=>{
@@ -242,4 +248,76 @@ test('local HTTP entrypoint: configured status uses mock server; exact Origin an
   assert.equal(allowed.status,200)
   assert.deepEqual(await allowed.json(),{authUrl:ORIGIN+'/',opened:true})
   assert.ok(o.effects().includes('launch\n'))
+})
+
+test('exact explicit loopback development origin is accepted; public HTTP or alternate loopback not accepted',()=>{
+  assert.equal(discordServerOrigin(LOOPBACK).origin,LOOPBACK)
+  assert.equal(discordServerOrigin(LOOPBACK+'/').origin,LOOPBACK)
+  assert.equal(discordServerOrigin(ORIGIN).origin,ORIGIN)
+  for(const raw of [
+    '', 'not a URL', 'http://example.test:8080', 'http://localhost:8080',
+    'http://127.0.0.2:8080', 'http://[::1]:8080', 'http://127.1:8080',
+    'http://2130706433:8080', 'http://0x7f000001:8080',
+    'http://127.0.0.1:80', 'http://127.0.0.1:8081',
+    'http://user:pass@127.0.0.1:8080', LOOPBACK+'/path/..',
+    LOOPBACK+'?q=x', LOOPBACK+'#hash',
+  ])assert.throws(()=>discordServerOrigin(raw),{status:503})
+})
+
+test('development desktop bearer stays on exact direct localhost endpoint; browser launch and redirects remain controlled',async t=>{
+  const requests=[]
+  const localServer=createHttpServer(async(req,res)=>{
+    const chunks=[]
+    for await(const part of req)chunks.push(part)
+    const body=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):null
+    requests.push({
+      method:req.method,path:req.url,host:req.headers.host,remote:req.socket.remoteAddress,
+      bearer:req.headers.authorization==='Bearer '+ACCESS,
+      custom:req.headers['x-esll-discord'],body,
+    })
+    if(req.url==='/api/discord/guilds'){
+      res.writeHead(302,{Location:'https://redirect-target.test.example/never'})
+      return res.end()
+    }
+    res.writeHead(200,{'Content-Type':'application/json'})
+    return res.end(JSON.stringify(req.url==='/api/discord/status'
+      ? {enabled:true,authenticated:true,account:null}
+      : {session:{playing:false}}))
+  })
+  // Never connect to a pre-existing service on the fixed port: if the authorized
+  // dev port is occupied, skip this socket test rather than sending any fixture.
+  try{await new Promise((resolve,reject)=>{
+    localServer.once('error',reject);localServer.listen(8080,'127.0.0.1',resolve)
+  })}catch(e){if(e.code==='EADDRINUSE'||e.code==='EACCES'){t.skip('Fixed local dev port unavailable: '+e.code);return}throw e}
+  t.after(()=>new Promise(resolve=>{localServer.close(resolve);localServer.closeAllConnections()}))
+  useServer(t,LOOPBACK)
+  const c=client(t)
+  const originalFetch=globalThis.fetch
+  const outbound=remoteMock(t,()=>{throw Error('fetch/proxy/external network forbidden in loopback test')})
+  const status=await c.discordCall('/api/discord/status')
+  assert.equal(status.status,200)
+  assert.equal(status.data.linkUrl,LOOPBACK+'/')
+  assert.ok(!JSON.stringify(status).includes(ACCESS))
+  assert.equal((await c.discordCall('/api/discord/command',{method:'POST',body:{op:'pause'}})).status,200)
+  await assert.rejects(()=>c.discordCall('/api/discord/guilds'),{status:502})
+  assert.equal(outbound.length,0)
+  assert.deepEqual(requests.map(r=>r.path),['/api/discord/status','/api/discord/command','/api/discord/guilds'])
+  Object.values(requests).forEach(r=>{
+    assert.equal(r.host,'127.0.0.1:8080')
+    assert.equal(r.remote,'127.0.0.1')
+    assert.ok(r.bearer)
+    assert.equal(r.custom,'1')
+  })
+  assert.deepEqual(requests[1].body,{op:'pause'})
+  const o=await startLocal(t,LOOPBACK)
+  const httpStatus=await localFetch(o,'status',{},originalFetch)
+  assert.equal(httpStatus.status,200)
+  assert.equal((await httpStatus.json()).linkUrl,LOOPBACK+'/')
+  assert.equal((await localFetch(o,'auth/start',{},originalFetch)).status,405)
+  assert.equal(o.effects(),'')
+  const opened=await localFetch(o,'auth/start',{method:'POST',headers:{'Content-Type':'application/json','X-ESLL-Discord':'1',Origin:o.origin},body:'{}'},originalFetch)
+  assert.equal(opened.status,200)
+  assert.deepEqual(await opened.json(),{authUrl:LOOPBACK+'/',opened:true})
+  assert.ok(o.effects().includes(LOOPBACK+'/'))
+  assert.equal(outbound.length,0)
 })

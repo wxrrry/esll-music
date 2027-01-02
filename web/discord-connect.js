@@ -293,10 +293,22 @@ function discordExternal(url){
 }
 async function discordLink(){
  if(!dc.authenticated&&typeof isEsllIdReady==='function'&&!isEsllIdReady())return startEsllLogin()
- if(dc.linkUrl&&typeof desktopMode!=='undefined'&&desktopMode){
-  try{const u=new URL(dc.linkUrl);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname)))throw Error();navigateEsllExternal(u.href);return}catch{notice('Некорректная ссылка веб-плеера');return}
- }
- try{const {authUrl,opened}=await discordApi('auth/start',{});if(opened){notice('Откройте настройки Discord в браузере');return}if(typeof desktopMode!=='undefined'&&desktopMode){const u=new URL(authUrl);if(u.protocol!=='https:'||u.username||u.password)throw Error('Некорректная ссылка веб-плеера');await fetch('/api/open-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.href})});return}discordExternal(authUrl)}catch(e){notice(e.message)}
+ try{
+  // Desktop authorization begins at local Node. It validates the configured server
+  // origin and opens the system browser; do not navigate a client-supplied link.
+  const {authUrl,opened}=await discordApi('auth/start',{})
+  if(opened){notice('Откройте настройки Discord в браузере');return}
+  if(typeof desktopMode!=='undefined'&&desktopMode){
+   const u=new URL(authUrl)
+   const loopback=u.href==='http://127.0.0.1:8080/'
+   if(!loopback&&u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Некорректная ссылка веб-плеера')
+   const response=await fetch('/api/open-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.href})})
+   const result=await response.json().catch(()=>({}))
+   if(!response.ok||!result.ok)throw Error('Не удалось открыть веб-плеер')
+   return
+  }
+  discordExternal(authUrl)
+ }catch(e){notice(e.message)}
 }
 async function discordUnlink(){
  if(!confirm('Отвязать Discord? Активная сессия может быть остановлена.'))return

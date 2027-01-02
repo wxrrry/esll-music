@@ -6,7 +6,7 @@ import {checkUpdate,downloadAndInstall,rollbackCandidate} from './update.mjs'
 import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
-import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
+import {createEsllIdClient,openExternalUrl,discordServerOrigin} from './esll-id.mjs'
 const esllId=createEsllIdClient()
 let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
@@ -72,9 +72,7 @@ createServer(async(req,res)=>{
    try{
     if(url.pathname==='/api/discord/auth/start'){
      if(req.method!=='POST')throw Object.assign(Error('Метод не поддерживается'),{status:405})
-     const cfg=String(process.env.DISCORD_SERVER_URL||'')
-     const base=new URL(cfg)
-     if(base.protocol!=='https:'||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Object.assign(Error('Discord Connect не настроен'),{status:503})
+     const base=discordServerOrigin()
      result=Response.json({authUrl:base.origin+'/',opened:openExternalUrl(base.origin+'/')})
     }else{
      const body=req.method==='GET'?undefined:await readJson(req,128*1024)
