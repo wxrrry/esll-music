@@ -12,7 +12,7 @@ function view() {
     window: { addEventListener() {} }, document: {},
     ic: name => `<i data-lucide="${name}"></i>`,
     deviceList: () => '<button>Сохранённое устройство</button>',
-    pop: { open: false }, mode: '', partyState: null
+    pop: { open: false }, mode: '', partyState: null, tracks: []
   })
   // Use the real escaping implementation, not a second implementation.
   const escape = app.match(/^const esc=.*$/m)?.[0]
@@ -60,7 +60,7 @@ test('guild menu renders quick join, safe labels, channel counts, and disabled p
 
 test('active session menu differentiates owner and guest without leaking privilege controls', () => {
   const v = view()
-  v.context.fixture = { sessionId:'mock',guildId:'123456789012345678',channelId:'223456789012345678',guildName:'Группа <QA>',channelName:'Музыка',status:'paused',memberCount:4,djName:'DJ <demo>',permissions:{owner:true,control:true} }
+  v.context.fixture = { sessionId:'mock',guildId:'123456789012345678',channelId:'223456789012345678',guildName:'Группа <QA>',channelName:'Музыка',status:'paused',queue:[{key:'au:fixture',name:'Fixture',artist:'QA',d:20}],memberCount:4,djName:'DJ <demo>',permissions:{owner:true,control:true} }
   v.eval("dc.enabled=true;dc.account={username:'demo'};dc.session=fixture")
   let html = v.eval('discordMenuHtml()')
   assert.match(html, /Группа &lt;QA&gt; · Музыка/)
