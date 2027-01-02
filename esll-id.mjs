@@ -124,6 +124,7 @@ export function openExternalUrl(url){
 // identifier are returned; candidate metadata is explicitly projected.
 const DISCORD_FLOW_RE=/^[A-Za-z0-9_-]{32,128}$/
 const DISCORD_ID_RE=/^\d{17,20}$/
+const DISCORD_AUTH_FAILURES=new Set(['declined','token_timeout','token_network','token_client_rejected','token_grant_rejected','token_rejected','token_invalid','profile_timeout','profile_network','profile_rejected','profile_invalid','account_conflict','busy','server_error'])
 const DISCORD_AUTH_ROUTES=new Map([
  ['/api/discord/auth/start','POST'],['/api/discord/auth/pending','GET'],
  ['/api/discord/auth/confirm','POST'],['/api/discord/auth/cancel','POST'],
@@ -175,6 +176,10 @@ function detachedDiscordPayload(path,data,status,base,body){
   return {authUrl:discordAuthorizationUrl(data.authUrl,base),flowId:data.flowId}
  }
  if(path==='/api/discord/auth/pending'){
+  if(data?.status==='failed'){
+   if(!DISCORD_AUTH_FAILURES.has(data.reason))throw discordAuthError(502,'Неизвестный ответ привязки Discord')
+   return {status:'failed',reason:data.reason}
+  }
   if(!['authorizing','pending','ready','expired'].includes(data?.status))throw discordAuthError(502,'Неизвестный ответ привязки Discord')
   return data.status==='ready'?{status:'ready',account:discordPublicCandidate(data.account)}:{status:data.status}
  }

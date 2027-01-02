@@ -405,6 +405,20 @@ test('detached proxy constructs pending query and projects candidate metadata; v
   assert.equal(calls.length,3)
 })
 
+test('detached pending projects only allowlisted OAuth failure reasons and preserves legacy expiration',async t=>{
+  useServer(t,ORIGIN)
+  const c=client(t)
+  const allowed=['declined','token_timeout','token_network','token_client_rejected','token_grant_rejected','token_rejected','token_invalid','profile_timeout','profile_network','profile_rejected','profile_invalid','account_conflict','busy','server_error']
+  const responses=[...allowed.map(reason=>({status:'failed',reason,error:ACCESS,account:CANDIDATE,token:REFRESH})),{status:'expired',reason:ACCESS,token:REFRESH},...['unknown',ACCESS,null,{},['declined'],undefined].map(reason=>({status:'failed',reason,token:REFRESH}))]
+  remoteMock(t,()=>Response.json(responses.shift()))
+  for(const reason of allowed){
+    const result=await c.discordCall('/api/discord/auth/pending',{flowId:FLOW})
+    assert.deepEqual(result,{status:200,data:{status:'failed',reason}})
+  }
+  assert.deepEqual((await c.discordCall('/api/discord/auth/pending',{flowId:FLOW})).data,{status:'expired'})
+  while(responses.length)await assert.rejects(()=>c.discordCall('/api/discord/auth/pending',{flowId:FLOW}),e=>e.status===502&&!e.message.includes(ACCESS)&&!e.message.includes(REFRESH))
+})
+
 test('detached proxy rejects hostile authorize URL, redirect URI, duplicate parameters and unsafe scope',async t=>{
   useServer(t,ORIGIN)
   const c=client(t)
