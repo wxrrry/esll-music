@@ -10,7 +10,7 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, cpSync, readdirSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createEsllIdClient } from '../esll-id.mjs'
 
 const repo = resolve(fileURLToPath(new URL('../', import.meta.url)))
@@ -57,17 +57,46 @@ const makeFixture = () => {
   writeFileSync(join(root, 'private-config', '.env'), '\uFEFF' + Object.entries(cfg).map(([k, v]) => k + '="' + v + '"').join('\n'))
   return root
 }
-const launch = root => spawn(process.execPath, ['--import',join(root,'fixture-no-network.mjs'),join(root, 'app', 'scripts', 'local-discord-host.mjs')], {
-  cwd: join(root, 'app'), stdio: ['pipe', 'pipe', 'pipe'],
-  env: { ...process.env, HOST: '0.0.0.0', PORT: '9999', DISCORD_ENABLED: 'false', ESLL_LOCAL_HOST_PROOF_KEY: 'ff'.repeat(32) },
-  windowsHide: true,
-})
-const waitForExit = async child => {
-  if (child.exitCode !== null || child.signalCode !== null) return child.exitCode
-  return new Promise((ok, reject) => {
-    const timeout = setTimeout(() => { child.kill(); reject(Error('Local host did not stop')) }, 12000)
-    child.once('exit', code => { clearTimeout(timeout); ok(code) })
+// Only predefined, non-secret diagnostics from this synthetic fixture may be
+// included in assertion messages. Do not expose child stderr or paths verbatim.
+const safeStartupErrors = [
+  'Local Discord host port is occupied by another process.',
+  'Private Discord host configuration missing or invalid.',
+  'Private Discord host configuration incomplete or callback is not the fixed local address.',
+  'Private Discord host encryption key invalid.',
+  'Private media manifest or directory missing.',
+  'Discord host FFmpeg tools missing.',
+  'Discord host data directory missing.',
+  'Local Discord host identity mismatch.',
+  'Local Discord host readiness timeout.',
+  'Local Discord host startup failed.',
+  'ERR_UNSUPPORTED_ESM_URL_SCHEME', 'ERR_MODULE_NOT_FOUND', 'EADDRINUSE', 'EACCES',
+]
+const childDiagnostic = child => safeStartupErrors.find(message => child.fixtureStderr.includes(message)) || 'No recognized startup diagnostic'
+const launch = root => {
+  // Node's --import accepts ESM specifiers. Use a file URL everywhere.
+  const child = spawn(process.execPath, ['--import',pathToFileURL(join(root,'fixture-no-network.mjs')).href,join(root, 'app', 'scripts', 'local-discord-host.mjs')], {
+    cwd: join(root, 'app'), stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOST: '0.0.0.0', PORT: '9999', DISCORD_ENABLED: 'false', ESLL_LOCAL_HOST_PROOF_KEY: 'ff'.repeat(32) },
+    windowsHide: true,
   })
+  child.fixtureStderr = ''
+  child.stderr.on('data', chunk => {
+    if (child.fixtureStderr.length < 8192) child.fixtureStderr += String(chunk).slice(0, 8192-child.fixtureStderr.length)
+  })
+  child.fixtureClosed = new Promise(resolve => child.once('close', resolve))
+  return child
+}
+const waitForExit = async child => {
+  let timeout
+  try {
+    return await Promise.race([
+      child.fixtureClosed,
+      new Promise((ok, reject) => {
+        timeout = setTimeout(() => { child.kill(); reject(Error('Local host did not stop')) }, 12000)
+      }),
+    ])
+  } finally { clearTimeout(timeout) }
 }
 const waitForReady = child => new Promise((ok, reject) => {
   let payload = ''
@@ -75,10 +104,10 @@ const waitForReady = child => new Promise((ok, reject) => {
   const finish = (err, value) => {
     clearTimeout(timeout)
     child.stdout.off('data', data)
-    child.off('exit', exit)
+    child.off('close', exit)
     err ? reject(err) : ok(value)
   }
-  const exit = () => finish(Error('Host stopped before readiness'))
+  const exit = () => finish(Error('Host stopped before readiness: ' + childDiagnostic(child)))
   const data = chunk => {
     payload += chunk
     if (payload.length > 1024) return finish(Error('Invalid startup handshake'))
@@ -87,7 +116,7 @@ const waitForReady = child => new Promise((ok, reject) => {
     catch { finish(Error('Invalid startup handshake')) }
   }
   child.stdout.on('data', data)
-  child.once('exit', exit)
+  child.once('close', exit)
 })
 const call = (path, headers = {}, method = 'GET') => new Promise((ok, reject) => {
   const req = request(base + path, { method, headers, agent: false }, res => {
@@ -132,6 +161,7 @@ test('app-owned sidecar proves identity, refuses foreign listener and preserves 
   })
   const busy = launch(root); busy.stderr.resume(); busy.stdout.resume(); children.add(busy)
   assert.equal(await waitForExit(busy), 1)
+  assert.ok(busy.fixtureStderr.includes('Local Discord host port is occupied by another process.'), childDiagnostic(busy))
   assert.equal(occupied.listening, true, 'An unrelated listener was touched')
   await new Promise(ok => occupied.close(ok))
   const configPath = join(root, 'private-config', '.env')
@@ -139,9 +169,9 @@ test('app-owned sidecar proves identity, refuses foreign listener and preserves 
   try {
     writeFileSync(configPath, 'DISCORD_ENABLED=true\nDISCORD_BOT_TOKEN=synthetic-secret-never-print')
     const invalid = launch(root); children.add(invalid); invalid.stdout.resume()
-    let errors = ''; invalid.stderr.on('data', chunk => { errors += chunk })
     assert.equal(await waitForExit(invalid), 1)
-    assert.ok(!errors.includes('synthetic-secret-never-print'), 'Private config values were emitted')
+    assert.ok(invalid.fixtureStderr.includes('Private Discord host configuration incomplete or callback is not the fixed local address.'), childDiagnostic(invalid))
+    assert.ok(!invalid.fixtureStderr.includes('synthetic-secret-never-print'), 'Private config values were emitted')
   } finally { writeFileSync(configPath, configBytes) }
   const first = launch(root); first.stderr.resume(); children.add(first)
   const ready = await waitForReady(first)
