@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, cpSync, readdirSync, exi
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { createEsllIdClient } from '../esll-id.mjs'
 
 const repo = resolve(fileURLToPath(new URL('../', import.meta.url)))
 const base = 'http://127.0.0.1:8080'
@@ -25,6 +26,18 @@ const makeFixture = () => {
   cpSync(join(repo, 'package.json'), join(app, 'package.json'))
   cpSync(join(repo, 'scripts', 'local-discord-host.mjs'), join(app, 'scripts', 'local-discord-host.mjs'))
   mkdirSync(join(root, 'private-config')); mkdirSync(join(root, 'server-data'))
+  const desktop=join(root,'desktop-data')
+  mkdirSync(desktop)
+  writeFileSync(join(desktop,'discord-desktop.json'),JSON.stringify({mode:'local-test',origin:base}))
+  writeFileSync(join(desktop,'esll-id-session.json'),JSON.stringify({accessToken:'fixture-desktop-access',refreshToken:'fixture-only',expiresAt:Date.now()+3600000}))
+  writeFileSync(join(root,'fixture-no-network.mjs'),`
+    globalThis.fetch=async (url,init)=>{
+      if(String(url)==='https://id.esllstudio.ru/oauth/userinfo'&&init?.headers?.Authorization==='Bearer fixture-desktop-access'){
+        return Response.json({sub:'fixture-desktop'})
+      }
+      throw Error('External network blocked by fixture')
+    }
+  `)
   mkdirSync(media); writeFileSync(join(media, 'manifest.json'), '{"tracks":{}}')
   // Merely existence-checked during startup: never invoked by these tests.
   const suffix = process.platform === 'win32' ? '.exe' : ''
@@ -44,7 +57,7 @@ const makeFixture = () => {
   writeFileSync(join(root, 'private-config', '.env'), '\uFEFF' + Object.entries(cfg).map(([k, v]) => k + '="' + v + '"').join('\n'))
   return root
 }
-const launch = root => spawn(process.execPath, [join(root, 'app', 'scripts', 'local-discord-host.mjs')], {
+const launch = root => spawn(process.execPath, ['--import',join(root,'fixture-no-network.mjs'),join(root, 'app', 'scripts', 'local-discord-host.mjs')], {
   cwd: join(root, 'app'), stdio: ['pipe', 'pipe', 'pipe'],
   env: { ...process.env, HOST: '0.0.0.0', PORT: '9999', DISCORD_ENABLED: 'false', ESLL_LOCAL_HOST_PROOF_KEY: 'ff'.repeat(32) },
   windowsHide: true,
@@ -132,7 +145,21 @@ test('app-owned sidecar proves identity, refuses foreign listener and preserves 
   } finally { writeFileSync(configPath, configBytes) }
   const first = launch(root); first.stderr.resume(); children.add(first)
   const ready = await waitForReady(first)
+  first.stdout.destroy() // native readiness reader closes its private stdout pipe
   await checkProof(ready)
+  const previousServer=process.env.DISCORD_SERVER_URL
+  delete process.env.DISCORD_SERVER_URL
+  t.after(()=>{if(previousServer===undefined)delete process.env.DISCORD_SERVER_URL;else process.env.DISCORD_SERVER_URL=previousServer})
+  const desktop=createEsllIdClient({dataDir:join(root,'desktop-data'),desktopProofKey:ready.proofKey})
+  const status=await desktop.discordCall('/api/discord/status')
+  assert.equal(status.status,200)
+  assert.equal(status.data.enabled,true)
+  assert.equal(status.data.authenticated,true)
+  const start=await desktop.discordCall('/api/discord/auth/start',{method:'POST'})
+  assert.equal(start.status,200)
+  assert.match(start.data.authUrl,/^https:\/\/discord\.com\/oauth2\/authorize/)
+  assert.equal((await desktop.discordCall('/api/discord/auth/pending',{flowId:start.data.flowId})).status,200)
+  assert.equal((await desktop.discordCall('/api/discord/auth/cancel',{method:'POST',body:{flowId:start.data.flowId}})).status,200)
   const sentinel = join(root, 'server-data', 'preserve.txt')
   writeFileSync(sentinel, 'existing state')
   assert.ok(existsSync(join(root, 'server-data', 'web-sessions.sqlite')))
@@ -140,8 +167,12 @@ test('app-owned sidecar proves identity, refuses foreign listener and preserves 
   assert.equal(await waitForExit(first), 0)
   const second = launch(root); second.stderr.resume(); children.add(second)
   const ready2 = await waitForReady(second)
+  second.stdout.destroy()
   assert.ok(ready.proofKey !== ready2.proofKey, 'Proof key must be fresh per launch')
   await checkProof(ready2)
+  await assert.rejects(()=>desktop.discordCall('/api/discord/status'),{status:502})
+  const fresh=createEsllIdClient({dataDir:join(root,'desktop-data'),desktopProofKey:ready2.proofKey})
+  assert.equal((await fresh.discordCall('/api/discord/status')).data.authenticated,true)
   assert.ok(existsSync(sentinel), 'Existing server data was replaced')
   second.stdin.end()
   assert.equal(await waitForExit(second), 0)
