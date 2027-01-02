@@ -11,7 +11,7 @@ const root=resolve('artifacts')
 mkdirSync(root,{recursive:true})
 const stage=mkdtempSync(join(tmpdir(),'esll-web-'))
 const discordFiles=['discord/audio.mjs', 'discord/audius-match.mjs', 'discord/audius-source.mjs', 'discord/auth.mjs', 'discord/jam.mjs', 'discord/library.mjs', 'discord/now-playing.mjs', 'discord/preload.mjs', 'discord/router.mjs', 'discord/runtime.mjs', 'discord/session.mjs', 'discord/voice.mjs']
-const files=['server.mjs','catalog.mjs','telegram-auth.mjs','friends.mjs','esll-id.mjs','party.mjs','social.mjs','db.mjs','ytstream.mjs',...discordFiles,'web','drizzle','package.json','package-lock.json','Dockerfile','docker-compose.yml','.dockerignore','TELEGRAM.md','WEB.md','DISCORD.md','.env.example','Caddyfile','scripts/check-vps.mjs']
+const files=['server.mjs','catalog.mjs','telegram-auth.mjs','friends.mjs','esll-id.mjs','party.mjs','social.mjs','db.mjs','ytstream.mjs',...discordFiles,'web','drizzle','package.json','package-lock.json','Dockerfile','docker-compose.yml','.dockerignore','TELEGRAM.md','WEB.md','DISCORD.md','DISCORD-LOCAL-HOST.md','.env.example','Caddyfile','scripts/check-vps.mjs']
 mkdirSync(join(stage,'discord'),{recursive:true})
 for(const f of files)cpSync(f,join(stage,f),{recursive:true})
 const archive=join(root,'esll-telegram.zip')

@@ -23,6 +23,8 @@ const CLEAR_KEYS = [
   'ESLL_ID_URL', 'DISCORD_SERVER_URL', 'ESLL_LOCAL_HOST_PROOF_KEY',
   'TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET', 'TELEGRAM_API_BASE',
   'CATALOG_UPSTREAM', 'ESLL_PARTY_RELAY', 'YTDLP_PROXY',
+  'SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET', 'SOUNDCLOUD_CLIENT_ID',
+  'SOUNDCLOUD_CLIENT_SECRET', 'GENIUS_ACCESS_TOKEN',
   'FFMPEG_PATH', 'FFPROBE_PATH', 'NODE_OPTIONS', 'NODE_PATH',
 ]
 const fail = message => Object.assign(Error(message), { localHostPublic: true })
@@ -126,6 +128,7 @@ async function main() {
   }
   process.stdin.once('end', stop)
   process.stdin.once('error', stop)
+  process.stdin.once('close', stop)
   process.stdin.resume()
   // The only stdout payload is the ephemeral private handshake to the owning
   // native process. The web server's ordinary log goes to stderr instead.

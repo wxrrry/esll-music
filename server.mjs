@@ -24,6 +24,10 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
+// The ephemeral local proof key is needed only by this host. Do not retain it
+// in the process environment inherited by FFmpeg or other child processes.
+const LOCAL_HOST_PROOF_KEY = process.env.ESLL_LOCAL_HOST_PROOF_KEY || ''
+delete process.env.ESLL_LOCAL_HOST_PROOF_KEY
 const APP_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '3.1.8') } catch { return '3.1.8' }
 })()
@@ -434,7 +438,7 @@ const httpServer=createServer(async (req, res) => {
     if (url.pathname === '/api/discord/local-proof') {
       // Only the explicit app-owned same-machine sidecar can prove its
       // identity. Never expose a proof oracle on a shared/public server.
-      const key = process.env.ESLL_LOCAL_HOST_PROOF_KEY || ''
+      const key = LOCAL_HOST_PROOF_KEY
       const nonce = url.searchParams.get('nonce') || ''
       if (HOST !== '127.0.0.1' || PORT !== 8080 || process.env.NODE_ENV === 'production' ||
           process.env.PUBLIC_URL !== 'http://127.0.0.1:8080' ||

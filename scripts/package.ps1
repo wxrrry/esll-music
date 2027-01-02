@@ -5,7 +5,7 @@ $version=(Get-Content package.json -Raw|ConvertFrom-Json).version
 $out=(New-Item artifacts -ItemType Directory -Force).FullName
 $stage=(New-Item (Join-Path $out ("stage-"+[guid]::NewGuid())) -ItemType Directory).FullName
 Copy-Item web,drizzle -Destination $stage -Recurse
-Copy-Item catalog.mjs,presence.mjs,friends.mjs,esll-id.mjs,social.mjs,local.mjs,db.mjs,update.mjs,offline.mjs,party.mjs,ytstream.mjs,package.json,README.md,DISCORD.md,start.cmd,"desktop/target/$Profile/esll-music.exe" -Destination $stage
+Copy-Item catalog.mjs,presence.mjs,friends.mjs,esll-id.mjs,social.mjs,local.mjs,db.mjs,update.mjs,offline.mjs,party.mjs,ytstream.mjs,package.json,README.md,DISCORD.md,DISCORD-LOCAL-HOST.md,start.cmd,"desktop/target/$Profile/esll-music.exe" -Destination $stage
 $loader="desktop/target/$Profile/WebView2Loader.dll"
 if(Test-Path $loader){Copy-Item $loader $stage}
 $yt="https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12"
