@@ -1,6 +1,17 @@
 *
 !*.mjs
 !package.json
+!package-lock.json
+!discord/
+!discord/audio.mjs
+!discord/auth.mjs
+!discord/jam.mjs
+!discord/library.mjs
+!discord/now-playing.mjs
+!discord/router.mjs
+!discord/runtime.mjs
+!discord/session.mjs
+!discord/voice.mjs
 !web/
 !web/**
 !drizzle/

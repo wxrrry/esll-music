@@ -10,7 +10,9 @@ import assert from 'node:assert/strict'
 const root=resolve('artifacts')
 mkdirSync(root,{recursive:true})
 const stage=mkdtempSync(join(tmpdir(),'esll-web-'))
-const files=['server.mjs','catalog.mjs','telegram-auth.mjs','friends.mjs','esll-id.mjs','party.mjs','social.mjs','db.mjs','ytstream.mjs','web','drizzle','package.json','Dockerfile','docker-compose.yml','.dockerignore','TELEGRAM.md','WEB.md','Caddyfile','scripts/check-vps.mjs']
+const discordFiles=['discord/audio.mjs', 'discord/auth.mjs', 'discord/jam.mjs', 'discord/library.mjs', 'discord/now-playing.mjs', 'discord/router.mjs', 'discord/runtime.mjs', 'discord/session.mjs', 'discord/voice.mjs']
+const files=['server.mjs','catalog.mjs','telegram-auth.mjs','friends.mjs','esll-id.mjs','party.mjs','social.mjs','db.mjs','ytstream.mjs',...discordFiles,'web','drizzle','package.json','package-lock.json','Dockerfile','docker-compose.yml','.dockerignore','TELEGRAM.md','WEB.md','DISCORD.md','.env.example','Caddyfile','scripts/check-vps.mjs']
+mkdirSync(join(stage,'discord'),{recursive:true})
 for(const f of files)cpSync(f,join(stage,f),{recursive:true})
 const archive=join(root,'esll-telegram.zip')
 if(process.platform==='win32')execFileSync('tar.exe',['-acf',archive,...files],{cwd:stage})
@@ -25,7 +27,7 @@ await once(probe,'listening')
 const port=probe.address().port
 probe.close()
 await once(probe,'close')
-const child=spawn(process.execPath,['server.mjs'],{cwd:stage,env:{...process.env,PORT:String(port),HOST:'127.0.0.1',DATA_DIR:join(stage,'test-data'),TELEGRAM_BOT_TOKEN:'',NODE_ENV:'production',PUBLIC_URL:'https://music.example.org',SESSION_SECRET:'test-only-not-a-production-secret-123456',CATALOG_UPSTREAM:''},stdio:['ignore','pipe','inherit']})
+const child=spawn(process.execPath,['server.mjs'],{cwd:stage,env:{...process.env,PORT:String(port),HOST:'127.0.0.1',DATA_DIR:join(stage,'test-data'),TELEGRAM_BOT_TOKEN:'',DISCORD_ENABLED:'false',DISCORD_BOT_TOKEN:'',DISCORD_CLIENT_SECRET:'',DISCORD_TOKEN_KEY:'',NODE_ENV:'production',PUBLIC_URL:'https://music.example.org',SESSION_SECRET:'test-only-not-a-production-secret-123456',CATALOG_UPSTREAM:''},stdio:['ignore','pipe','inherit']})
 try{
  await new Promise((ok,fail)=>{
   const timer=setTimeout(()=>fail(Error('Web startup timeout')),10000)
@@ -45,6 +47,10 @@ try{
  }
  assert.equal((await get('/sw.js')).headers.get('cache-control'),'no-cache')
  assert.equal((await get('/.env')).status,404)
+ const discordStatus=await get('/api/discord/status')
+ assert.equal(discordStatus.status,200)
+ assert.equal((await discordStatus.json()).enabled,false)
+ assert.equal((await get('/api/discord/guilds')).status,503)
  assert.equal((await get('/api/account',{method:'POST',headers:{origin:'https://other.example',cookie:'sid=test'}})).status,403)
  const html=await(await get('/?tg=1')).text()
  assert.match(html,/data-web/)

@@ -2,6 +2,7 @@ services:
   esll-music-web:
     build: .
     init: true
+    stop_grace_period: 30s
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -10,6 +11,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
+    # Discord is opt-in via .env; keep the token, OAuth secret and encryption
+    # key out of the image. See DISCORD.md for the authorized-media manifest.
     env_file:
       - .env
     volumes:
