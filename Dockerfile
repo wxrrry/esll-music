@@ -11,7 +11,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server.mjs telegram-auth.mjs catalog.mjs esll-id.mjs friends.mjs social.mjs db.mjs party.mjs ytstream.mjs ./
-COPY discord/audio.mjs discord/auth.mjs discord/jam.mjs discord/library.mjs discord/now-playing.mjs discord/router.mjs discord/runtime.mjs discord/session.mjs discord/voice.mjs ./discord/
+COPY discord/audio.mjs discord/audius-match.mjs discord/audius-source.mjs discord/auth.mjs discord/jam.mjs discord/library.mjs discord/now-playing.mjs discord/preload.mjs discord/router.mjs discord/runtime.mjs discord/session.mjs discord/voice.mjs ./discord/
 COPY drizzle ./drizzle
 COPY web ./web
 

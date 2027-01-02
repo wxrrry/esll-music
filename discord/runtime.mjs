@@ -20,7 +20,7 @@ export function createDiscordRuntime({env=process.env,dataDir,getSid,ensureToken
     const [{createVoiceManager},{createAudioEngine},{createSessionManager},{createJamPolicy},{createNowPlaying}]=await Promise.all([
       import('./voice.mjs'),import('./audio.mjs'),import('./session.mjs'),import('./jam.mjs'),import('./now-playing.mjs')
     ])
-    const audio=createAudioEngine({mediaRoot:env.DISCORD_MEDIA_ROOT,manifestPath:env.DISCORD_MEDIA_MANIFEST,ffmpegPath:env.FFMPEG_PATH||'ffmpeg',ffprobePath:env.FFPROBE_PATH||'ffprobe'})
+    const audio=createAudioEngine({mediaRoot:env.DISCORD_MEDIA_ROOT,manifestPath:env.DISCORD_MEDIA_MANIFEST,ffmpegPath:env.FFMPEG_PATH||'ffmpeg',ffprobePath:env.FFPROBE_PATH||'ffprobe',enableAudius:env.DISCORD_AUDIUS_ENABLED!=='false',matchAlternatives:env.DISCORD_AUDIUS_MATCHING!=='false'})
     let sessions,nowPlaying
     const maxSessions=Math.floor(Math.min(100,Math.max(1,Number(env.DISCORD_MAX_SESSIONS)||10)))
     const voice=createVoiceManager({token:env.DISCORD_BOT_TOKEN,idleTimeout,maxSessions,onEmpty:(g,reason)=>sessions?.onEmpty(g,reason),onDisconnect:(g,reason)=>sessions?.onDisconnect(g,reason)})

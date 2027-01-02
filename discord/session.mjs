@@ -1,3 +1,4 @@
+import { createPreloader } from './preload.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 
 const ID = /^\d{17,20}$/
@@ -110,7 +111,9 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
       track: track ? { ...track, d: s.duration || track.d } : null,
       queue: s.queue.map(t => ({ ...t })), currentIndex: s.currentIndex,
       volume: s.volume, repeat: s.repeat, shuffle: s.shuffle,
+      ...(s.prepared?.sourceLabel ? { audioSource: s.prepared.sourceLabel } : {}),
       revision: s.revision, trackGeneration: s.trackGeneration,
+      ...(s.preloader ? { buffering: !!s.buffering, preload: s.preloader.snapshot() } : {}),
       ...(s.error ? { error: s.error } : {}),
       ...(s.history.length ? { history: s.history.map(t => ({ ...t })) } : {}),
     }
@@ -127,14 +130,21 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     delete out.ownerDiscordId
     return out
   }
-  function changed(s) {
-    s.revision++
+  function notifyState(s, syncExternal = false) {
+    if (sessions.get(s.guildId) !== s || s.status === 'connecting' || s.status === 'disconnected') return
     const actor = { userId: s.ownerId, discordUserId: s.ownerDiscordId }
     const state = snapshot(s, actor)
-    try { onChange?.(state,s.ownerDiscordId) } catch {}
+    if (syncExternal) { try { onChange?.(state,s.ownerDiscordId) } catch {} }
     for (const listener of listeners.get(s.ownerId) || []) {
       try { listener(state) } catch {}
     }
+  }
+  function changed(s) { s.revision++; notifyState(s, true) }
+  function reconcilePreload(s) {
+    if (!s.preloader) return
+    const tail=s.queue.slice(s.currentIndex + 1)
+    if (s.repeat === 'all') tail.push(...s.queue.slice(0,s.currentIndex))
+    s.preloader.schedule(tail.slice(0,3), s.queue[s.currentIndex]?.entryId)
   }
   async function checkVoice(s, actor) {
     if (typeof voice.checkAccess === 'function') {
@@ -175,8 +185,13 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
       if (s.history.length > 200) s.history.shift()
     }
   }
-  async function prepare(track, at) {
-    const descriptor = await audio.prepare(track, at)
+  async function prepare(track, at, s = null) {
+    let descriptor
+    try { descriptor = await audio.prepare(track, at) }
+    catch (e) {
+      if (e?.code !== 'SOURCE_UNAVAILABLE' || !s?.preloader || !audio.canFetch?.(track)) throw e
+      descriptor = await s.preloader.ensure(track)
+    }
     const duration = Number(descriptor?.duration)
     if (!descriptor || !Number.isFinite(duration) || duration <= 0 || duration > 86400) throw error(422, 'SOURCE_UNAVAILABLE', 'Недоступный аудиоисточник')
     if (at >= duration) throw error(422, 'INVALID_POSITION', 'Позиция вне длительности записи')
@@ -184,7 +199,15 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
   }
   async function setTrack(s, queue, currentIndex, at, playing, prepared = null, record = true) {
     const track = queue[currentIndex]
-    const ready = prepared || await prepare(track, at)
+    let ready = prepared
+    if (!ready && s.preloader) {
+      const descriptor = await s.preloader.get(track)
+      if (descriptor && at < descriptor.duration) ready = { descriptor, duration:descriptor.duration }
+    }
+    if (!ready) {
+      s.buffering = true; notifyState(s)
+      try { ready = await prepare(track, at, s) } finally { s.buffering = false; notifyState(s) }
+    }
     const previous = { descriptor: s.prepared, position: position(s), status: s.status, started: s.started }
     const generation = s.trackGeneration
     s.trackGeneration++
@@ -227,6 +250,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     s.status = playing ? 'playing' : 'paused'
     s.trackGeneration = generation + 2
     s.error = ''
+    reconcilePreload(s)
   }
   function shuffleTail(s) {
     for (let i = s.queue.length - 1; i > s.currentIndex + 1; i--) {
@@ -309,6 +333,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     const final = { ...plain(s), wasPlaying, reason }
     delete final.ownerDiscordId
     try { await s.engine?.close() } catch {}
+    try { await s.preloader?.close() } catch {}
     if (disconnectVoice && s.connection) {
       try {
         if (s.connection?.disconnect) await s.connection.disconnect()
@@ -351,7 +376,8 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
             position: positionSec, duration: 0, started: false, trackGeneration: 0, revision: 0, history: [], error: '', idlePolicy: typeof prefs.idleTimeout==='number'?{idleTimeout:prefs.idleTimeout,autoLeave:prefs.autoLeave!==false}:undefined }
           canonicalize(s)
           sessions.set(guildId, s)
-          const ready = await prepare(queue[currentIndex], positionSec)
+          if (typeof audio.copyToCache === 'function') s.preloader = await createPreloader({ audio, onChange: () => notifyState(s) })
+          const ready = await prepare(queue[currentIndex], positionSec, s)
           s.connection = await voice.connect({ guildId, channelId, discordUserId: actor.discordUserId, ...(s.idlePolicy?{idlePolicy:s.idlePolicy}:{}) })
           s.engine = await audio.createSession({
             onEnded: () => { const generation = s.trackGeneration; serialized(guildId, () => runEnded(s, generation)).catch(() => {}) },
@@ -364,6 +390,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
             const result = await jam.command(plain(s), actor, 'jam:bind', {code: payload.jamCode})
             if (!result?.accepted) throw denied()
           }
+          reconcilePreload(s)
           changed(s)
           return snapshot(s, actor)
         } catch (e) {
@@ -445,7 +472,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
       case 'enqueue': {
         const track = normalizeSessionTrack(value?.track ?? value)
         if (s.queue.length >= maxQueue) throw bad('Очередь заполнена')
-        await prepare(track, 0)
+        if (!audio.canFetch?.(track)) await prepare(track, 0)
         const target = value?.next === true ? s.currentIndex + 1 : s.queue.length
         s.queue.splice(target, 0, track)
         s.originalOrder.push(track.entryId)
@@ -522,6 +549,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
             if (['move-channel','disconnect'].includes(op) && !isOwner(s, actor)) throw denied()
             await execute(s, op, payload.value, actor)
           }
+          reconcilePreload(s)
           changed(s)
           if (op === 'jam:leave' && !isOwner(s, actor)) return null
           return snapshot(s, actor)

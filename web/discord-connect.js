@@ -99,6 +99,17 @@ function discordApply(s){
  }
  discordPaint()
 }
+function discordAudioStatus(s){
+ if(s?.buffering)return 'Буферизация текущего трека…'
+ const items=Array.isArray(s?.preload)?s.preload:[]
+ const source=s?.audioSource?' · '+s.audioSource:''
+ const failed=items.find(x=>x.state==='error')
+ if(failed)return 'Предзагрузка: '+(failed.error||'ошибка источника')+source
+ const active=items.find(x=>x.state==='buffering')
+ if(active){const pct=active.total?Math.min(100,Math.round(100*active.bytes/active.total)):null;return 'Предзагрузка'+(pct===null?'…':': '+pct+'%')+source}
+ const ready=items.filter(x=>x.state==='ready').length
+ return ready?'Предзагружено: '+ready+source:(s?.audioSource?'Источник: '+s.audioSource:'')
+}
 function discordPaint(){
  const s=dc.session,b=document.getElementById('discordDeviceBtn'),m=document.getElementById('discordMobileBtn')
  const label=s?'Discord · '+(s.guildName||'Сервер')+' · '+(s.channelName||'Канал'):'Устройство воспроизведения'
@@ -112,7 +123,7 @@ function discordPaint(){
  vol.style.setProperty('--v',Math.round(v*100)+'%')
  if(mute.dataset.discordMuted!==String(!v)){mute.dataset.discordMuted=String(!v);mute.innerHTML=ic(v?'volume-2':'volume-x');icons()}
  const stateNode=document.getElementById('discordSessionStatus')
- if(stateNode)stateNode.textContent=dc.problem||s.error||dcStatusLabels[s.status]||(s.playing?'Воспроизведение':'Пауза')
+ if(stateNode)stateNode.textContent=dc.problem||s.error||discordAudioStatus(s)||dcStatusLabels[s.status]||(s.playing?'Воспроизведение':'Пауза')
 }
 let discordSettingsVersion=0,discordSettingsSaving=false,discordAccountVersion=0
 async function discordRefreshStatus(){
@@ -535,7 +546,7 @@ function discordMenuHtml(){
  const local='<button class="dcDevice" '+(dc.transition||dc.unknown||cannotTransfer?'disabled ':'')+'onclick="'+(s?'discordTransferLocal()':'pop.close()')+'">'+ic('monitor')+'<span>'+(s?.permissions?.owner===false?'Покинуть Discord Jam':'Это устройство')+'</span>'+(!s&&!dc.unknown?ic('check'):'')+'</button>'+(cannotTransfer?'<p>Серверная медиатека доступна только в Discord. Чтобы вернуться к локальному плееру, отключите бота.</p>':'')
  const trusted=typeof deviceList==='function'?deviceList():''
  if(!dc.enabled&&!dc.unknown&&!s)return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>Discord Connect не настроен на сервере.</p></div>'
- const heading=s?'<section class="dcSession"><b>'+esc(s.guildName||'Discord')+' · '+esc(s.channelName||'Канал')+'</b><small id="discordSessionStatus" role="status">'+esc(dc.problem||s.error||dcStatusLabels[s.status]||'Подключено')+'</small>'+
+ const heading=s?'<section class="dcSession"><b>'+esc(s.guildName||'Discord')+' · '+esc(s.channelName||'Канал')+'</b><small id="discordSessionStatus" role="status">'+esc(dc.problem||s.error||discordAudioStatus(s)||dcStatusLabels[s.status]||'Подключено')+'</small>'+
   ((s.memberCount??s.listenerCount)!==undefined?'<small>Слушателей: '+Math.max(0,Number(s.memberCount??s.listenerCount)||0)+'</small>':'')+(s.djName?'<small>DJ: '+esc(s.djName)+'</small>':'')+
   (s.permissions?.owner===false?'':'<button class="deviceAction disconnect" onclick="discordCommand(&quot;disconnect&quot;)">Отключить бота</button>')+'</section>':''
  const content=!dc.account?'<p>Привяжите Discord через ESLL ID, чтобы выбрать голосовой канал.</p>'+discordAuthHtml():discordLibraryHtml()+discordGuildHtml()+

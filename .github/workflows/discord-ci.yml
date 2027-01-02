@@ -2,7 +2,7 @@ name: Discord Connect checks
 on:
   pull_request:
   push:
-    branches: ['feature/discord-connect']
+    branches: ['feature/discord-connect', 'feature/audius-check']
 permissions:
   contents: read
 jobs:
@@ -85,10 +85,10 @@ jobs:
       # This is an expiring Actions artifact, not a GitHub Release. It is built
       # only from an explicit push to the feature branch, never from PRs or tags.
       - name: Build Windows test application
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
         run: cargo build --release --locked --manifest-path desktop/Cargo.toml
       - name: Create Windows test installer and portable ZIP
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -98,7 +98,7 @@ jobs:
           ./scripts/package.ps1 -Compiler $iscc
           if ($LASTEXITCODE -ne 0) { throw 'Windows packaging failed' }
       - name: Verify Windows test artifacts and install into temporary directory
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
         shell: pwsh
         timeout-minutes: 5
         run: |
@@ -131,7 +131,7 @@ jobs:
             if (Get-ChildItem $root -Recurse -Force -Include private-data,*.sqlite*,.env*) { throw 'Unexpected private files in Windows test package' }
           }
       - name: Upload Windows test build (no GitHub release)
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feature/discord-connect'
+        if: runner.os == 'Windows' && github.event_name == 'push' && (github.ref == 'refs/heads/feature/discord-connect' || github.ref == 'refs/heads/feature/audius-check')
         uses: actions/upload-artifact@v5
         with:
           name: esll-discord-connect-windows-${{ github.sha }}

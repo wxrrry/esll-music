@@ -1,7 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat, open, unlink } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { downloadAudius } from './audius-source.mjs'
+import { matchAudius } from './audius-match.mjs'
 
 const exec = promisify(execFile)
 const formats = new Map([['.wav', 'wav'], ['.mp3', 'mp3'], ['.flac', 'flac'], ['.ogg', 'ogg'], ['.opus', 'ogg'], ['.aac', 'aac']])
@@ -14,9 +17,9 @@ const probeArgs = ['-v', 'error', '-protocol_whitelist', 'file,pipe']
 const ffArgs = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe']
 
 export class DiscordAudioError extends Error {
-  constructor(code, message) { super(message); this.name = 'DiscordAudioError'; this.code = code }
+  constructor(code, message) { super(message); this.name = 'DiscordAudioError'; this.code = code; this.publicMessage = message }
 }
-const unavailable = () => new DiscordAudioError('SOURCE_UNAVAILABLE', 'Этот трек недоступен для воспроизведения через Discord.')
+const unavailable = () => new DiscordAudioError('SOURCE_UNAVAILABLE', 'Для этого трека не найден разрешённый серверный аудиоисточник.')
 const invalidPosition = () => new DiscordAudioError('INVALID_POSITION', 'Недопустимая позиция воспроизведения.')
 const failed = () => new DiscordAudioError('AUDIO_FAILED', 'Не удалось подготовить аудио для Discord.')
 const cancelled = () => new DiscordAudioError('AUDIO_CANCELLED', 'Операция воспроизведения отменена.')
@@ -68,7 +71,7 @@ function waitForBytes(child, signal) {
  * No audio URL, provider endpoint, client file path or browser cache is used.
  * Only administrator-owned media/root and manifest should be writable on disk.
  */
-export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpeg', ffprobePath = 'ffprobe', voice, spawnProcess = spawn } = {}) {
+export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpeg', ffprobePath = 'ffprobe', voice, spawnProcess = spawn, enableAudius = true, matchAlternatives = true, downloadAudiusTrack = downloadAudius, searchAudius = async query => (await import('../catalog.mjs')).audius(query) } = {}) {
   const prepared = new WeakMap()
   let probes = 0
   let voicePromise
@@ -98,12 +101,76 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       if (!info.streams?.some(s => s.codec_type === 'audio') || !Number.isFinite(duration) || duration <= 0 || duration > MAX_DURATION) throw unavailable()
       checkPosition(positionSec, duration)
       const result = Object.freeze({ key: track.key, path: target, duration, format })
-      prepared.set(result, { dev: file.dev, ino: file.ino, size: file.size, mtimeMs: file.mtimeMs })
+      prepared.set(result, { root, dev: file.dev, ino: file.ino, size: file.size, mtimeMs: file.mtimeMs })
       return result
     } catch (error) {
       if (error instanceof DiscordAudioError) throw error
       throw unavailable()
     } finally { probes-- }
+  }
+
+  // Adapters resolve a track to a server-approved descriptor; the cache owns
+  // the destination. Never accept URLs or local paths from queue metadata.
+  function canFetch(track) { return enableAudius && (/^au:[A-Za-z0-9_-]{1,80}$/.test(track?.key || '') || (matchAlternatives && !!track?.name && !!track?.artist && Number.isFinite(track?.d) && track.d >= 30)) }
+  async function copyToCache(track, { root, path, signal, maxBytes, onProgress = () => {} }) {
+    let source
+    try { source = await prepare(track, 0) } catch (e) {
+      if (e.code !== 'SOURCE_UNAVAILABLE' || !canFetch(track)) throw e
+      const cacheRoot=await realpath(root)
+      if (!inside(cacheRoot,path)) throw unavailable()
+      try {
+        let sourceTrack=track
+        if (!/^au:[A-Za-z0-9_-]{1,80}$/.test(track.key)) {
+          sourceTrack=await matchAudius(track, searchAudius)
+          if (!sourceTrack) throw new DiscordAudioError('SOURCE_UNAVAILABLE','Не найдено однозначное совпадение в Audius.')
+        }
+        if (signal?.aborted) throw cancelled()
+        await downloadAudiusTrack(sourceTrack,{path,signal,maxBytes,onProgress})
+        if (signal?.aborted) throw cancelled()
+        const target=await realpath(path), file=await stat(target)
+        if (!inside(cacheRoot,target) || !file.isFile() || !file.size || file.size>maxBytes) throw unavailable()
+        const {stdout}=await exec(ffprobePath,[...probeArgs,'-f','mp3','-select_streams','a:0','-show_entries','stream=codec_type:format=duration','-of','json',target],{timeout:5000,killSignal:'SIGKILL',maxBuffer:128*1024,windowsHide:true})
+        const info=JSON.parse(stdout), duration=Number(info?.format?.duration)
+        if (!info.streams?.some(s=>s.codec_type==='audio') || !Number.isFinite(duration) || duration<=0 || duration>MAX_DURATION) throw unavailable()
+        if (sourceTrack.key!==track.key && Math.abs(duration-track.d)>3) throw new DiscordAudioError('SOURCE_UNAVAILABLE','Найденная запись отличается по длительности.')
+        const result=Object.freeze({key:track.key,path:target,duration,format:'mp3',sourceLabel:sourceTrack.key===track.key?'Audius':'Audius · подобранная версия'})
+        prepared.set(result,{root:cacheRoot,dev:file.dev,ino:file.ino,size:file.size,mtimeMs:file.mtimeMs})
+        return result
+      } catch (cause) { await unlink(path).catch(()=>{});if (cause?.code) throw cause;throw failed() }
+    }
+    const verified = prepared.get(source)
+    const cacheRoot = await realpath(root)
+    if (!inside(cacheRoot, path) || maxBytes < verified.size) throw new DiscordAudioError('CACHE_LIMIT', 'Превышен лимит временного кеша.')
+    let input, output
+    try {
+      if (signal?.aborted) throw cancelled()
+      input = await open(source.path, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+      const before = await input.stat()
+      if (['dev','ino','size','mtimeMs'].some(k => verified[k] !== before[k])) throw unavailable()
+      output = await open(path, 'wx', 0o600)
+      const buffer = Buffer.allocUnsafe(128 * 1024)
+      let offset = 0
+      while (offset < before.size) {
+        if (signal?.aborted) throw cancelled()
+        const { bytesRead } = await input.read(buffer, 0, Math.min(buffer.length,before.size-offset), offset)
+        if (!bytesRead) throw failed()
+        let written=0
+        while (written < bytesRead) { const part=await output.write(buffer,written,bytesRead-written,offset+written); if (!part.bytesWritten) throw failed(); written+=part.bytesWritten }
+        offset+=bytesRead; onProgress(offset,before.size)
+      }
+      const after=await input.stat()
+      if (['dev','ino','size','mtimeMs'].some(k => verified[k] !== after[k])) throw unavailable()
+      await output.close(); output=null
+      const target=await realpath(path), file=await stat(target)
+      if (!inside(cacheRoot,target) || file.size!==before.size) throw failed()
+      const result=Object.freeze({ key:source.key, path:target, duration:source.duration, format:source.format })
+      prepared.set(result,{root:cacheRoot, dev:file.dev, ino:file.ino, size:file.size, mtimeMs:file.mtimeMs})
+      return result
+    } catch (err) {
+      await output?.close().catch(() => {}); output=null
+      await unlink(path).catch(() => {})
+      throw err
+    } finally { await input?.close().catch(() => {}); await output?.close().catch(() => {}) }
   }
 
   async function createSession({ onEnded, onError } = {}) {
@@ -172,12 +239,12 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       const ticket = ++operation
       // Revalidate the canonical file immediately before spawn; don't follow a
       // symlink substituted since the probe. Media dir is server-admin-owned.
-      const root = await realpath(mediaRoot).catch(() => '')
+      const verified = prepared.get(descriptor)
+      const root = await realpath(verified.root).catch(() => '')
       const path = await realpath(descriptor.path).catch(() => '')
       const file = path && await stat(path).catch(() => null)
-      const verified = prepared.get(descriptor)
       if (closed || ticket !== operation) throw cancelled()
-      if (!root || path !== descriptor.path || !inside(root, path) || !file?.isFile() || Object.keys(verified).some(k => verified[k] !== file[k])) throw unavailable()
+      if (!root || path !== descriptor.path || !inside(root, path) || !file?.isFile() || ['dev','ino','size','mtimeMs'].some(k => verified[k] !== file[k])) throw unavailable()
       if (pending) dispose(pending)
       const entry = { descriptor, offset: positionSec, controller: new AbortController(), child: null, resource: null, active: false, finished: false }
       pending = entry
@@ -258,5 +325,5 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
     }
     return { player, play, pause, resume, seek, stop, setVolume, position, close }
   }
-  return { prepare, createSession }
+  return { prepare, copyToCache, canFetch, createSession }
 }

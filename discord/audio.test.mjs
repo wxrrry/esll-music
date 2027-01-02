@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAudioEngine } from './audio.mjs'
@@ -289,4 +289,58 @@ test('session coordinator plus real synthetic FFmpeg/Opus audio auto-advance and
   assert.ok(children.length >= 3, 'advance and seek spawn separate transcoders')
   assert.ok(children.every(child => child.closed), 'transfer awaits all FFmpeg handles, including replaced tracks')
   assert.equal(await sessions.get('owner', discordUserId), null)
+})
+
+test('cached synthetic WAV feeds the existing FFmpeg pipeline and remains seekable', async t => {
+  const { createPreloader } = await import('./preload.mjs')
+  const config = await fixture(t), voice = fakeVoice(), audio = createAudioEngine({ ...config, voice })
+  const cache = await createPreloader({ audio }); config.defer(() => cache.close())
+  const track = { key:'owned:tone', entryId:'next' }
+  cache.schedule([track])
+  let descriptor
+  for (let i=0; i<200 && !descriptor; i++) { descriptor=await cache.get(track); if (!descriptor) await new Promise(r=>setTimeout(r,10)) }
+  assert.ok(descriptor); assert.notEqual(descriptor.path, await realpath(join(config.mediaRoot,'tone.wav')))
+  const session=await audio.createSession();config.defer(()=>session.close())
+  cache.schedule([],track.entryId)
+  await session.play(descriptor,0.25); await session.seek(1)
+  assert.equal(session.position(),1)
+})
+
+test('Audius adapter uses official track identity and cached MP3 in Discord session', { timeout:10000 }, async t => {
+  const { createSessionManager } = await import('./session.mjs')
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const config=await fixture(t), voice=fakeVoice(), mp3=join(config.base,'test.mp3')
+  await promisify(execFile)('ffmpeg',['-v','error','-y','-i',join(config.mediaRoot,'tone.wav'),mp3])
+  const bytes=await readFile(mp3), calls=[]
+  const audio=createAudioEngine({...config,voice,downloadAudiusTrack:async (track,{path,signal,onProgress})=>{
+    assert.match(track.key,/^au:/); assert.equal(signal.aborted,false);calls.push(track.key)
+    await writeFile(path,bytes);onProgress(bytes.length,bytes.length)
+  }})
+  const transport={checkAccess:async()=>true,connect:async()=>({subscribe(){},disconnect(){}}),getState:()=>({status:'ready'})}
+  const manager=createSessionManager({audio,voice:transport});config.defer(()=>manager.close())
+  const guildId='123456789012345678',channelId='223456789012345678', user='323456789012345678'
+  const state=await manager.connect('owner',user,{guildId,channelId,queue:[{key:'au:first',name:'first',d:2},{key:'au:second',name:'second',d:2}],playing:true,requestId:'audius'})
+  assert.equal(state.track.key,'au:first');assert.ok(calls.includes('au:first'))
+  for(let i=0;i<200 && !(await manager.get('owner',user)).preload.some(p=>p.key==='au:second'&&p.state==='ready');i++) await new Promise(r=>setTimeout(r,10))
+  const before=await manager.get('owner',user);assert.ok(before.preload.some(p=>p.key==='au:second'&&p.state==='ready'))
+  const next=await manager.command('owner',user,{sessionId:state.sessionId,requestId:'next-audius',expectedRevision:before.revision,op:'next'})
+  assert.equal(next.track.key,'au:second');assert.equal(next.playing,true)
+})
+
+test('alternative matching verifies actual duration and reports Audius source', { timeout:10000 }, async t => {
+  const {execFile}=await import('node:child_process'), {promisify}=await import('node:util')
+  const config=await fixture(t), mp3=join(config.base,'long.mp3'), cacheRoot=join(config.base,'cache')
+  await mkdir(cacheRoot)
+  await promisify(execFile)('ffmpeg',['-v','error','-y','-f','lavfi','-i','sine=frequency=440:duration=35',mp3])
+  const bytes=await readFile(mp3), track={key:'yt:abc',name:'Tone',artist:'Synthetic',d:35}
+  let selected
+  const searchAudius=async()=>({items:[{key:'au:example',name:'Tone',artist:'Synthetic',d:35}]})
+  const audio=createAudioEngine({...config,searchAudius,downloadAudiusTrack:async(t,{path})=>{selected=t.key;await writeFile(path,bytes)}})
+  const descriptor=await audio.copyToCache(track,{root:cacheRoot,path:join(cacheRoot,'1'),maxBytes:1e7})
+  assert.equal(selected,'au:example');assert.equal(descriptor.key,track.key);assert.equal(descriptor.sourceLabel,'Audius · подобранная версия')
+  const short=join(config.base,'short.mp3')
+  await promisify(execFile)('ffmpeg',['-v','error','-y','-i',join(config.mediaRoot,'tone.wav'),short])
+  const wrong=createAudioEngine({...config,searchAudius,downloadAudiusTrack:async(_,{path})=>{await writeFile(path,await readFile(short))}})
+  await assert.rejects(wrong.copyToCache(track,{root:cacheRoot,path:join(cacheRoot,'2'),maxBytes:1e7}),{code:'SOURCE_UNAVAILABLE',message:'Найденная запись отличается по длительности.'})
 })

@@ -4,6 +4,8 @@
 !package-lock.json
 !discord/
 !discord/audio.mjs
+!discord/audius-match.mjs
+!discord/audius-source.mjs
 !discord/auth.mjs
 !discord/jam.mjs
 !discord/library.mjs
@@ -20,3 +22,5 @@
 !scripts/
 scripts/*
 !scripts/check-vps.mjs
+
+!discord/preload.mjs
