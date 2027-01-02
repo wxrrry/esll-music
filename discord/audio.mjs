@@ -9,6 +9,7 @@ const MAX_BYTES = 256 * 1024 * 1024
 const MAX_DURATION = 4 * 60 * 60
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 const START_TIMEOUT = 8000
+const STOP_TIMEOUT = 5000
 const probeArgs = ['-v', 'error', '-protocol_whitelist', 'file,pipe']
 const ffArgs = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe']
 
@@ -30,7 +31,9 @@ function inside(root, target) {
 }
 function stopChild(child) {
   child?.stdout?.destroy()
-  if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  if (child && child.exitCode === null && child.signalCode === null) {
+    try { child.kill('SIGKILL') } catch {}
+  }
 }
 function notify(callback, error) {
   try { Promise.resolve(callback?.(error)).catch(() => {}) } catch {}
@@ -106,7 +109,29 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
   async function createSession({ onEnded, onError } = {}) {
     const v = await getVoice()
     const player = v.createAudioPlayer({ behaviors: { noSubscriber: v.NoSubscriberBehavior.Pause } })
-    let current = null, pending = null, closed = false, volume = 0.5, operation = 0, lastPosition = 0, pauseRequested = false
+    let current = null, pending = null, closed = false, volume = 0.5, operation = 0, lastPosition = 0, pauseRequested = false, closePromise
+    // Keep every spawned child here until the actual close event, not merely
+    // until kill() is called: on Windows an open media handle may persist.
+    const children = new Set()
+    function trackChild(child) {
+      const record = { child, done: null }
+      record.done = new Promise(resolve => child.once('close', () => { children.delete(record); resolve() }))
+      children.add(record)
+      return record
+    }
+    async function waitClosed(records) {
+      if (!records.length) return
+      let timer
+      try {
+        await Promise.race([
+          Promise.all(records.map(record => record.done)),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(failed()), STOP_TIMEOUT) })
+        ])
+      } catch (error) {
+        for (const record of records) if (children.has(record)) stopChild(record.child)
+        throw error
+      } finally { clearTimeout(timer) }
+    }
     function dispose(entry) {
       if (!entry) return
       entry.controller.abort()
@@ -158,6 +183,7 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       pending = entry
       try {
         entry.child = spawnProcess(ffmpegPath, [...ffArgs, '-ss', String(positionSec), '-threads', '1', '-f', descriptor.format, '-i', path, '-map', '0:a:0', '-vn', '-sn', '-dn', '-threads', '1', '-filter_threads', '1', '-t', String(descriptor.duration - positionSec), '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+        entry.childRecord = trackChild(entry.child)
         // Never leak filenames or ffmpeg diagnostics (possibly private metadata).
         entry.child.on('error', () => failEntry(entry))
         entry.child.stdout.on('error', () => failEntry(entry))
@@ -183,6 +209,7 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
         if (pending === entry) pending = null
         if (current === entry) { current = null; player.stop(true) }
         dispose(entry)
+        if (entry.childRecord) await waitClosed([entry.childRecord]).catch(() => {})
         if (!pending && current?.endedDuringReplacement) {
           const ended = current; lastPosition = ended.descriptor.duration; current = null; ended.finished = true; dispose(ended); notify(onEnded)
         }
@@ -216,16 +243,18 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       current = null; pending = null; lastPosition = 0; pauseRequested = false
       dispose(old); if (next !== old) dispose(next)
       player.stop(true)
+      return waitClosed([...children])
     }
     function setVolume(value) {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) throw new DiscordAudioError('INVALID_VOLUME', 'Недопустимая громкость.')
       volume = value; current?.resource?.volume?.setVolume(volume)
     }
     function close() {
-      if (closed) return
-      closed = true; stop()
+      if (closePromise) return closePromise
+      closed = true; closePromise = stop()
       player.removeListener('stateChange', stateChanged)
       // Keep the error listener for asynchronous disposal errors on old resources.
+      return closePromise
     }
     return { player, play, pause, resume, seek, stop, setVolume, position, close }
   }

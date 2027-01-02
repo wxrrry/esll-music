@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, symlink, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAudioEngine } from './audio.mjs'
@@ -20,7 +20,11 @@ function wave(seconds = 2) {
 }
 async function fixture(t) {
   const base = await mkdtemp(join(tmpdir(), 'esll-discord-audio-'))
-  t.after(() => rm(base, { recursive: true, force: true }))
+  const cleanup = []
+  t.after(async () => {
+    try { for (const fn of cleanup.reverse()) await fn() }
+    finally { await rm(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
+  })
   const mediaRoot = join(base, 'media'); await mkdir(mediaRoot)
   const manifestPath = join(base, 'manifest.json')
   await writeFile(join(mediaRoot, 'tone.wav'), wave())
@@ -32,7 +36,7 @@ async function fixture(t) {
     symlink: { file: 'escape.wav' }, playlist: { file: 'playlist.m3u' }, missing: { file: 'absent.wav' },
     url: { file: 'https://invalid.example/tone.wav' }
   } }))
-  return { base, mediaRoot, manifestPath }
+  return { base, mediaRoot, manifestPath, defer: fn => cleanup.push(fn) }
 }
 function fakeVoice() {
   const AudioPlayerStatus = { Idle: 'idle', Playing: 'playing', Paused: 'paused' }
@@ -73,7 +77,7 @@ test('probe synthetic media, reject invalid positions, ignore client paths and d
   const descriptor = await engine.prepare({ key: 'owned:tone', d: 999, url: '/etc/passwd' }, 0.5)
   assert.equal(descriptor.duration, 2)
   assert.equal(descriptor.key, 'owned:tone')
-  assert.equal(descriptor.path, join(config.mediaRoot, 'tone.wav'))
+  assert.equal(descriptor.path, await realpath(join(config.mediaRoot, 'tone.wav')))
   for (const position of [-1, 2, Infinity, NaN, '0.5']) await assert.rejects(engine.prepare({ key: 'owned:tone' }, position), { code: 'INVALID_POSITION' })
 })
 
@@ -83,7 +87,7 @@ test('real ffmpeg PCM pipeline, pause, volume, seek, stale callbacks, stop and c
   const descriptor = await engine.prepare({ key: 'owned:tone' })
   let ended = 0, errors = 0
   const session = await engine.createSession({ onEnded: () => ended++, onError: () => errors++ })
-  t.after(() => session.close())
+  config.defer(() => session.close())
   await assert.rejects(session.play({ ...descriptor }), { code: 'SOURCE_UNAVAILABLE' })
   await session.play(descriptor, 0.25)
   const first = session.player.state.resource
@@ -110,15 +114,15 @@ test('real ffmpeg PCM pipeline, pause, volume, seek, stale callbacks, stop and c
   assert.equal(second.bytes, 48000 * 2 * 2, 'one second of stereo 48 kHz signed 16-bit PCM')
   session.player.stop(true); assert.equal(ended, 1)
   await session.play(descriptor)
-  session.stop(); assert.equal(ended, 1); assert.equal(errors, 0); assert.equal(session.position(), 0)
-  session.close(); await assert.rejects(session.play(descriptor), { code: 'AUDIO_CANCELLED' })
+  await session.stop(); assert.equal(ended, 1); assert.equal(errors, 0); assert.equal(session.position(), 0)
+  await session.close(); await assert.rejects(session.play(descriptor), { code: 'AUDIO_CANCELLED' })
 })
 
 test('refuse media modified between probe and spawn', async t => {
   const config = await fixture(t), voice = fakeVoice(), engine = createAudioEngine({ ...config, voice })
   const descriptor = await engine.prepare({ key: 'owned:tone' })
   const session = await engine.createSession()
-  t.after(() => session.close())
+  config.defer(() => session.close())
   await writeFile(descriptor.path, wave(3))
   await assert.rejects(session.play(descriptor), { code: 'SOURCE_UNAVAILABLE' })
 })
@@ -129,7 +133,7 @@ test('ffmpeg startup failure is bounded and does not advance queue', async t => 
   const descriptor = await engine.prepare({ key: 'owned:tone' })
   let ended = 0, errors = 0
   const session = await engine.createSession({ onEnded: () => ended++, onError: () => errors++ })
-  t.after(() => session.close())
+  config.defer(() => session.close())
   await assert.rejects(session.play(descriptor), { code: 'AUDIO_FAILED' })
   assert.equal(ended, 0); assert.equal(errors, 0)
 })
@@ -150,7 +154,7 @@ test('real discord.js voice player encodes and dispatches synthetic Opus to an o
   }
   // In-process transport stub: no Discord gateway, UDP, token or network.
   const subscription = session.player.subscribe(sink)
-  t.after(() => { session.close(); subscription.unsubscribe() })
+  config.defer(async () => { await session.close(); subscription.unsubscribe() })
   await session.play(descriptor, 1)
   assert.equal(session.player.state.status, voice.AudioPlayerStatus.Playing)
   assert.ok(session.position() >= 1 && session.position() <= 1.1)
@@ -180,25 +184,26 @@ test('stop/close terminate a real blocked ffmpeg child promptly without queue ad
   const descriptor = await engine.prepare({ key: 'owned:tone' })
   let ended = 0, errors = 0
   const session = await engine.createSession({ onEnded: () => ended++, onError: () => errors++ })
-  t.after(() => session.close())
+  config.defer(() => session.close())
   await session.play(descriptor)
   const child = children[0]
   // Backpressure keeps the producer alive while paused instead of letting the
   // mock drain its full output. Session stop must still release it.
   session.player.state.resource.stream.pause()
   session.pause()
-  const exited = new Promise(resolve => child.once('exit', resolve))
+  let childClosed = false; child.once('close', () => { childClosed = true })
   assert.equal(child.exitCode, null)
-  session.stop()
-  await exited
-  assert.equal(child.signalCode, 'SIGKILL')
+  await session.stop()
+  assert.equal(childClosed, true, 'stop waits until child closes and releases media handle')
+  assert.ok(child.killed || child.signalCode === 'SIGKILL')
   assert.equal(ended, 0); assert.equal(errors, 0)
   await session.play(descriptor, 10)
   const next = children[1]
   session.player.state.resource.stream.pause()
-  const closed = new Promise(resolve => next.once('exit', resolve))
-  session.close(); await closed
-  assert.equal(next.signalCode, 'SIGKILL')
+  let nextClosed = false; next.once('close', () => { nextClosed = true })
+  await session.close()
+  assert.equal(nextClosed, true, 'close waits until child closes')
+  assert.ok(next.killed || next.signalCode === 'SIGKILL')
   assert.equal(ended, 0); assert.equal(errors, 0)
 })
 
@@ -208,21 +213,27 @@ test('current stream error retains last measured position for coordinator, then 
   const descriptor = await engine.prepare({ key: 'owned:tone' })
   let errors = 0, ended = 0
   const session = await engine.createSession({ onError: () => errors++, onEnded: () => ended++ })
-  t.after(() => session.close())
+  config.defer(() => session.close())
   await session.play(descriptor, 0.4)
   const resource = session.player.state.resource
   resource.playbackDuration = 440
   const err = Error('decoder failed'); err.resource = resource; session.player.emit('error', err)
   assert.equal(errors, 1); assert.equal(ended, 0)
   assert.ok(Math.abs(session.position() - 0.84) < 0.001)
-  session.stop(); assert.equal(session.position(), 0)
+  await session.stop(); assert.equal(session.position(), 0)
 })
 
 test('session coordinator plus real synthetic FFmpeg/Opus audio auto-advance and transfer', { timeout: 10000 }, async t => {
   const { createSessionManager } = await import('./session.mjs')
   const voice = await import('@discordjs/voice')
   const config = await fixture(t)
-  const audio = createAudioEngine({ ...config, voice })
+  const { spawn } = await import('node:child_process')
+  const children = []
+  const audio = createAudioEngine({ ...config, voice, spawnProcess(...args) {
+    const child = spawn(...args), record = { closed: false }
+    children.push(record); child.once('close', () => { record.closed = true })
+    return child
+  } })
   const guildId = '123456789012345678', channelId = '223456789012345678', discordUserId = '323456789012345678'
   let disconnected = false, packets = 0, subscription
   const transport = {
@@ -234,7 +245,7 @@ test('session coordinator plus real synthetic FFmpeg/Opus audio auto-advance and
     getState: () => ({ status: 'ready', guildName: 'Synthetic guild', channelName: 'Offline sink', memberCount: 1 })
   }
   const sessions = createSessionManager({ audio, voice: transport })
-  t.after(() => sessions.close())
+  config.defer(() => sessions.close())
   const track = { key: 'owned:tone', name: 'Test signal', artist: 'Synthetic', d: 2 }
   const result = await sessions.connect('owner', discordUserId, { guildId, channelId, queue: [track, track], currentIndex: 0,
     position: 1.5, playing: true, requestId: 'offline-connect' })
@@ -259,5 +270,7 @@ test('session coordinator plus real synthetic FFmpeg/Opus audio auto-advance and
   assert.equal(final.reason, 'transfer'); assert.equal(final.wasPlaying, true)
   assert.equal(final.currentIndex, 1); assert.ok(final.position >= 1 && final.position < 1.2)
   assert.equal(final.queue.length, 2); assert.equal(disconnected, true)
+  assert.ok(children.length >= 3, 'advance and seek spawn separate transcoders')
+  assert.ok(children.every(child => child.closed), 'transfer awaits all FFmpeg handles, including replaced tracks')
   assert.equal(await sessions.get('owner', discordUserId), null)
 })
