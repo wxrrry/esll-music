@@ -302,7 +302,7 @@ async function discordLink(){
   if(opened){notice('Откройте настройки Discord в браузере');return}
   if(typeof desktopMode!=='undefined'&&desktopMode){
    const u=new URL(authUrl)
-   const loopback=u.href==='http://127.0.0.1:8080/'
+   const loopback=['http://127.0.0.1:8080/','http://127.0.0.1:5195/'].includes(u.href)
    if(!loopback&&u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash)throw Error('Некорректная ссылка веб-плеера')
    const response=await fetch('/api/open-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.href})})
    const result=await response.json().catch(()=>({}))

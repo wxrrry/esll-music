@@ -7,30 +7,32 @@ import {Agent as HttpAgent,request as httpRequest} from 'node:http'
 export const DEFAULT_ESLL_ID_URL='https://id.esllstudio.ru'
 export const ESLL_MUSIC_CLIENT_ID='esll-music'
 
-// HTTP is a deliberate exception for the single, explicit same-machine test
-// server. All non-loopback deployments still require the operator's HTTPS origin.
-const DISCORD_LOCAL_ORIGIN='http://127.0.0.1:8080'
+// HTTP is a deliberate exception for two explicit, fixed same-machine test
+// ports: 8080 for the original stand and 5195 for the registered ESLL ID callback.
+// All non-loopback deployments still require the operator's HTTPS origin.
+const DISCORD_LOCAL_PORTS=new Map([['http://127.0.0.1:8080',8080],['http://127.0.0.1:5195',5195]])
 export function discordServerOrigin(configured=process.env.DISCORD_SERVER_URL){
  const raw=String(configured||'').trim()
- const invalid=()=>Object.assign(Error('DISCORD_SERVER_URL должен быть HTTPS origin или http://127.0.0.1:8080 для локальной проверки'),{status:503})
+ const invalid=()=>Object.assign(Error('DISCORD_SERVER_URL должен быть HTTPS origin или http://127.0.0.1:8080 / http://127.0.0.1:5195 для локальной проверки'),{status:503})
  let base
  try{base=new URL(raw)}catch{throw invalid()}
  if(base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw invalid()
  if(base.protocol==='https:')return base
- if(base.origin===DISCORD_LOCAL_ORIGIN&&(raw===DISCORD_LOCAL_ORIGIN||raw===DISCORD_LOCAL_ORIGIN+'/'))return base
+ if(DISCORD_LOCAL_PORTS.has(base.origin)&&(raw===base.origin||raw===base.origin+'/'))return base
  throw invalid()
 }
 
 // A dedicated direct HTTP agent avoids environment/system proxy dispatchers.
 // The loopback bearer never crosses a configured proxy, follows redirects, or
-// leaves 127.0.0.1:8080. This adapter is used only for the explicit dev origin.
+// leaves the fixed 127.0.0.1:8080 or :5195 target. Used only for allowed dev origins.
 function requestDiscordLoopback(target,init){
- if(target.origin!==DISCORD_LOCAL_ORIGIN)throw Object.assign(Error('Недопустимый локальный адрес Discord Connect'),{status:503})
+ const port=DISCORD_LOCAL_PORTS.get(target.origin)
+ if(!port)throw Object.assign(Error('Недопустимый локальный адрес Discord Connect'),{status:503})
  const agent=new HttpAgent({keepAlive:false})
  return new Promise((resolve,reject)=>{
   const fail=()=>Object.assign(Error('Локальный Discord Connect недоступен'),{status:502})
   const req=httpRequest({
-   hostname:'127.0.0.1',port:8080,path:target.pathname+target.search,
+   hostname:'127.0.0.1',port,path:target.pathname+target.search,
    method:init.method,headers:init.headers,agent,signal:init.signal,
   },res=>{
    const status=res.statusCode||502
@@ -389,7 +391,7 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
   const request=async(access)=>{
    const init={method:opts.method||'GET',redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:opts.body===undefined?undefined:JSON.stringify(opts.body),signal:AbortSignal.timeout(45000)}
-   return base.origin===DISCORD_LOCAL_ORIGIN?requestDiscordLoopback(target,init):fetch(target.href,init)
+   return DISCORD_LOCAL_PORTS.has(base.origin)?requestDiscordLoopback(target,init):fetch(target.href,init)
   }
   let r=await request(token)
   if(r.status===401){token=await ensureAccessToken(true);r=await request(token)}

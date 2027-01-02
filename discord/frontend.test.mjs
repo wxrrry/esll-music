@@ -185,7 +185,7 @@ test('desktop Discord link always delegates validated opening to local Node',asy
  assert.deepEqual(h.calls[0].body,{})
 })
 test('desktop link fallback opens exact loopback origin, rejects other HTTP origins',async()=>{
- for(const [url,allowed] of [['http://127.0.0.1:8080/',true],['https://music.example.org/',true],['http://127.0.0.1:8081/',false],['http://localhost:8080/',false],['https://music.example.org/callback?token=unsafe',false]]){
+ for(const [url,allowed] of [['http://127.0.0.1:8080/',true],['http://127.0.0.1:5195/',true],['https://music.example.org/',true],['http://127.0.0.1:8081/',false],['http://127.0.0.1:5196/',false],['http://localhost:5195/',false],['http://127.0.0.1:5195/auth/callback',false],['http://user:pass@127.0.0.1:5195/',false],['http://127.0.0.1:5195/?code=unsafe',false],['http://localhost:8080/',false],['https://music.example.org/callback?token=unsafe',false]]){
   const h=harness(call=>call.url==='/api/discord/auth/start'?{body:{opened:false,authUrl:url}}:{body:{ok:true}})
   h.ctx.desktopMode=true
   h.run('dc.authenticated=true')
