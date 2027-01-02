@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {publicDiscordAuthFailure} from './auth.mjs'
 
 const fail = (status, message) => Object.assign(new Error(message), {status, discordPublic:true})
 const json = (res, data, status=200) => {
@@ -7,7 +8,14 @@ const json = (res, data, status=200) => {
 }
 const validId = id => typeof id === 'string' && /^\d{17,20}$/.test(id)
 const validFlow = id => typeof id === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(id)
-const detachedPage=(res,ok)=>{res.writeHead(ok?200:400,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><title>ESLL Discord Connect</title><h1>'+ (ok?'Discord: вернитесь в ESLL Music':'Не удалось завершить привязку Discord') + '</h1><p>'+ (ok?'Подтвердите выбранный аккаунт в приложении ESLL Music. Обновлять эту страницу не нужно.':'Вернитесь в приложение и начните привязку заново.')+'</p></html>')}
+const callbackStyle='*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#101012;color:#fafafa;font:16px/1.5 system-ui,sans-serif}.card{width:min(100%,460px);padding:30px;border:1px solid #ffffff19;border-radius:20px;background:#1a191e;box-shadow:0 12px 50px #0005}.brand{font-weight:750;color:#ff3649;margin-bottom:16px}.badge{display:inline-block;font-size:12px;padding:5px 10px;border-radius:8px;background:#ffffff10;color:#eee}h1{font-size:24px;line-height:1.2;margin:16px 0 12px}p{color:#c1c1c7;margin:10px 0}small{color:#a7a7b0;font-size:13px}'
+const callbackCsp="default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'sha256-"+createHash('sha256').update(callbackStyle).digest('base64')+"'"
+const htmlEscape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
+const detachedPage=(res,ok,failure)=>{
+  const detail=ok?'Подтвердите выбранный аккаунт в приложении ESLL Music. Обновлять эту страницу не нужно.':publicDiscordAuthFailure(failure).message
+  res.writeHead(ok?200:400,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':callbackCsp})
+  res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESLL Discord Connect</title><style>'+callbackStyle+'</style><main class="card"><div class="brand">esll // music</div><span class="badge">'+(ok?'DISCORD CONNECT':'ОШИБКА ПРИВЯЗКИ')+'</span><h1>'+ (ok?'Discord: вернитесь в ESLL Music':'Не удалось завершить привязку Discord') + '</h1><p>'+htmlEscape(detail)+'</p><small>'+ (ok?'Можете закрыть эту вкладку.':'Вернитесь в приложение и начните привязку заново.')+'</small></main></html>')
+}
 const mutation = new Set(['POST','DELETE'])
 const routes = new Set(['status','me','auth/start','auth/pending','auth/confirm','auth/cancel','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','settings'])
 const allowed = path => routes.has(path) || /^guilds\/\d{17,20}\/channels$/.test(path)
@@ -63,8 +71,8 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
         if(auth.callbackMode?.(state)==='detached'){
           try{
             const outcome=await auth.callback({mode:'detached',state,code:url.searchParams.get('code'),...(url.searchParams.has('error')?{error:url.searchParams.get('error')}:{})})
-            return detachedPage(res,outcome?.status==='ready')
-          }catch{return detachedPage(res,false)}
+            return detachedPage(res,outcome?.status==='ready',outcome?.reason)
+          }catch(error){return detachedPage(res,false,error)}
         }
       }
       const user = await identity(req)

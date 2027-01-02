@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createDiscordAuth } from './auth.mjs'
+import { createDiscordAuth, publicDiscordAuthFailure } from './auth.mjs'
 
 const CLIENT_ID = '123456789012345678'
 const DISCORD_ID = '111111111111111111'
@@ -420,7 +420,7 @@ test('SQL confirmation is one-time even under simultaneous native confirmations;
   const g=detachedStart(a.auth,'other')
   await detachedFinish(a.auth,f)
   await assert.rejects(()=>detachedFinish(a.auth,g),{status:409})
-  assert.equal(a.auth.pending('other',g.flowId).status,'expired')
+  assert.deepEqual(a.auth.pending('other',g.flowId),{status:'failed',reason:'account_conflict'})
   assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
   const outcomes=await Promise.allSettled([
     a.auth.confirm(USER,f.flowId,DISCORD_ID),a.auth.confirm(USER,f.flowId,DISCORD_ID)
@@ -446,8 +446,8 @@ test('new existing web link prevents pending detached confirmation; cancel does 
 test('detached browser denial consumes state without exchanging code or linking account',async t=>{
   const a=setup(t)
   const f=detachedStart(a.auth)
-  assert.deepEqual(await a.auth.callback({mode:'detached',state:f.state,error:'access_denied'}),{status:'expired'})
-  assert.equal(a.auth.pending(USER,f.flowId).status,'expired')
+  assert.deepEqual(await a.auth.callback({mode:'detached',state:f.state,error:'access_denied'}),{status:'failed',reason:'declined'})
+  assert.deepEqual(a.auth.pending(USER,f.flowId),{status:'failed',reason:'declined'})
   await assert.rejects(()=>detachedFinish(a.auth,f),{status:400})
   assert.equal(a.calls.length,0)
 })
@@ -568,11 +568,116 @@ test('grant operation queue is bounded and overloaded callbacks never stage or a
   const settled=Promise.allSettled(work)
   await entered
   await assert.rejects(()=>detachedFinish(a.auth,flows[32]),{status:429})
-  assert.equal(a.auth.pending('queue-user-32',flows[32].flowId).status,'expired')
+  assert.deepEqual(a.auth.pending('queue-user-32',flows[32].flowId),{status:'failed',reason:'busy'})
   assert.equal(exchanges,1)
   release()
   const results=await settled
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
   assert.equal(exchanges,32)
   assert.equal(a.auth.me('queue-user-32'),null)
+})
+
+
+const INTERNAL_FIXTURE='fixture-do-not-disclose-token-url-state-user'
+function networkFixture(timeout=false){
+  return Object.assign(new TypeError(INTERNAL_FIXTURE),{
+    cause:{code:timeout?'UND_ERR_CONNECT_TIMEOUT':'ECONNRESET',message:INTERNAL_FIXTURE}
+  })
+}
+const failureCases=[
+  ['token_timeout','token',()=>{throw networkFixture(true)}],
+  ['token_network','token',()=>{throw networkFixture(false)}],
+  ['token_client_rejected','token',()=>json({error:'invalid_client',error_description:INTERNAL_FIXTURE},401)],
+  ['token_grant_rejected','token',()=>json({error:'invalid_grant',error_description:INTERNAL_FIXTURE},400)],
+  ['token_rejected','token',()=>json({error:INTERNAL_FIXTURE,error_description:INTERNAL_FIXTURE},400)],
+  ['token_invalid','token',()=>json({...token,scope:'identify',unexpected:INTERNAL_FIXTURE})],
+  ['token_invalid','token',()=>new Response(INTERNAL_FIXTURE,{status:200})],
+  ['profile_timeout','profile',()=>{throw networkFixture(true)}],
+  ['profile_network','profile',()=>{throw networkFixture(false)}],
+  ['profile_rejected','profile',()=>json({error:INTERNAL_FIXTURE},403)],
+  ['profile_invalid','profile',()=>json({id:INTERNAL_FIXTURE,username:INTERNAL_FIXTURE})],
+  ['profile_invalid','profile',()=>json({id:DISCORD_ID,username:''})],
+  ['profile_invalid','profile',()=>new Response(INTERNAL_FIXTURE,{status:200})],
+  ['busy','token',()=>json({message:INTERNAL_FIXTURE},429)],
+]
+for (const [reason,stage,fail] of failureCases) test('detached callback exposes safe '+reason+' instead of false expiry at '+stage,async t=>{
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(stage==='token'&&url.endsWith('/oauth2/token'))return fail()
+    if(stage==='profile'&&url.endsWith('/users/@me'))return fail()
+    return null
+  }})
+  const f=detachedStart(a.auth)
+  assert.deepEqual(a.auth.pending(USER,f.flowId),{status:'authorizing'})
+  await assert.rejects(()=>detachedFinish(a.auth,f),err=>{
+    const diagnostic=publicDiscordAuthFailure(err)
+    assert.equal(diagnostic.reason,reason)
+    assert.ok(!JSON.stringify(diagnostic).includes(INTERNAL_FIXTURE))
+    assert.ok(!err.message.includes(INTERNAL_FIXTURE))
+    assert.deepEqual(Object.keys(diagnostic).sort(),['message','reason'])
+    return true
+  })
+  assert.deepEqual(a.auth.pending(USER,f.flowId),{status:'failed',reason})
+  assert.deepEqual(a.auth.pending('other',f.flowId),{status:'expired'})
+  assert.equal(a.auth.callbackMode(f.state),null)
+  assert.equal(a.auth.me(USER),null)
+  const db=new DatabaseSync(join(a.dir,'discord-auth.sqlite'))
+  const row=db.prepare('SELECT * FROM discord_detached_failures WHERE user_id = ?').get(USER)
+  assert.deepEqual(Object.keys(row).sort(),['expires_at','flow_hash','reason','user_id'])
+  assert.equal(row.reason,reason)
+  assert.notEqual(row.flow_hash,f.flowId)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM discord_detached_flows').get().n,0)
+  db.close()
+  const bytes=readFileSync(join(a.dir,'discord-auth.sqlite'))
+  assert.ok(!bytes.includes(Buffer.from(INTERNAL_FIXTURE)))
+  assert.ok(!bytes.includes(Buffer.from(TOKEN)))
+  assert.ok(!bytes.includes(Buffer.from(REFRESH)))
+})
+
+test('failure tombstone survives restart only through original expiry; cancel/retry clears it',async t=>{
+  const a=setup(t,{fetchImpl:async(url)=>url.endsWith('/oauth2/token')?json({error:'invalid_grant'},400):null})
+  const old=detachedStart(a.auth)
+  a.advance(30000)
+  await assert.rejects(()=>detachedFinish(a.auth,old),{status:400})
+  a.restart()
+  assert.deepEqual(a.auth.pending(USER,old.flowId),{status:'failed',reason:'token_grant_rejected'})
+  const fresh=await a.auth.start({userId:USER,mode:'detached',sid:'',restart:true})
+  assert.deepEqual(a.auth.pending(USER,old.flowId),{status:'expired'})
+  await assert.rejects(()=>detachedFinish(a.auth,{...fresh,state:new URL(fresh.authUrl).searchParams.get('state')}),{status:400})
+  assert.deepEqual(a.auth.pending(USER,fresh.flowId),{status:'failed',reason:'token_grant_rejected'})
+  await a.auth.cancel(USER,fresh.flowId)
+  assert.deepEqual(a.auth.pending(USER,fresh.flowId),{status:'expired'})
+  const final=detachedStart(a.auth)
+  a.advance(9*60*1000)
+  await assert.rejects(()=>detachedFinish(a.auth,final),{status:400})
+  assert.equal(a.auth.pending(USER,final.flowId).status,'failed')
+  a.advance(60*1000)
+  assert.deepEqual(a.auth.pending(USER,final.flowId),{status:'expired'})
+})
+
+test('a late failed callback never erases newer native flow or adds an obsolete failure',async t=>{
+  let enter,release,attempts=0
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token')&&++attempts===1){enter();await waiting;return json({error:'invalid_grant'},400)}
+    return null
+  }})
+  const old=detachedStart(a.auth)
+  const completing=detachedFinish(a.auth,old)
+  await entered
+  const fresh=await a.auth.start({userId:USER,mode:'detached',sid:'',restart:true})
+  release()
+  await assert.rejects(()=>completing,{status:400})
+  assert.deepEqual(a.auth.pending(USER,old.flowId),{status:'expired'})
+  assert.deepEqual(a.auth.pending(USER,fresh.flowId),{status:'authorizing'})
+  await detachedFinish(a.auth,{...fresh,state:new URL(fresh.authUrl).searchParams.get('state')})
+  assert.equal(a.auth.pending(USER,fresh.flowId).status,'ready')
+})
+
+test('public browser diagnostic uses strictly fixed text for unknown or injected reason',()=>{
+  const expected=publicDiscordAuthFailure('server_error')
+  assert.deepEqual(publicDiscordAuthFailure(new Error(INTERNAL_FIXTURE)),expected)
+  assert.deepEqual(publicDiscordAuthFailure({authFailure:INTERNAL_FIXTURE,message:'declined'}),expected)
+  assert.deepEqual(publicDiscordAuthFailure('__proto__'),expected)
+  assert.deepEqual(publicDiscordAuthFailure({authFailure:'declined',message:INTERNAL_FIXTURE}),publicDiscordAuthFailure('declined'))
+  assert.ok(!JSON.stringify(expected).includes(INTERNAL_FIXTURE))
 })

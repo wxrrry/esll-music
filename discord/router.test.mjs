@@ -465,3 +465,22 @@ test('desktop OAuth dispatch confines unauthenticated callback to detached stagi
   assert.equal((await post(h,'auth/cancel',{flowId},headers)).status,200)
   assert.equal(h.initialized,0,'OAuth linking must not require bot gateway initialization')
 })
+
+test('detached callback page reports only fixed failure details, never raw provider input',async()=>{
+  const h=harness({account:null,separateAuth:true})
+  const flowId='flow_123456789012345678901234567890123456'
+  h.service.auth.callbackMode=()=> 'detached'
+  h.service.auth.callback=async()=>{throw Object.assign(new Error('secret-code-and-token <script>'),{authFailure:'token_timeout'})}
+  h.service.auth.pending=async()=>({status:'failed',reason:'token_timeout'})
+  const cb=await request(h,'callback?state=synthetic-state&code=secret-code-and-token',{headers:{}})
+  assert.equal(cb.status,400)
+  assert.match(cb.data,/Не удалось завершить привязку Discord/)
+  assert.match(cb.data,/Discord/)
+  assert.doesNotMatch(cb.data,/secret-code-and-token|synthetic-state|<script>/)
+  assert.match(cb.headers['Content-Security-Policy'],/default-src 'none'.*style-src 'sha256-/)
+  const headers={authorization:'Bearer test-authorization','content-type':'application/json','x-esll-discord':'1'}
+  assert.deepEqual((await request(h,'auth/pending?flowId='+flowId,{headers})).data,{status:'failed',reason:'token_timeout'})
+  h.service.auth.callback=async()=>({status:'failed',reason:'declined',secret:'must-not-expose'})
+  const declined=await request(h,'callback?state=synthetic-state&error=access_denied',{headers:{}})
+  assert.equal(declined.status,400);assert.doesNotMatch(declined.data,/must-not-expose|access_denied/)
+})

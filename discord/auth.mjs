@@ -18,6 +18,44 @@ const INVITE_PERMISSIONS = String((1n << 10n) | (1n << 11n) | (1n << 14n) | (1n 
 const error = (status, message) => Object.assign(new Error(message), { status })
 const stateDigest = value => createHash('sha256').update(value).digest('hex')
 
+// Only these fixed diagnostics may leave the grant service. Never surface OAuth
+// response bodies, provider error descriptions, callback parameters or fetch causes.
+const AUTH_FAILURE_MESSAGES = Object.freeze({
+  declined: 'Вы отменили разрешение в Discord. Начните привязку заново.',
+  token_timeout: 'Сервер ESLL не дождался ответа Discord при обмене кода авторизации.',
+  token_network: 'Сервер ESLL не смог установить соединение с Discord для обмена кода.',
+  token_client_rejected: 'Discord отклонил учётные данные OAuth-приложения. Проверьте Client ID и Client Secret на сервере.',
+  token_grant_rejected: 'Discord отклонил код авторизации. Проверьте Redirect URI и начните привязку заново.',
+  token_rejected: 'Discord отказал в обмене кода авторизации.',
+  token_invalid: 'Discord вернул неполные или некорректные данные авторизации.',
+  profile_timeout: 'Сервер ESLL не дождался ответа Discord при получении профиля.',
+  profile_network: 'Сервер ESLL не смог соединиться с Discord для получения профиля.',
+  profile_rejected: 'Discord отклонил запрос профиля авторизованного аккаунта.',
+  profile_invalid: 'Discord вернул некорректные данные профиля.',
+  account_conflict: 'Этот аккаунт Discord или ESLL ID уже привязан.',
+  busy: 'Discord или сервер ESLL временно ограничил запросы. Повторите попытку позднее.',
+  server_error: 'Сервер ESLL не смог завершить привязку Discord.',
+})
+
+export function publicDiscordAuthFailure(errorOrReason) {
+  const candidate = typeof errorOrReason === 'string' ? errorOrReason : errorOrReason?.authFailure
+  const reason = typeof candidate === 'string' && Object.hasOwn(AUTH_FAILURE_MESSAGES, candidate)
+    ? candidate : 'server_error'
+  return { reason, message: AUTH_FAILURE_MESSAGES[reason] }
+}
+
+function authFailure(reason, status = 502) {
+  const diagnostic = publicDiscordAuthFailure(reason)
+  return Object.assign(error(status, diagnostic.message), { authFailure: diagnostic.reason })
+}
+
+function isTimeout(err) {
+  return ['TimeoutError', 'AbortError'].includes(err?.name) ||
+    ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(err?.code) ||
+    ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(err?.cause?.code)
+}
+
+
 const DEFAULT_SETTINGS = Object.freeze({ defaultVolume: 0.5, idleTimeout: 60, autoLeave: true, autoCurrent: true })
 const VALID_SETTING = Object.freeze({
   defaultVolume: value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1,
@@ -85,7 +123,7 @@ function avatarUrl(id, hash) {
 }
 
 function profile(user) {
-  if (!ID_RE.test(user?.id || '') || typeof user?.username !== 'string') throw error(502, 'Discord вернул недоступный профиль')
+  if (typeof user?.id !== 'string' || !ID_RE.test(user.id) || typeof user?.username !== 'string' || !user.username.trim()) throw authFailure('profile_invalid')
   return {
     id: user.id,
     username: user.username.slice(0, 80),
@@ -165,6 +203,17 @@ export function createDiscordAuth({
     );
     CREATE INDEX IF NOT EXISTS discord_detached_expiration ON discord_detached_flows(expires_at);
 
+    -- Failure tombstones contain only a hashed flow handle, its ESLL owner,
+    -- a fixed diagnostic enum and the original transaction expiry; no grant.
+    CREATE TABLE IF NOT EXISTS discord_detached_failures (
+      flow_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      reason TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS discord_detached_failure_expiration ON discord_detached_failures(expires_at);
+
+
     CREATE TABLE IF NOT EXISTS discord_preferences (
       user_id TEXT PRIMARY KEY,
       default_volume REAL CHECK (default_volume BETWEEN 0.0 AND 1.0),
@@ -219,6 +268,17 @@ export function createDiscordAuth({
   `)
   const detachedTake = db.prepare('DELETE FROM discord_detached_flows WHERE flow_hash = ? AND user_id = ? RETURNING *')
   const detachedTakeUser = db.prepare('DELETE FROM discord_detached_flows WHERE user_id = ? RETURNING *')
+  const failureGet = db.prepare('SELECT reason FROM discord_detached_failures WHERE flow_hash = ? AND user_id = ? AND expires_at > ?')
+  const failureDelete = db.prepare('DELETE FROM discord_detached_failures WHERE flow_hash = ? AND user_id = ?')
+  const failureDeleteUser = db.prepare('DELETE FROM discord_detached_failures WHERE user_id = ?')
+  const failureExpire = db.prepare('DELETE FROM discord_detached_failures WHERE expires_at <= ?')
+  const failureCount = db.prepare('SELECT count(*) AS n FROM discord_detached_failures')
+  const failureEvict = db.prepare('DELETE FROM discord_detached_failures WHERE flow_hash = (SELECT flow_hash FROM discord_detached_failures ORDER BY expires_at LIMIT 1)')
+  const failureAdd = db.prepare(`
+    INSERT INTO discord_detached_failures (flow_hash,user_id,reason,expires_at) VALUES (?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET flow_hash=excluded.flow_hash,reason=excluded.reason,expires_at=excluded.expires_at
+  `)
+
   const detachedExpireUnstaged = db.prepare("DELETE FROM discord_detached_flows WHERE expires_at <= ? AND phase <> 'ready'")
   const detachedExpiredReady = db.prepare("SELECT flow_hash FROM discord_detached_flows WHERE expires_at <= ? AND phase = 'ready' ORDER BY expires_at LIMIT ?")
   const detachedTakeExpired = db.prepare("DELETE FROM discord_detached_flows WHERE flow_hash = ? AND expires_at <= ? AND phase = 'ready' RETURNING *")
@@ -232,7 +292,7 @@ export function createDiscordAuth({
   // a subsequently issued authorization for the same Discord user/app.
   let grantTail = Promise.resolve(), grantCount = 0
   function grantOperation(fn) {
-    if (grantCount >= MAX_GRANT_OPS) return Promise.reject(error(429, 'Слишком много попыток авторизации'))
+    if (grantCount >= MAX_GRANT_OPS) return Promise.reject(authFailure('busy',429))
     grantCount++
     const task = grantTail.then(fn)
     grantTail = task.catch(() => {})
@@ -247,15 +307,32 @@ export function createDiscordAuth({
     return task.finally(() => { if (locks.get(userId) === task) locks.delete(userId) })
   }
 
-  async function request(url, init) {
+  async function request(url, init, stage = '') {
     let resp
     try {
       resp = await fetchImpl(url, {
         ...init, redirect: 'error', signal: AbortSignal.timeout(12000),
       })
-    } catch { throw error(502, 'Нет связи с Discord') }
+    } catch (e) {
+      if (stage === 'token' || stage === 'profile') throw authFailure(stage + (isTimeout(e) ? '_timeout' : '_network'))
+      throw error(502, 'Нет связи с Discord')
+    }
+    if (resp.status === 429) throw authFailure('busy',429)
+    if (!resp.ok && stage === 'token') {
+      // Only map well-known OAuth codes to our own fixed enums. Never include a
+      // provider body, description, arbitrary code or response header in output.
+      let providerCode = null
+      try {
+        const data = await resp.json()
+        if (typeof data?.error === 'string') providerCode = data.error
+      } catch {}
+      const reason = providerCode === 'invalid_client' ? 'token_client_rejected'
+        : providerCode === 'invalid_grant' ? 'token_grant_rejected'
+          : resp.status === 401 ? 'token_client_rejected' : 'token_rejected'
+      throw authFailure(reason, resp.status === 400 || resp.status === 401 ? resp.status : 502)
+    }
+    if (!resp.ok && stage === 'profile') throw authFailure('profile_rejected', resp.status === 401 ? 401 : 502)
     if (resp.status === 401) throw error(401, 'Авторизация Discord истекла')
-    if (resp.status === 429) throw error(429, 'Discord временно ограничил запросы. Повторите позже.')
     if (!resp.ok) throw error(resp.status === 400 ? 400 : 502, 'Discord отклонил запрос')
     return resp
   }
@@ -266,9 +343,9 @@ export function createDiscordAuth({
       method: 'POST',
       headers: { Authorization: 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(form),
-    })
+    }, 'token')
     let token
-    try { token = await resp.json() } catch { throw error(502, 'Некорректный ответ Discord') }
+    try { token = await resp.json() } catch (e) { throw authFailure(isTimeout(e) ? 'token_timeout' : 'token_invalid') }
     return token
   }
 
@@ -280,14 +357,18 @@ export function createDiscordAuth({
       !refreshToken || !Number.isFinite(expiresIn) || expiresIn <= 0 ||
       !Array.isArray(scope) || !SCOPES.every(s => scope.includes(s)) ||
       (raw.token_type !== undefined && String(raw.token_type).toLowerCase() !== 'bearer')) {
-      throw error(502, 'Discord не предоставил необходимую авторизацию')
+      throw authFailure('token_invalid')
     }
     return { accessToken: raw.access_token, refreshToken, expiresAt: now() + expiresIn * 1000, scope }
   }
 
   async function apiGet(path, accessToken) {
-    const response = await request(API + path, { method: 'GET', headers: { Authorization: 'Bearer ' + accessToken } })
-    try { return await response.json() } catch { throw error(502, 'Некорректный ответ Discord') }
+    const isProfile = path === '/users/@me'
+    const response = await request(API + path, { method: 'GET', headers: { Authorization: 'Bearer ' + accessToken } }, isProfile ? 'profile' : '')
+    try { return await response.json() } catch (e) {
+      if (isProfile) throw authFailure(isTimeout(e) ? 'profile_timeout' : 'profile_invalid')
+      throw error(502, 'Некорректный ответ Discord')
+    }
   }
 
   function authorizeUrl(state, verifier) {
@@ -327,6 +408,7 @@ export function createDiscordAuth({
   }
 
   function sweepDetached() {
+    failureExpire.run(now())
     detachedExpireUnstaged.run(now())
     const capacity = MAX_SWEEP_REVOKES - sweepRevokes
     if (capacity <= 0) return
@@ -355,6 +437,7 @@ export function createDiscordAuth({
       if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw error(409, 'Завершите или отмените предыдущую привязку Discord')
       throw e
     }
+    failureDeleteUser.run(userId)
     return { authUrl: authorizeUrl(state, verifier), flowId }
   }
 
@@ -396,16 +479,31 @@ export function createDiscordAuth({
     return null
   }
 
+  function recordDetachedFailure(flow, errorOrReason) {
+    const row = detachedTake.get(flow.flow_hash, flow.user_id)
+    if (!row || row.expires_at <= now() || detachedForUser.get(flow.user_id)) return
+    const { reason } = publicDiscordAuthFailure(errorOrReason)
+    failureExpire.run(now())
+    // Keep an explicit bound even if many distinct authenticated users fail in
+    // a short window. Each user may retain at most one diagnostic.
+    if (failureCount.get().n >= MAX_DETACHED_FLOWS) failureEvict.run()
+    failureAdd.run(row.flow_hash, row.user_id, reason, row.expires_at)
+  }
+
   async function detachedCallback({ code, state, userId, sid, error: oauthError }) {
     if (userId || sid) throw error(400, 'Недопустимый способ авторизации Discord')
     if (typeof state !== 'string' || !FLOW_RE.test(state)) throw error(400, 'Сессия авторизации Discord недействительна')
-    if (!oauthError) requireString(code, 'code', 2048)
     // Claim exactly once, independently of browser cookies or caller-controlled ESLL identity.
     const flow = detachedClaim.get(stateDigest(state), now())
     if (!flow) throw error(400, 'Сессия авторизации Discord истекла или не совпадает')
     if (oauthError) {
-      detachedTake.get(flow.flow_hash, flow.user_id)
-      return { status: 'expired' }
+      const reason = oauthError === 'access_denied' ? 'declined' : 'server_error'
+      recordDetachedFailure(flow, reason)
+      return { status: 'failed', reason }
+    }
+    if (typeof code !== 'string' || !code || code.length > 2048) {
+      recordDetachedFailure(flow, 'token_invalid')
+      throw authFailure('token_invalid',400)
     }
     try {
       return await grantOperation(async () => {
@@ -421,20 +519,20 @@ export function createDiscordAuth({
           }))
           identity = profile(await apiGet('/users/@me', token.accessToken))
           if (getLink.get(flow.user_id) || byDiscordId.get(identity.id) || detachedByDiscord.get(identity.id)) {
-            throw error(409, 'Привязка Discord уже существует')
+            throw authFailure('account_conflict',409)
           }
           const grant = seal(key, detachedAad(flow), { identity, token })
           let changed
           try {
             changed = detachedStage.run(identity.id, grant, flow.flow_hash, flow.user_id, now()).changes
           } catch (e) {
-            if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw error(409, 'Привязка Discord уже существует')
+            if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw authFailure('account_conflict',409)
             throw e
           }
           if (!changed) throw error(400, 'Сессия авторизации Discord истекла или была отменена')
           return { status: 'ready' }
         } catch (e) {
-          detachedTake.get(flow.flow_hash, flow.user_id)
+          recordDetachedFailure(flow, e)
           // If the app already restarted, discard this stale grant locally
           // instead of revoking the user's new authorization. Also never revoke
           // another user's linked or staged grant for the same Discord account.
@@ -447,7 +545,7 @@ export function createDiscordAuth({
       })
     } catch (e) {
       // If the bounded grant queue rejected admission, the state is still spent.
-      detachedTake.get(flow.flow_hash, flow.user_id)
+      recordDetachedFailure(flow, e)
       throw e
     }
   }
@@ -455,9 +553,15 @@ export function createDiscordAuth({
   function pending(userId, flowId) {
     requireString(userId, 'userId')
     if (typeof flowId !== 'string' || !FLOW_RE.test(flowId)) throw error(400, 'Некорректная сессия Discord')
-    const row = detachedGet.get(stateDigest(flowId), userId)
-    if (!row || row.expires_at <= now()) {
-      if (row) sweepDetached()
+    const hash = stateDigest(flowId)
+    const row = detachedGet.get(hash, userId)
+    if (!row) {
+      const failure = failureGet.get(hash, userId, now())
+      if (failure) return { status: 'failed', reason: publicDiscordAuthFailure(failure.reason).reason }
+      return { status: 'expired' }
+    }
+    if (row.expires_at <= now()) {
+      sweepDetached()
       return { status: 'expired' }
     }
     if (row.phase !== 'ready') return { status: 'authorizing' }
@@ -495,7 +599,9 @@ export function createDiscordAuth({
     requireString(userId, 'userId')
     if (typeof flowId !== 'string' || !FLOW_RE.test(flowId)) throw error(400, 'Некорректная сессия Discord')
     return locked(userId, async () => {
-      const row = detachedTake.get(stateDigest(flowId), userId)
+      const hash = stateDigest(flowId)
+      failureDelete.run(hash,userId)
+      const row = detachedTake.get(hash, userId)
       if (!row) return { ok: true, revoked: true } // no staged grant belonging to this user
       return { ok: true, revoked: await revokeStaged(row) }
     })
@@ -592,6 +698,7 @@ export function createDiscordAuth({
     requireString(userId, 'userId')
     return locked(userId, async () => {
       deleteOwnerFlows.run(userId)
+      failureDeleteUser.run(userId)
       const pendingFlow = detachedTakeUser.get(userId)
       const row = getLink.get(userId)
       if (!row) return { ok: true, revoked: await revokeStaged(pendingFlow) }
