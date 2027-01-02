@@ -16,6 +16,16 @@ const ESLL_LOOPBACK = 'http://127.0.0.1:5195'
 const ISSUER = 'https://id.test.example'
 const ACCESS = 'fixture-only-not-a-real-access-token'
 const REFRESH = 'fixture-only-not-a-real-refresh-token'
+const FLOW = 'f'.repeat(43)
+const STATE = 's'.repeat(43)
+const CHALLENGE = 'c'.repeat(43)
+const DISCORD_ID = '123456789012345678'
+const CANDIDATE={id:DISCORD_ID,username:'candidate',globalName:'Candidate',avatarUrl:'https://cdn.discordapp.com/avatars/'+DISCORD_ID+'/'+'a'.repeat(32)+'.png?size=128'}
+function oauthUrl(origin=ORIGIN){
+  const u=new URL('https://discord.com/oauth2/authorize')
+  u.search=new URLSearchParams({response_type:'code',client_id:DISCORD_ID,redirect_uri:origin+'/api/discord/callback',code_challenge_method:'S256',code_challenge:CHALLENGE,scope:'identify guilds',state:STATE,prompt:'consent'})
+  return u.href
+}
 const FIXTURE = {accessToken:ACCESS,refreshToken:REFRESH,expiresAt:Date.now()+3600000,user:{id:'fixture-esll'}}
 const root = fileURLToPath(new URL('../',import.meta.url))
 function useServer(t,url) {
@@ -99,7 +109,7 @@ test('desktop route allowlist rejects traversal, external paths, callback and un
   const calls=remoteMock(t,()=>{throw Error('No network')})
   for(const path of [
     'https://evil.example/api/discord/status','//evil.example/api/discord/status',
-    '/api/esll-id/sync','/api/discord/auth/start','/api/discord/callback',
+    '/api/esll-id/sync','/api/discord/callback','/api/discord/auth/unknown',
     '/api/discord/../auth/callback','/api/discord/guilds/1234/channels',
     '/api/discord/session/extra','/api/discord/status?next=https://evil.example',
     '/api/discord/%2e%2e'
@@ -165,7 +175,7 @@ async function freePort(){
   return port
 }
 
-async function startLocal(t,configured){
+async function startLocal(t,configured,{maliciousStart=false}={}){
   const dir=mkdtempSync(join(tmpdir(),'esll-discord-local-entry-test-'))
   // Explicit project code files only: never copy real private-data or account files.
   const files=['local.mjs','catalog.mjs','presence.mjs','friends.mjs','esll-id.mjs','social.mjs','db.mjs','update.mjs','offline.mjs','party.mjs','ytstream.mjs','package.json','drizzle/0000_library.sql','web/matching.js']
@@ -188,6 +198,14 @@ async function startLocal(t,configured){
       if(String(url)===${JSON.stringify(ORIGIN+'/api/discord/status')}){
         appendFileSync('effects.log',JSON.stringify({route:'status',bearer:init.headers.Authorization===${JSON.stringify('Bearer '+ACCESS)},redirect:init.redirect})+'\\n')
         return Response.json({enabled:true,authenticated:true,account:null})
+      }
+      const target=new URL(String(url))
+      if(target.origin===${JSON.stringify(ORIGIN)}&&target.pathname.startsWith('/api/discord/auth/')){
+        appendFileSync('effects.log',JSON.stringify({route:target.pathname,query:target.search,method:init.method,body:init.body?JSON.parse(init.body):null,bearer:init.headers.Authorization===${JSON.stringify('Bearer '+ACCESS)},redirect:init.redirect})+'\\n')
+        if(target.pathname.endsWith('/start'))return Response.json({authUrl:${JSON.stringify(maliciousStart?'https://evil.test.example/authorize':oauthUrl())},flowId:${JSON.stringify(FLOW)},accessToken:'do-not-return'})
+        if(target.pathname.endsWith('/pending'))return Response.json({status:'ready',account:{... ${JSON.stringify(CANDIDATE)},token:'do-not-return'},refreshToken:'do-not-return'})
+        if(target.pathname.endsWith('/confirm'))return Response.json({account:${JSON.stringify(CANDIDATE)},token:'do-not-return'})
+        if(target.pathname.endsWith('/cancel'))return Response.json({ok:true,revoked:true,token:'do-not-return'})
       }
       throw Error('External network blocked by test fixture')
     }
@@ -247,8 +265,14 @@ test('local HTTP entrypoint: configured status uses mock server; exact Origin an
   assert.ok(!o.effects().includes('launch'))
   const allowed=await localFetch(o,'auth/start',{method:'POST',headers:{'Content-Type':'application/json','X-ESLL-Discord':'1',Origin:o.origin},body:'{}'})
   assert.equal(allowed.status,200)
-  assert.deepEqual(await allowed.json(),{authUrl:ORIGIN+'/',opened:true})
+  assert.deepEqual(await allowed.json(),{authUrl:oauthUrl(),flowId:FLOW,opened:true})
   assert.ok(o.effects().includes('launch\n'))
+  assert.ok(o.effects().includes('https://discord.com/oauth2/authorize'))
+  assert.ok(!o.effects().includes('evil.example'))
+  const startRecord=o.effects().split('\n').filter(line=>line.startsWith('{')).map(JSON.parse).find(x=>x.route==='/api/discord/auth/start')
+  assert.deepEqual(startRecord.body,{mode:'detached'})
+  assert.equal(startRecord.bearer,true)
+  assert.equal(startRecord.redirect,'error')
 })
 
 test('both exact explicit loopback development origins are accepted; public HTTP or other loopback not accepted',()=>{
@@ -286,7 +310,9 @@ for(const origin of [LOOPBACK, ESLL_LOOPBACK])test('development desktop bearer s
     res.writeHead(200,{'Content-Type':'application/json'})
     return res.end(JSON.stringify(req.url==='/api/discord/status'
       ? {enabled:true,authenticated:true,account:null}
-      : {session:{playing:false}}))
+      : req.url==='/api/discord/auth/start'
+        ? {authUrl:oauthUrl(origin),flowId:FLOW}
+        : {session:{playing:false}}))
   })
   // Never connect to a pre-existing service on the fixed port: if the authorized
   // dev port is occupied, skip this socket test rather than sending any fixture.
@@ -321,7 +347,119 @@ for(const origin of [LOOPBACK, ESLL_LOOPBACK])test('development desktop bearer s
   assert.equal(o.effects(),'')
   const opened=await localFetch(o,'auth/start',{method:'POST',headers:{'Content-Type':'application/json','X-ESLL-Discord':'1',Origin:o.origin},body:'{}'},originalFetch)
   assert.equal(opened.status,200)
-  assert.deepEqual(await opened.json(),{authUrl:origin+'/',opened:true})
-  assert.ok(o.effects().includes(origin+'/'))
+  assert.deepEqual(await opened.json(),{authUrl:oauthUrl(origin),flowId:FLOW,opened:true})
+  assert.ok(o.effects().includes('https://discord.com/oauth2/authorize'))
+  assert.equal(requests.at(-1).path,'/api/discord/auth/start')
+  assert.deepEqual(requests.at(-1).body,{mode:'detached'})
+  assert.equal(requests.at(-1).bearer,true)
   assert.equal(outbound.length,0)
+})
+
+test('detached proxy forces the mode, preserves only verified OAuth URL and opaque flow; no bearer in JS',async t=>{
+  useServer(t,ORIGIN)
+  const c=client(t)
+  const calls=remoteMock(t,(url,init)=>{
+    assert.equal(url,ORIGIN+'/api/discord/auth/start')
+    assert.equal(init.redirect,'error')
+    assert.equal(init.headers.Authorization,'Bearer '+ACCESS)
+    assert.deepEqual(JSON.parse(init.body),{mode:'detached'})
+    return Response.json({authUrl:oauthUrl(),flowId:FLOW,accessToken:ACCESS,refreshToken:REFRESH})
+  })
+  const r=await c.discordCall('/api/discord/auth/start',{method:'POST',body:{mode:'web',redirect_uri:'https://evil.test.example'}})
+  assert.deepEqual(r,{status:200,data:{authUrl:oauthUrl(),flowId:FLOW}})
+  assert.equal(calls.length,1)
+  await assert.rejects(()=>c.discordCall('/api/discord/auth/start'),{status:405})
+  assert.equal(calls.length,1)
+})
+
+test('detached proxy constructs pending query and projects candidate metadata; validates confirm and cancel',async t=>{
+  useServer(t,ORIGIN)
+  const c=client(t)
+  const calls=remoteMock(t,(url,init)=>{
+    assert.equal(init.headers.Authorization,'Bearer '+ACCESS)
+    assert.equal(init.redirect,'error')
+    if(url.endsWith('/auth/pending?flowId='+FLOW)){
+      assert.equal(init.method,'GET');assert.equal(init.body,undefined)
+      return Response.json({status:'ready',account:{...CANDIDATE,token:ACCESS},refreshToken:REFRESH})
+    }
+    if(url.endsWith('/auth/confirm')){
+      assert.deepEqual(JSON.parse(init.body),{flowId:FLOW,discordId:DISCORD_ID})
+      return Response.json({account:{...CANDIDATE,token:ACCESS},accessToken:ACCESS})
+    }
+    if(url.endsWith('/auth/cancel')){
+      assert.deepEqual(JSON.parse(init.body),{flowId:FLOW})
+      return Response.json({ok:true,revoked:true,token:ACCESS})
+    }
+    throw Error('Unexpected mocked route')
+  })
+  assert.deepEqual((await c.discordCall('/api/discord/auth/pending',{flowId:FLOW})).data,{status:'ready',account:CANDIDATE})
+  assert.deepEqual((await c.discordCall('/api/discord/auth/confirm',{method:'POST',body:{flowId:FLOW,discordId:DISCORD_ID,token:'evil'}})).data,{account:CANDIDATE})
+  assert.deepEqual((await c.discordCall('/api/discord/auth/cancel',{method:'POST',body:{flowId:FLOW,mode:'web'}})).data,{ok:true,revoked:true})
+  for(const flowId of ['', 'short', FLOW+'&next=https://evil.example', 'x'.repeat(129)]){
+    await assert.rejects(()=>c.discordCall('/api/discord/auth/pending',{flowId}),{status:400})
+    await assert.rejects(()=>c.discordCall('/api/discord/auth/cancel',{method:'POST',body:{flowId}}),{status:400})
+  }
+  await assert.rejects(()=>c.discordCall('/api/discord/auth/confirm',{method:'POST',body:{flowId:FLOW,discordId:'not-snowflake'}}),{status:400})
+  await assert.rejects(()=>c.discordCall('/api/discord/auth/pending',{method:'POST',flowId:FLOW}),{status:405})
+  await assert.rejects(()=>c.discordCall('/api/discord/auth/pending?flowId='+FLOW),{status:404})
+  assert.equal(calls.length,3)
+})
+
+test('detached proxy rejects hostile authorize URL, redirect URI, duplicate parameters and unsafe scope',async t=>{
+  useServer(t,ORIGIN)
+  const c=client(t)
+  const urls=[
+    oauthUrl().replace('https://discord.com/','https://discord.com.evil.example/'),
+    oauthUrl().replace('https://discord.com/','https://user@discord.com/'),
+    oauthUrl().replace('/oauth2/authorize','/other'),
+    oauthUrl().replace('https://','http://'),
+    oauthUrl()+'&state='+STATE,
+    oauthUrl()+'#fragment',
+    oauthUrl().replace('identify+guilds','identify+email'),
+    oauthUrl().replace('S256','plain'),
+    oauthUrl().replace(encodeURIComponent(ORIGIN+'/api/discord/callback'),encodeURIComponent('https://evil.example/callback'))
+  ]
+  const calls=remoteMock(t,()=>Response.json({authUrl:urls.shift(),flowId:FLOW}))
+  const attempts=urls.length
+  for(let i=0;i<attempts;i++)await assert.rejects(()=>c.discordCall('/api/discord/auth/start',{method:'POST'}),{status:502})
+  assert.equal(calls.length,attempts)
+})
+
+test('detached local HTTP flow forwards valid pending/confirm/cancel only to the authenticated origin',async t=>{
+  const o=await startLocal(t,true)
+  const headers={'Content-Type':'application/json','X-ESLL-Discord':'1',Origin:o.origin}
+  const bad=[
+    'auth/pending','auth/pending?flowId=short','auth/pending?flowId='+FLOW+'&flowId='+FLOW,
+    'auth/pending?flowId='+FLOW+'&next=https://evil.example'
+  ]
+  for(const route of bad)assert.equal((await localFetch(o,route)).status,400)
+  for(const route of ['auth/confirm','auth/cancel'])assert.equal((await localFetch(o,route)).status,405)
+  assert.equal((await localFetch(o,'auth/confirm',{method:'POST',headers,body:JSON.stringify({flowId:FLOW,discordId:'bad'})})).status,400)
+  assert.equal((await localFetch(o,'auth/cancel',{method:'POST',headers,body:'{'})).status,400)
+  assert.equal((await localFetch(o,'auth/start?next=https://evil.example',{method:'POST',headers,body:'{}'})).status,400)
+  assert.equal(o.effects(),'')
+  const ready=await localFetch(o,'auth/pending?flowId='+FLOW)
+  assert.equal(ready.status,200)
+  assert.deepEqual(await ready.json(),{status:'ready',account:CANDIDATE})
+  const confirmed=await localFetch(o,'auth/confirm',{method:'POST',headers,body:JSON.stringify({flowId:FLOW,discordId:DISCORD_ID})})
+  assert.deepEqual(await confirmed.json(),{account:CANDIDATE})
+  const cancelled=await localFetch(o,'auth/cancel',{method:'POST',headers,body:JSON.stringify({flowId:FLOW})})
+  assert.deepEqual(await cancelled.json(),{ok:true,revoked:true})
+  const effects=o.effects().trim().split('\n').map(JSON.parse)
+  assert.equal(effects.length,3)
+  assert.deepEqual(effects.map(x=>x.route),['/api/discord/auth/pending','/api/discord/auth/confirm','/api/discord/auth/cancel'])
+  assert.ok(effects.every(x=>x.bearer&&x.redirect==='error'))
+  assert.equal(effects[0].query,'?flowId='+FLOW)
+  assert.ok(!o.effects().includes('launch'))
+})
+
+test('detached local HTTP never opens an untrusted upstream OAuth URL',async t=>{
+  const o=await startLocal(t,true,{maliciousStart:true})
+  const headers={'Content-Type':'application/json','X-ESLL-Discord':'1',Origin:o.origin}
+  const r=await localFetch(o,'auth/start',{method:'POST',headers,body:'{}'})
+  assert.equal(r.status,502)
+  const result=await r.json()
+  assert.ok(!JSON.stringify(result).includes('evil.test.example'))
+  assert.ok(!o.effects().includes('launch'))
+  assert.ok(o.effects().includes('/api/discord/auth/start'))
 })

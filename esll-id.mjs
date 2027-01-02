@@ -101,17 +101,93 @@ export function buildAuthorizeUrl({port,state,nonce,challenge,issuer=baseUrl()})
 export function openExternalUrl(url){
  if(!/^https?:\/\//i.test(String(url||'')))return false
  try{
+  let child
   if(process.platform==='darwin'){
-   spawn('open',[url],{detached:true,stdio:'ignore'}).unref()
+   child=spawn('open',[url],{detached:true,stdio:'ignore'})
   }else if(process.platform==='win32'){
-   spawn('rundll32',['url.dll,FileProtocolHandler',url],{detached:true,stdio:'ignore',windowsHide:true}).unref()
+   child=spawn('rundll32',['url.dll,FileProtocolHandler',url],{detached:true,stdio:'ignore',windowsHide:true})
   }else{
-   spawn('xdg-open',[url],{detached:true,stdio:'ignore'}).unref()
+   child=spawn('xdg-open',[url],{detached:true,stdio:'ignore'})
   }
+  // Missing OS browser launchers can emit an asynchronous error (e.g. ENOENT).
+  // Do not crash the local ESLL server or log an OAuth URL through that error.
+  child.on?.('error',()=>{})
+  child.unref()
   return true
  }catch{
   return false
  }
+}
+
+// Detached Discord OAuth: a desktop browser never receives an ESLL bearer.
+// Only the single-use provider authorization URL and a separate, opaque flow
+// identifier are returned; candidate metadata is explicitly projected.
+const DISCORD_FLOW_RE=/^[A-Za-z0-9_-]{32,128}$/
+const DISCORD_ID_RE=/^\d{17,20}$/
+const DISCORD_AUTH_ROUTES=new Map([
+ ['/api/discord/auth/start','POST'],['/api/discord/auth/pending','GET'],
+ ['/api/discord/auth/confirm','POST'],['/api/discord/auth/cancel','POST'],
+])
+const discordAuthError=(status,message)=>Object.assign(Error(message),{status})
+function detachedFlowId(value){
+ if(typeof value!=='string'||!DISCORD_FLOW_RE.test(value))throw discordAuthError(400,'Некорректная попытка привязки Discord')
+ return value
+}
+function discordAuthorizationUrl(value,base){
+ const invalid=()=>discordAuthError(502,'Сервер вернул некорректную ссылку авторизации Discord')
+ if(typeof value!=='string'||value.length>4096||!value.startsWith('https://discord.com/oauth2/authorize?'))throw invalid()
+ let url
+ try{url=new URL(value)}catch{throw invalid()}
+ if(url.origin!=='https://discord.com'||url.pathname!=='/oauth2/authorize'||url.username||url.password||url.hash)throw invalid()
+ const params=url.searchParams
+ const fields=new Set(['response_type','client_id','redirect_uri','code_challenge_method','code_challenge','scope','state','prompt'])
+ for(const key of params.keys())if(!fields.has(key)||params.getAll(key).length!==1)throw invalid()
+ if(params.get('response_type')!=='code'||!DISCORD_ID_RE.test(params.get('client_id')||'')||
+    params.get('redirect_uri')!==base.origin+'/api/discord/callback'||
+    params.get('code_challenge_method')!=='S256'||!DISCORD_FLOW_RE.test(params.get('code_challenge')||'')||
+    !DISCORD_FLOW_RE.test(params.get('state')||''))throw invalid()
+ const scope=(params.get('scope')||'').split(/\s+/)
+ if(scope.length!==2||!scope.includes('identify')||!scope.includes('guilds'))throw invalid()
+ return url.href
+}
+function discordPublicCandidate(account){
+ if(!account||typeof account.id!=='string'||!DISCORD_ID_RE.test(account.id)||typeof account.username!=='string'||!account.username.trim())
+  throw discordAuthError(502,'Сервер не подтвердил профиль Discord')
+ let avatarUrl=null
+ if(typeof account.avatarUrl==='string'&&account.avatarUrl.length<=512){
+  try{
+   const a=new URL(account.avatarUrl)
+   const prefix='/avatars/'+account.id+'/'
+   if(a.origin==='https://cdn.discordapp.com'&&!a.username&&!a.password&&!a.hash&&a.pathname.startsWith(prefix)&&
+      /^(?:a_)?[0-9a-f]{32}\.png$/i.test(a.pathname.slice(prefix.length))&&(!a.search||a.search==='?size=128'))avatarUrl=a.href
+  }catch{}
+ }
+ return {id:account.id,username:account.username.slice(0,80),globalName:typeof account.globalName==='string'?account.globalName.slice(0,80):null,avatarUrl}
+}
+function detachedDiscordPayload(path,data,status,base,body){
+ if(status<200||status>=300){
+  // Never relay server/OAuth error details which may contain a code, URL or token.
+  const messages={400:'Некорректная попытка привязки Discord',401:'Войдите через ESLL ID',403:'Нет доступа к этой попытке привязки Discord',404:'Попытка привязки Discord не найдена',409:'Попытка привязки Discord изменилась или аккаунт уже привязан',410:'Срок действия привязки Discord истёк',429:'Слишком много попыток привязки Discord'}
+  return {error:messages[status]||'Не удалось выполнить привязку Discord'}
+ }
+ if(path==='/api/discord/auth/start'){
+  if(!data||typeof data.flowId!=='string'||!DISCORD_FLOW_RE.test(data.flowId))throw discordAuthError(502,'Сервер не подтвердил попытку привязки Discord')
+  return {authUrl:discordAuthorizationUrl(data.authUrl,base),flowId:data.flowId}
+ }
+ if(path==='/api/discord/auth/pending'){
+  if(!['authorizing','pending','ready','expired'].includes(data?.status))throw discordAuthError(502,'Неизвестный ответ привязки Discord')
+  return data.status==='ready'?{status:'ready',account:discordPublicCandidate(data.account)}:{status:data.status}
+ }
+ if(path==='/api/discord/auth/confirm'){
+  const account=discordPublicCandidate(data?.account)
+  if(account.id!==body.discordId)throw discordAuthError(502,'Сервер не подтвердил выбранный аккаунт Discord')
+  return {account}
+ }
+ if(path==='/api/discord/auth/cancel'){
+  if(data?.ok!==true||typeof data.revoked!=='boolean')throw discordAuthError(502,'Сервер не подтвердил отмену привязки Discord')
+  return {ok:true,revoked:data.revoked}
+ }
+ throw discordAuthError(404,'Недопустимый Discord маршрут')
 }
 
 function callbackHtml({ok,title,message}){
@@ -381,7 +457,22 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   const configured=String(process.env.DISCORD_SERVER_URL||'').trim()
   if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
   const base=discordServerOrigin(configured)
-  if(!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+  const authMethod=DISCORD_AUTH_ROUTES.get(path)
+  if(!authMethod&&!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+  const method=opts.method||'GET'
+  let body=opts.body, flowId
+  if(authMethod){
+   if(method!==authMethod)throw discordAuthError(405,'Метод не поддерживается')
+   if(path==='/api/discord/auth/start')body={mode:'detached'}
+   else if(path==='/api/discord/auth/pending'){flowId=detachedFlowId(opts.flowId);body=undefined}
+   else{
+    flowId=detachedFlowId(body?.flowId)
+    if(path==='/api/discord/auth/confirm'){
+     if(typeof body?.discordId!=='string'||!DISCORD_ID_RE.test(body.discordId))throw discordAuthError(400,'Некорректный Discord аккаунт')
+     body={flowId,discordId:body.discordId}
+    }else body={flowId}
+   }
+  }
   let token
   try{token=await ensureAccessToken()}catch(e){
    if(path==='/api/discord/status'&&e.status===401)return {data:{enabled:true,account:null,authenticated:false,linkUrl:base.origin+'/'},status:200}
@@ -389,13 +480,15 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   }
   const target=new URL(path,base.origin)
   if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
+  if(path==='/api/discord/auth/pending')target.searchParams.set('flowId',flowId)
   const request=async(access)=>{
-   const init={method:opts.method||'GET',redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:opts.body===undefined?undefined:JSON.stringify(opts.body),signal:AbortSignal.timeout(45000)}
+   const init={method,redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(45000)}
    return DISCORD_LOCAL_PORTS.has(base.origin)?requestDiscordLoopback(target,init):fetch(target.href,init)
   }
   let r=await request(token)
   if(r.status===401){token=await ensureAccessToken(true);r=await request(token)}
   const data=await r.json().catch(()=>({error:'Некорректный ответ Discord Connect'}))
+  if(authMethod)return {data:detachedDiscordPayload(path,data,r.status,base,body),status:r.status}
   if(path==='/api/discord/status')data.linkUrl=base.origin+'/'
   return {data,status:r.status}
  }

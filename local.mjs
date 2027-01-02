@@ -6,7 +6,7 @@ import {checkUpdate,downloadAndInstall,rollbackCandidate} from './update.mjs'
 import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline,getOfflineFile,getOfflineCover,getOfflineLyrics} from './offline.mjs'
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
-import {createEsllIdClient,openExternalUrl,discordServerOrigin} from './esll-id.mjs'
+import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
 const esllId=createEsllIdClient()
 let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
@@ -70,15 +70,24 @@ createServer(async(req,res)=>{
   if(url.pathname.startsWith('/api/discord/')){
    if(req.method!=='GET'&&(req.headers.origin!=='http://'+host||req.headers['x-esll-discord']!=='1'||!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))){res.writeHead(403);return res.end()}
    try{
-    if(url.pathname==='/api/discord/auth/start'){
-     if(req.method!=='POST')throw Object.assign(Error('Метод не поддерживается'),{status:405})
-     const base=discordServerOrigin()
-     result=Response.json({authUrl:base.origin+'/',opened:openExternalUrl(base.origin+'/')})
-    }else{
-     const body=req.method==='GET'?undefined:await readJson(req,128*1024)
-     const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined})
-     result=Response.json(data,{status})
+    const authRoute=url.pathname.startsWith('/api/discord/auth/')
+    const authMethod=url.pathname==='/api/discord/auth/pending'?'GET':
+      ['/api/discord/auth/start','/api/discord/auth/confirm','/api/discord/auth/cancel'].includes(url.pathname)?'POST':''
+    if(authRoute&&!authMethod)throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+    if(authMethod&&req.method!==authMethod)throw Object.assign(Error('Метод не поддерживается'),{status:405})
+    if(authRoute&&url.pathname!=='/api/discord/auth/pending'&&url.search)throw Object.assign(Error('Некорректный запрос Discord'),{status:400})
+    if(url.pathname==='/api/discord/auth/pending'&&(url.searchParams.getAll('flowId').length!==1||[...url.searchParams.keys()].some(k=>k!=='flowId')))
+     throw Object.assign(Error('Некорректная попытка привязки Discord'),{status:400})
+    let body
+    if(req.method!=='GET'){
+     try{body=await readJson(req,128*1024)}catch(e){if(e instanceof SyntaxError)throw Object.assign(Error('Некорректный JSON'),{status:400});throw e}
     }
+    const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined,flowId:url.searchParams.get('flowId')||undefined})
+    // discordCall has verified the exact Discord authorize origin, path, OAuth
+    // arguments, registered callback and opaque flow before any OS browser open.
+    const response=url.pathname==='/api/discord/auth/start'&&status>=200&&status<300
+      ?{authUrl:data.authUrl,flowId:data.flowId,opened:openExternalUrl(data.authUrl)}:data
+    result=Response.json(response,{status})
    }catch(e){result=Response.json({error:e.status>=400&&e.status<500?e.message:'Discord Connect недоступен'},{status:e.status||502})}
   }else if(url.pathname==='/api/channel'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
