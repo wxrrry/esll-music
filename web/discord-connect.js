@@ -778,6 +778,6 @@ function discordLibraryPick(k){
 function discordLibraryHtml(){
  if(dc.libraryLoading)return '<p role="status">Загружаем серверную медиатеку…</p>'
  return '<h3>Серверная медиатека</h3><p>Разрешённые сервером записи. Воспроизведение только в Discord.</p>'+
- (dc.library.length?dc.library.map((t,k)=>'<button class="dcDevice" '+(dc.transition||dc.unknown?'disabled ':'')+'onclick="discordLibraryPick('+k+')">'+ic('music-2')+'<span>'+esc(t.name)+(t.artist?' · '+esc(t.artist):'')+'</span>'+(dc.libraryChoice?.key===t.key?ic('check'):'')+'</button>').join(''):'<p>Нет доступных серверных записей.</p>')+
+ (dc.library.length?dc.library.map((t,k)=>'<button class="dcDevice" '+(dc.transition||dc.unknown?'disabled ':'')+'onclick="discordLibraryPick('+k+')">'+ic('music-2')+'<span>'+esc(t.name)+(t.artist?' · '+esc(t.artist):'')+(/^sc:\/[\w-]+\/[\w-]+$/u.test(t.key)?' · SoundCloud (серверная запись)':'')+'</span>'+(dc.libraryChoice?.key===t.key?ic('check'):'')+'</button>').join(''):'<p>Нет доступных серверных записей.</p>')+
  (dc.libraryChoice?'<p role="status">Выбрано: '+esc(dc.libraryChoice.name)+'. Укажите голосовой канал.</p><button class="nav" onclick="dc.libraryChoice=null;discordRenderMenu()">Отменить выбор</button>':'')+'<button class="nav" onclick="discordLoadLibrary()">Обновить серверную медиатеку</button>'
 }

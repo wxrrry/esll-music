@@ -347,3 +347,16 @@ test('alternative matching verifies actual duration and reports Audius source', 
   const wrong=createAudioEngine({...config,searchAudius,downloadAudiusTrack:async(_,{path})=>{await writeFile(path,await readFile(short))}})
   await assert.rejects(wrong.copyToCache(track,{root:cacheRoot,path:join(cacheRoot,'2'),maxBytes:1e7}),{code:'SOURCE_UNAVAILABLE',message:'Найденная запись отличается по длительности.'})
 })
+
+test('approved SoundCloud-keyed local recording preserves truthful source label through temporary cache', async t => {
+  const config=await fixture(t), key='sc:/fixture/approved', cache=join(config.base,'sc-cache')
+  await mkdir(cache)
+  await writeFile(config.manifestPath,JSON.stringify({tracks:{[key]:{file:'tone.wav',artist:'Fixture',name:'Approved original'}}}))
+  const engine=createAudioEngine({...config,enableAudius:false})
+  const original=await engine.prepare({key})
+  assert.equal(original.sourceLabel,'SoundCloud · серверная запись')
+  const cached=await engine.copyToCache({key},{root:await realpath(cache),path:join(await realpath(cache),'track'),maxBytes:1e6})
+  assert.equal(cached.sourceLabel, original.sourceLabel)
+  assert.equal(cached.key,key)
+  await assert.rejects(engine.prepare({key:'sc:/fixture/unapproved'}),{code:'SOURCE_UNAVAILABLE'})
+})

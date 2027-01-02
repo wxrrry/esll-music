@@ -98,3 +98,13 @@ test('configured but unreachable Discord remains discoverable with a retry actio
   assert.doesNotMatch(html,/не настроен|onclick="discordLink\(\)"/)
   assert.match(v.eval('discordSettingsPane()'),/Повторить подключение/)
 })
+
+test('SoundCloud library provenance is labelled local, not a direct catalogue stream',()=>{
+ const v=view()
+ v.context.fixture=[{key:'sc:/artist/approved',name:'<Approved>',artist:'Original artist',d:20},{key:'owned:fixture',name:'Local recording',artist:'Fixture',d:20}]
+ v.eval('dc.library=fixture')
+ const html=v.eval('discordLibraryHtml()')
+ assert.match(html,/&lt;Approved&gt; · Original artist · SoundCloud \(серверная запись\)/)
+ assert.doesNotMatch(html,/<Approved>/)
+ assert.equal((html.match(/SoundCloud \(серверная запись\)/g)||[]).length,1)
+})

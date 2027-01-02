@@ -45,7 +45,7 @@ const sourceFiles = [
   'party.mjs','ytstream.mjs','package.json','package-lock.json','web','drizzle',
   ...['audio','audius-match','audius-source','auth','jam','library','now-playing','preload',
       'router','runtime','session','voice'].map(name=>'discord/'+name+'.mjs'),
-  'scripts/local-discord-host.mjs','DISCORD-LOCAL-HOST.md','DISCORD.md',
+  'scripts/local-discord-host.mjs','scripts/register-soundcloud-media.mjs','DISCORD-LOCAL-HOST.md','DISCORD.md',
 ]
 const excludePrivate = source => {
   const name = basename(source).toLowerCase()

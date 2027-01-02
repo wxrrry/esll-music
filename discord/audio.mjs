@@ -100,7 +100,8 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       const duration = Number(info?.format?.duration)
       if (!info.streams?.some(s => s.codec_type === 'audio') || !Number.isFinite(duration) || duration <= 0 || duration > MAX_DURATION) throw unavailable()
       checkPosition(positionSec, duration)
-      const result = Object.freeze({ key: track.key, path: target, duration, format })
+      const sourceLabel = /^sc:\/[\w-]+\/[\w-]+$/u.test(track.key) ? 'SoundCloud · серверная запись' : undefined
+      const result = Object.freeze({ key: track.key, path: target, duration, format, ...(sourceLabel ? {sourceLabel} : {}) })
       prepared.set(result, { root, dev: file.dev, ino: file.ino, size: file.size, mtimeMs: file.mtimeMs })
       return result
     } catch (error) {
@@ -163,7 +164,7 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
       await output.close(); output=null
       const target=await realpath(path), file=await stat(target)
       if (!inside(cacheRoot,target) || file.size!==before.size) throw failed()
-      const result=Object.freeze({ key:source.key, path:target, duration:source.duration, format:source.format })
+      const result=Object.freeze({ key:source.key, path:target, duration:source.duration, format:source.format, ...(source.sourceLabel ? {sourceLabel:source.sourceLabel} : {}) })
       prepared.set(result,{root:cacheRoot, dev:file.dev, ino:file.ino, size:file.size, mtimeMs:file.mtimeMs})
       return result
     } catch (err) {
