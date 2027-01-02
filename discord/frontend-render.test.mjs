@@ -31,7 +31,7 @@ test('device chooser keeps legacy devices and disables Discord gracefully when u
   assert.doesNotMatch(disabled, /onclick="discordLink\(\)"/)
   v.eval('dc.enabled=true')
   const unlinked = v.eval('discordMenuHtml()')
-  assert.match(unlinked, /Подключить Discord/)
+  assert.match(unlinked, /Привязать Discord/)
   assert.match(unlinked, /Привяжите Discord через ESLL ID/)
   assert.match(v.eval('discordSettingsPane()'), /Привязать Discord/)
 })

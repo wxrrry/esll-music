@@ -39,3 +39,9 @@
 .dcPrefStatus{font-size:12px;color:var(--sub,#aaa);overflow-wrap:anywhere}
 .dcPrefs small{color:var(--sub,#aaa);font-size:12px;line-height:1.5}
 .dcGuildRow>.dcGuildIcon{flex:0 0 32px;width:32px}
+.dcAuth{display:grid;gap:12px;padding:12px;border:1px solid #5865f242;border-radius:14px;background:#5865f20d}
+.dcAuth h3,.dcAuth p,.dcAuth .dcAccount{margin:0}
+.dcAuth .dcAccount{justify-content:flex-start}
+.dcAuth .dcAccount img{flex:none;border-radius:50%}
+.dcAuth .dcAccount small{display:block;color:var(--sub,#aaa);overflow-wrap:anywhere}
+.dcAuth .dcError{color:#ff8793}

@@ -249,3 +249,145 @@ test('failed settings save leaves last confirmed state and reports error',async(
  assert.equal(h.ctx.form.status.textContent,'Нет доступа')
  assert.equal(h.ctx.form.button.disabled,false)
 })
+
+const detachedCandidate={id:'12345678901234567',username:'demo-account',globalName:'Candidate',avatarUrl:'https://cdn.discordapp.com/avatars/12345678901234567/0123456789abcdef0123456789abcdef.png'}
+const detachedStart={authUrl:'https://discord.com/oauth2/authorize?client_id=123&state=opaque',flowId:'flow_example_123456789012345678901234',opened:true}
+function desktopAuthHarness(handler,t){
+ const h=harness(handler)
+ h.ctx.desktopMode=true
+ h.ctx.esc=s=>String(s).replaceAll('<','&lt;').replaceAll('"','&quot;')
+ h.run('dc.authenticated=true;dc.account=null')
+ t.after(()=>h.run('discordAuthReset()'))
+ return h
+}
+test('desktop browser callback only stages candidate; explicit user confirmation links displayed ID',async t=>{
+ const h=desktopAuthHarness(call=>{
+  if(call.url.endsWith('/auth/start'))return {body:detachedStart}
+  if(call.url.includes('/auth/pending?'))return {body:{status:'ready',account:detachedCandidate}}
+  if(call.url.endsWith('/auth/confirm'))return {body:{account:detachedCandidate}}
+  throw Error('unexpected network')
+ },t)
+ await h.run('discordLink()')
+ assert.equal(h.run('dcAuthFlow.status'),'authorizing')
+ assert.equal(h.run('dc.account'),null)
+ assert.equal(h.calls.length,1)
+ await h.run('discordAuthPoll()')
+ assert.equal(h.run('dcAuthFlow.status'),'ready')
+ assert.equal(h.run('dc.account'),null)
+ assert.match(h.run('discordAuthHtml()'),/Подтвердите аккаунт Discord/)
+ assert.match(h.run('discordAuthHtml()'),/@demo-account/)
+ assert.match(h.run('discordAuthHtml()'),/12345678901234567/)
+ assert.equal(h.calls.some(c=>c.url.endsWith('/auth/confirm')),false)
+ await h.run('discordAuthConfirm()')
+ assert.deepEqual(h.calls.at(-1).body,{flowId:'flow_example_123456789012345678901234',discordId:detachedCandidate.id})
+ assert.equal(h.calls.at(-1).headers['X-ESLL-Discord'],'1')
+ assert.equal(h.run('dc.account.id'),detachedCandidate.id)
+ assert.equal(h.run('dcAuthFlow'),null)
+})
+test('cancel invalidates pending response; stale candidate can never bind an account',async t=>{
+ let complete
+ const pending=new Promise(resolve=>{complete=resolve})
+ const h=desktopAuthHarness(call=>{
+  if(call.url.endsWith('/auth/start'))return {body:detachedStart}
+  if(call.url.includes('/auth/pending?'))return pending
+  if(call.url.endsWith('/auth/cancel'))return {body:{ok:true,revoked:true}}
+  throw Error('unexpected network')
+ },t)
+ await h.run('discordLink()')
+ const inFlight=h.run('discordAuthPoll()')
+ await h.run('discordAuthCancel()')
+ assert.deepEqual(h.calls.at(-1).body,{flowId:'flow_example_123456789012345678901234'})
+ complete({body:{status:'ready',account:detachedCandidate}})
+ await inFlight
+ assert.equal(h.run('dcAuthFlow'),null)
+ assert.equal(h.run('dc.account'),null)
+ assert.equal(h.calls.some(c=>c.url.endsWith('/auth/confirm')),false)
+})
+test('detached authorization expires locally without additional polling or confirmation',async t=>{
+ const h=desktopAuthHarness(()=>({body:detachedStart}),t)
+ await h.run('discordLink()')
+ h.run('dcAuthFlow.expiresAt=Date.now()-1')
+ await h.run('discordAuthPoll()')
+ assert.equal(h.run('dcAuthFlow.status'),'expired')
+ assert.match(h.run('discordAuthHtml()'),/Срок действия привязки истёк/)
+ await h.run('discordAuthConfirm()')
+ assert.equal(h.calls.length,1)
+})
+test('detached desktop fallback opens only official HTTPS Discord authorize endpoint',async t=>{
+ for(const [url,allowed] of [['https://discord.com/oauth2/authorize?client_id=123&state=x',true],['https://discord.com/other?state=x',false],['https://evil.invalid/oauth2/authorize?state=x',false],['http://discord.com/oauth2/authorize',false],['https://user:pass@discord.com/oauth2/authorize',false]]){
+  const h=desktopAuthHarness(call=>call.url.endsWith('/auth/start')?{body:{...detachedStart,opened:false,authUrl:url}}:{body:{ok:true,revoked:true}},t)
+  await h.run('discordLink()')
+  const fallback=h.calls.find(c=>c.url==='/api/open-url')
+  assert.equal(!!fallback,allowed,url)
+  if(allowed){assert.deepEqual(fallback.body,{url});assert.equal(h.run('dcAuthFlow.status'),'authorizing')}
+  else {assert.equal(h.run('dcAuthFlow'),null);assert.ok(h.calls.some(c=>c.url.endsWith('/auth/cancel')))}
+  h.run('discordAuthReset()')
+ }
+})
+test('existing web link still navigates to Discord through original same-cookie authorization',async()=>{
+ const h=harness(()=>({body:{opened:false,authUrl:detachedStart.authUrl}}))
+ h.ctx.desktopMode=false;h.ctx.isWebMode=()=>true;h.ctx.location={assign:url=>{h.ctx.navigated=url}}
+ h.run('dc.authenticated=true;dc.account=null')
+ await h.run('discordLink()')
+ assert.equal(h.ctx.navigated,detachedStart.authUrl)
+ assert.equal(h.run('dcAuthFlow'),null)
+ assert.equal(h.calls.length,1)
+})
+
+test('status request already in flight cannot erase explicitly confirmed account',async t=>{
+ let finishStatus
+ const statusResponse=new Promise(resolve=>{finishStatus=resolve})
+ const h=desktopAuthHarness(call=>{
+  if(call.url.endsWith('/auth/start'))return {body:detachedStart}
+  if(call.url.includes('/auth/pending?'))return {body:{status:'ready',account:detachedCandidate}}
+  if(call.url.endsWith('/auth/confirm'))return {body:{account:detachedCandidate}}
+  if(call.url.endsWith('/status'))return statusResponse
+  throw Error('unexpected network')
+ },t)
+ await h.run('discordLink()')
+ await h.run('discordAuthPoll()')
+ const oldStatus=h.run('discordRefreshStatus()')
+ await h.run('discordAuthConfirm()')
+ finishStatus({body:{enabled:true,authenticated:true,account:null}})
+ await oldStatus
+ assert.equal(h.run('dc.account.id'),detachedCandidate.id)
+})
+
+test('desktop pending authorizing can reopen validated Discord URL without new flow; candidate clears URL',async t=>{
+ const h=desktopAuthHarness(call=>{
+  if(call.url.endsWith('/auth/start'))return {body:detachedStart}
+  if(call.url==='/api/open-url')return {body:{ok:true}}
+  if(call.url.includes('/auth/pending?'))return {body:{status:'ready',account:detachedCandidate}}
+  throw Error('unexpected network')
+ },t)
+ await h.run('discordLink()')
+ assert.match(h.run('discordAuthHtml()'),/Открыть Discord ещё раз/)
+ await h.run('discordAuthReopen()')
+ assert.deepEqual(h.calls.at(-1).body,{url:detachedStart.authUrl})
+ assert.equal(h.calls.filter(c=>c.url.endsWith('/auth/start')).length,1)
+ await h.run('discordAuthPoll()')
+ assert.equal(h.run('dcAuthFlow.authUrl'),'')
+ assert.doesNotMatch(h.run('discordAuthHtml()'),/Открыть Discord ещё раз/)
+ const count=h.calls.length
+ await h.run('discordAuthReopen()')
+ assert.equal(h.calls.length,count)
+})
+test('untrusted authorization URL never retained or reopened even when opened reported true',async t=>{
+ const h=desktopAuthHarness(call=>call.url.endsWith('/auth/start')?{body:{...detachedStart,authUrl:'https://evil.invalid/oauth2/authorize',opened:true}}:{body:{ok:true,revoked:true}},t)
+ await h.run('discordLink()')
+ assert.equal(h.run('dcAuthFlow'),null)
+ await h.run('discordAuthReopen()')
+ assert.equal(h.calls.some(c=>c.url==='/api/open-url'),false)
+ assert.ok(h.calls.some(c=>c.url.endsWith('/auth/cancel')))
+})
+test('expiry and cancel clear transient auth URL and prevent reopening',async t=>{
+ for(const expire of [true,false]){
+  const h=desktopAuthHarness(call=>call.url.endsWith('/auth/start')?{body:detachedStart}:{body:{ok:true,revoked:true}},t)
+  await h.run('discordLink()')
+  h.ctx.oldFlow=h.run('dcAuthFlow')
+  if(expire){h.run('dcAuthFlow.expiresAt=Date.now()-1');await h.run('discordAuthReopen()')}
+  else await h.run('discordAuthCancel()')
+  assert.equal(h.ctx.oldFlow.authUrl,'')
+  assert.equal(h.calls.some(c=>c.url==='/api/open-url'),false)
+ }
+})
