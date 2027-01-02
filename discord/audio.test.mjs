@@ -330,8 +330,9 @@ test('Audius adapter uses official track identity and cached MP3 in Discord sess
 
 test('alternative matching verifies actual duration and reports Audius source', { timeout:10000 }, async t => {
   const {execFile}=await import('node:child_process'), {promisify}=await import('node:util')
-  const config=await fixture(t), mp3=join(config.base,'long.mp3'), cacheRoot=join(config.base,'cache')
-  await mkdir(cacheRoot)
+  const config=await fixture(t), mp3=join(config.base,'long.mp3'), cachePath=join(config.base,'cache')
+  await mkdir(cachePath)
+  const cacheRoot=await realpath(cachePath)
   await promisify(execFile)('ffmpeg',['-v','error','-y','-f','lavfi','-i','sine=frequency=440:duration=35',mp3])
   const bytes=await readFile(mp3), track={key:'yt:abc',name:'Tone',artist:'Synthetic',d:35}
   let selected
