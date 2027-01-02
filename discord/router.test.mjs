@@ -402,3 +402,24 @@ test('failed or rejected validation clears pending lookup and does not fabricate
   assert.equal(await resolver({headers:{authorization:'Bearer '+'x'.repeat(8193)}}),null)
   assert.equal(attempts,4)
 })
+
+test('linked preferences stay scoped to the ESLL principal and update an active owner policy without bot login',async()=>{
+  const h=harness({separateAuth:true})
+  const defaults={defaultVolume:.4,idleTimeout:60,autoLeave:true,autoCurrent:true}
+  let prefs={...defaults}
+  h.service.auth.getSettings=uid=>{assert.equal(uid,USER);return {...prefs}}
+  h.service.auth.setSettings=(uid,patch)=>{assert.equal(uid,USER);prefs={...prefs,...patch};return {...prefs}}
+  h.service.sessions.updateIdlePolicy=async(uid,did,settings)=>{h.calls.push(['idle',uid,did,settings]);return true}
+  h.service.sessions.connect=async(uid,did,payload,settings)=>{h.calls.push(['connect-settings',uid,did,payload,settings]);return {sessionId:'session-settings'}}
+  assert.deepEqual((await request(h,'status')).data.settings,defaults)
+  assert.equal((await post(h,'settings',{autoLeave:false,idleTimeout:90})).status,200)
+  assert.equal(h.initialized,0,'preferences must not cause Discord bot login')
+  assert.deepEqual((await request(h,'status')).data.settings,{...defaults,autoLeave:false,idleTimeout:90})
+  const payload={guildId:GUILD,channelId:CHANNEL,idlePolicy:{autoLeave:true,idleTimeout:10}}
+  assert.equal((await post(h,'connect',payload)).status,200)
+  assert.deepEqual(h.calls.at(-1),['connect-settings',USER,DISCORD_USER,payload,{...defaults,autoLeave:false,idleTimeout:90}])
+  assert.equal((await post(h,'settings',{autoLeave:true,idleTimeout:120})).status,200)
+  assert.deepEqual(h.calls.at(-1),['idle',USER,DISCORD_USER,{...defaults,autoLeave:true,idleTimeout:120}])
+  const hUnlinked=harness({account:null,separateAuth:true})
+  assert.equal((await post(hUnlinked,'settings',{autoLeave:false})).status,409)
+})

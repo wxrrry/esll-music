@@ -321,7 +321,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     for (const listener of listeners.get(s.ownerId) || []) { try { listener(final) } catch {} }
     return final
   }
-  async function connect(userId, discordUserId, payload) {
+  async function connect(userId, discordUserId, payload, prefs = {}) {
     guardOpen()
     const actor = actorFor(userId, discordUserId)
     const guildId = discordId(payload?.guildId), channelId = discordId(payload?.channelId)
@@ -343,16 +343,16 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
           const playing = payload.playing === true
           if (payload.playing !== undefined && typeof payload.playing !== 'boolean') throw bad('Некорректный режим воспроизведения')
           const repeat = chooseRepeat(payload.repeat ?? 'off')
-          const volume = number(payload.volume ?? defaultVolume, 0, 1, 'volume')
+          const volume = number(payload.volume ?? prefs.defaultVolume ?? defaultVolume, 0, 1, 'volume')
           if (payload.shuffle !== undefined && typeof payload.shuffle !== 'boolean') throw bad('Некорректный shuffle')
           if (payload.jamCode !== undefined && (!jam?.command || typeof payload.jamCode !== 'string' || !/^[A-Z0-9]{6}$/.test(payload.jamCode))) throw bad('Невозможно создать Discord Jam')
           s = { sessionId: randomUUID(), guildId, channelId, ownerId: actor.userId, ownerDiscordId: actor.discordUserId,
             queue, currentIndex, status: 'connecting', volume, repeat, shuffle: payload.shuffle === true,
-            position: positionSec, duration: 0, started: false, trackGeneration: 0, revision: 0, history: [], error: '' }
+            position: positionSec, duration: 0, started: false, trackGeneration: 0, revision: 0, history: [], error: '', idlePolicy: typeof prefs.idleTimeout==='number'?{idleTimeout:prefs.idleTimeout,autoLeave:prefs.autoLeave!==false}:undefined }
           canonicalize(s)
           sessions.set(guildId, s)
           const ready = await prepare(queue[currentIndex], positionSec)
-          s.connection = await voice.connect({ guildId, channelId, discordUserId: actor.discordUserId })
+          s.connection = await voice.connect({ guildId, channelId, discordUserId: actor.discordUserId, ...(s.idlePolicy?{idlePolicy:s.idlePolicy}:{}) })
           s.engine = await audio.createSession({
             onEnded: () => { const generation = s.trackGeneration; serialized(guildId, () => runEnded(s, generation)).catch(() => {}) },
             onError: () => { const generation = s.trackGeneration; serialized(guildId, () => runError(s, generation)).catch(() => {}) }
@@ -472,7 +472,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
         const channelId = discordId(value?.channelId ?? value)
         if (channelId === s.channelId) break
         // Voice manager owns the single per-guild connection and its move semantics.
-        const connection = await voice.connect({ guildId: s.guildId, channelId, discordUserId: actor.discordUserId })
+        const connection = await voice.connect({ guildId: s.guildId, channelId, discordUserId: actor.discordUserId, ...(s.idlePolicy?{idlePolicy:s.idlePolicy}:{}) })
         s.connection = connection
         s.channelId = channelId
         try { await connection.subscribe(s.engine.player) }
@@ -555,6 +555,18 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     catch (e) { if (e.status === 404) return null; throw e }
   }
   // Internal trusted integration only. Never return this snapshot in HTTP.
+  async function updateIdlePolicy(userId,discordUserId,prefs){
+    const actor=actorFor(userId,discordUserId)
+    const s=sessions.get(userGuild.get(userId))
+    if(!s||!isOwner(s,actor))return false
+    return serialized(s.guildId,async()=>{
+      if(sessions.get(s.guildId)!==s)return false
+      const idlePolicy={autoLeave:prefs.autoLeave===true,idleTimeout:number(prefs.idleTimeout,10,3600,'idleTimeout')}
+      s.idlePolicy=idlePolicy
+      await voice.setIdlePolicy?.(s.guildId,idlePolicy)
+      return true
+    })
+  }
   async function getOwnerSession(userId,discordUserId,sessionId) {
     const actor=actorFor(userId,discordUserId)
     const s=await sessionFor(actor,sessionId,'read')
@@ -607,7 +619,7 @@ export function createSessionManager({ voice, audio, jam = null, maxSessions = 1
     requests.clear()
     joiningUsers.clear()
   }
-  return { connect, command, transfer, get, getOwnerSession, discover, subscribe,
+  return { connect, command, transfer, get, getOwnerSession, updateIdlePolicy, discover, subscribe,
     onEmpty: (guildId, reason = 'empty_channel') => voiceGone(guildId, reason),
     onDisconnect: (guildId, reason = 'voice_disconnected') => voiceGone(guildId, reason),
     close }

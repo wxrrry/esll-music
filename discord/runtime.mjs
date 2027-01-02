@@ -11,11 +11,11 @@ export function createDiscordRuntime({env=process.env,dataDir,getSid,ensureToken
   if(requested&&!enabled)console.warn('Discord Connect: configuration incomplete; feature disabled.')
   const rawVolume=Number(env.DISCORD_DEFAULT_VOLUME??50)
   const defaultVolume=Number.isFinite(rawVolume)?Math.min(1,Math.max(0,rawVolume/100)):0.5
-  const idleTimeout=Math.min(3600,Math.max(10,Number(env.DISCORD_IDLE_TIMEOUT)||60))
+  const idleTimeout=Math.round(Math.min(3600,Math.max(10,Number(env.DISCORD_IDLE_TIMEOUT)||60)))
   const library=enabled?createAuthorizedLibrary({manifestPath:env.DISCORD_MEDIA_MANIFEST}):null
   return createDiscordRouter({enabled,library,config:{origin,defaultVolume,idleTimeout},identity:createIdentityResolver({getSid,ensureToken,issuer}),initializeAuth:async()=>{
     const {createDiscordAuth}=await import('./auth.mjs')
-    return createDiscordAuth({dataDir,clientId:env.DISCORD_CLIENT_ID,clientSecret:env.DISCORD_CLIENT_SECRET,redirectUri:env.DISCORD_REDIRECT_URI,tokenKey:env.DISCORD_TOKEN_KEY})
+    return createDiscordAuth({dataDir,clientId:env.DISCORD_CLIENT_ID,clientSecret:env.DISCORD_CLIENT_SECRET,redirectUri:env.DISCORD_REDIRECT_URI,tokenKey:env.DISCORD_TOKEN_KEY,defaults:{defaultVolume,idleTimeout,autoLeave:true,autoCurrent:true}})
   },initialize:async auth=>{
     const [{createVoiceManager},{createAudioEngine},{createSessionManager},{createJamPolicy},{createNowPlaying}]=await Promise.all([
       import('./voice.mjs'),import('./audio.mjs'),import('./session.mjs'),import('./jam.mjs'),import('./now-playing.mjs')

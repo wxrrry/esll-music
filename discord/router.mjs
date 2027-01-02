@@ -7,7 +7,7 @@ const json = (res, data, status=200) => {
 }
 const validId = id => typeof id === 'string' && /^\d{17,20}$/.test(id)
 const mutation = new Set(['POST','DELETE'])
-const routes = new Set(['status','me','auth/start','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library'])
+const routes = new Set(['status','me','auth/start','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','settings'])
 const allowed = path => routes.has(path) || /^guilds\/\d{17,20}\/channels$/.test(path)
 
 export function createDiscordRouter({enabled=false,config={},identity,initialize,initializeAuth,library,now=Date.now}={}) {
@@ -59,7 +59,8 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
       rate(user.userId, mutation.has(method))
       const dispatch=async()=>{
       const auth=await authService()
-      if (path==='status' && method==='GET') return json(res,{enabled:true,authenticated:true,account:await auth.me(user.userId),settings:{defaultVolume:config.defaultVolume,idleTimeout:config.idleTimeout}})
+      const settingsFor=()=>auth.getSettings?.(user.userId)||{defaultVolume:config.defaultVolume,idleTimeout:config.idleTimeout,autoLeave:true,autoCurrent:true}
+      if (path==='status' && method==='GET') return json(res,{enabled:true,authenticated:true,account:await auth.me(user.userId),settings:settingsFor()})
       if (path==='me' && method==='GET') return json(res,{enabled:true,account:await auth.me(user.userId)})
       if (path==='auth/start' && method==='POST') {
         if (bearer || !user.sid) throw fail(403,'Привяжите Discord через веб-плеер')
@@ -75,6 +76,12 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
       const account = await auth.me(user.userId)
       if (!account) throw fail(409,'Сначала привяжите Discord')
       const discordUserId=account.id
+      if(path==='settings'&&method==='POST'){
+        const settings=await auth.setSettings(user.userId,await readBody(req))
+        const active=await servicesPromise?.catch(()=>null)
+        await active?.sessions.updateIdlePolicy?.(user.userId,discordUserId,settings)
+        return json(res,{settings})
+      }
       if(path==='library'&&method==='GET')return json(res,{tracks:await library?.list()||[]})
       if (path==='invite' && method==='GET') return json(res,{url:auth.invite()})
       if (path==='account' && method==='DELETE') {
@@ -131,7 +138,7 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
           if (!validId(payload.guildId)||!validId(payload.channelId)) throw fail(400,'Некорректный канал')
           const guilds=await auth.guilds(user.userId)
           if (!guilds.some(g=>g.id===payload.guildId)) throw fail(403,'Нет доступа к серверу')
-          return json(res,{session:await sessions.connect(user.userId,discordUserId,payload)})
+          return json(res,{session:await sessions.connect(user.userId,discordUserId,payload,settingsFor())})
         }
         if (path==='command') return json(res,{session:await sessions.command(user.userId,discordUserId,payload)})
         return json(res,{session:await sessions.transfer(user.userId,discordUserId,payload)})

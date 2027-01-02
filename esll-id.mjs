@@ -379,7 +379,7 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   const configured=String(process.env.DISCORD_SERVER_URL||'').trim()
   if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
   const base=discordServerOrigin(configured)
-  if(!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+  if(!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
   let token
   try{token=await ensureAccessToken()}catch(e){
    if(path==='/api/discord/status'&&e.status===401)return {data:{enabled:true,account:null,authenticated:false,linkUrl:base.origin+'/'},status:200}
