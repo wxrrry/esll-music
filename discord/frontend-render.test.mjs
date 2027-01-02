@@ -23,6 +23,8 @@ function view() {
 
 test('device chooser keeps legacy devices and disables Discord gracefully when unconfigured', () => {
   const v = view()
+  assert.match(v.eval('discordMenuHtml()'),/Проверяем доступность Discord Connect/)
+  v.eval('dc.statusChecked=true')
   const disabled = v.eval('discordMenuHtml()')
   assert.match(disabled, /Это устройство/)
   assert.match(disabled, /Сохранённое устройство/)
@@ -84,4 +86,15 @@ test('actual player HTML and mobile CSS retain labelled Discord device entry poi
   assert.ok(html.indexOf('discord-connect.js') < html.indexOf('<script src="app.js"'))
   assert.match(css, /@media[^\{]+max-width:820px/)
   assert.match(css, /#discordMobileBtn:not\(\[hidden\]\)\{[^}]*display:grid/)
+})
+
+test('configured but unreachable Discord remains discoverable with a retry action, never a false disabled state',()=>{
+  const v=view()
+  v.eval('dc.configured=true;dc.enabled=false;dc.statusUnavailable=true')
+  const html=v.eval('discordMenuHtml()')
+  assert.match(html,/Это устройство/)
+  assert.match(html,/Сохранённое устройство/)
+  assert.match(html,/Повторить подключение/)
+  assert.doesNotMatch(html,/не настроен|onclick="discordLink\(\)"/)
+  assert.match(v.eval('discordSettingsPane()'),/Повторить подключение/)
 })

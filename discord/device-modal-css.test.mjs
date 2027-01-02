@@ -26,7 +26,7 @@ test('device dialog explicit foreground overrides the real global hover cascade'
  assert.match(css,/#pop:has\(\.dcMenu\) button:not\(:disabled\):is\(:hover,:focus-visible,:active\),\s*#pop \.dcPairSession button:not\(:disabled\):is\(:hover,:focus-visible,:active\)\{\s*color:#fff/)
  assert.match(css,/#pop:has\(\.dcMenu\) :is\(\.deviceAction:not\(\.disconnect\),\.cta\):not\(:disabled\):is\(:hover,:focus-visible\),\s*#pop \.dcPairSession [^\n]+,\s*#pop \.dcConnectCta:not\(:disabled\):is\(:hover,:focus-visible\)\{\s*background:var\(--dc-cta-hover\);color:#fff;filter:none/)
  assert.match(css,/#pop:has\(\.dcMenu\) \.deviceAction\.disconnect:not\(:disabled\):is\(:hover,:focus-visible,:active\),\s*#pop \.dcPairSession [^\n]+\{\s*background:[^;]+;color:#ffe1e5;filter:none/)
- assert.match(connect,/if\(!dc.enabled&&!dc.unknown&&!s\)return '<div class="deviceSetup dcMenu">/)
+ assert.match(connect,/if\(!discordVisible\(\)\)return '<div class="deviceSetup dcMenu">/)
 })
 test('actual two Connect buttons use scoped home-style geometry, not pair submit or disconnect',()=>{
  assert.match(network,/<button class="deviceAction dcConnectCta" type="button" onclick="openDiscordConnect\(\)">['+]\+?ic\('monitor'\)\+'Discord Connect<\/button>/)

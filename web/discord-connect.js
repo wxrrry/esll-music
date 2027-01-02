@@ -1,9 +1,10 @@
 // Server-owned Discord playback. No audio URLs or Discord tokens are sent from the client.
-const dc={enabled:false,authenticated:false,linkUrl:'',account:null,settings:{},library:[],libraryChoice:null,libraryLoaded:false,libraryLoading:false,guilds:[],loaded:false,loading:false,session:null,
+const dc={enabled:false,configured:false,statusChecked:false,statusUnavailable:false,authenticated:false,linkUrl:'',account:null,settings:{},library:[],libraryChoice:null,libraryLoaded:false,libraryLoading:false,guilds:[],loaded:false,loading:false,session:null,
  transition:false,mutating:false,unknown:false,unknownUntil:0,rollbackLocal:null,signedOut:false,problem:'',checking:null,serial:Promise.resolve(),generation:0,opened:new Set(),positionClock:0,receivedAt:0,lastVolume:.7}
 const dcStatusLabels={connecting:'Подключение',buffering:'Буферизация',playing:'Воспроизведение',paused:'Пауза',reconnecting:'Переподключение',error:'Ошибка воспроизведения',idle:'Ожидание',ended:'Трек завершён',disconnected:'Отключено'}
 const dcRequestId=()=>deviceKey()
 function discordRemoteActive(){return !!dc.session||dc.transition||dc.unknown}
+function discordVisible(){return dc.enabled||dc.configured||dc.unknown||!!dc.session}
 function discordRemotePlaying(){return !!dc.session?.playing&&!dc.transition}
 function discordPosition(){const s=dc.session;return s?Math.max(0,Math.min(s.duration||86400,dc.positionClock+(s.playing&&!dc.transition?(performance.now()-dc.receivedAt)/1000:0))):0}
 function discordCanControl(){return dc.session?.jam?dc.session.jam.canControl===true:dc.session?.permissions?.canControl!==false&&dc.session?.permissions?.control!==false}
@@ -11,10 +12,10 @@ function discordRemember(active){try{if(active)localStorage[libraryKey('discordR
 function discordSeen(){try{return localStorage[libraryKey('discordRemote')]==='1'}catch{return false}}
 dc.unknown=discordSeen()
 async function discordApi(path,body,method=body===undefined?'GET':'POST'){
- const r=await fetch('/api/discord/'+path,{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(method==='GET'?6000:30000),
+ const r=await fetch('/api/discord/'+path,{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(path==='status'?15000:method==='GET'?6000:30000),
   ...(method==='GET'?{}:{headers:{'Content-Type':'application/json','X-ESLL-Discord':'1'},body:JSON.stringify(body??{})})})
  const data=await r.json().catch(()=>({}))
- if(!r.ok||data.error){const e=new Error(data.message||data.error||('Ошибка Discord ('+r.status+')'));e.status=r.status;throw e}
+ if(!r.ok||data.error){const e=new Error(data.message||data.error||('Ошибка Discord ('+r.status+')'));e.status=r.status;e.configured=data.configured===true;throw e}
  return data
 }
 const discordAmbiguous=e=>!Number.isInteger(e.status)||e.status>=500||e.status===429
@@ -112,8 +113,8 @@ function discordAudioStatus(s){
 }
 function discordPaint(){
  const s=dc.session,b=document.getElementById('discordDeviceBtn'),m=document.getElementById('discordMobileBtn')
- const label=s?'Discord · '+(s.guildName||'Сервер')+' · '+(s.channelName||'Канал'):'Устройство воспроизведения'
- for(const el of [b,m])if(el){el.hidden=!dc.enabled&&!dc.unknown&&!s;el.classList.toggle('discord-active',!!s);el.title=label;el.setAttribute('aria-label',label);el.setAttribute('aria-pressed',String(!!s))}
+ const label=s?'Discord · '+(s.guildName||'Сервер')+' · '+(s.channelName||'Канал'):dc.statusUnavailable&&discordVisible()?'Discord Connect · сервер недоступен':'Устройство воспроизведения'
+ for(const el of [b,m])if(el){el.hidden=!discordVisible();el.classList.toggle('discord-active',!!s);el.title=label;el.setAttribute('aria-label',label);el.setAttribute('aria-pressed',String(!!s))}
  const tag=document.getElementById('discordDeviceTag')
  if(tag){tag.hidden=!s;tag.textContent=s?label:''}
  if(!s){if(mute.dataset.discordMuted!==undefined){vol.value=audio.volume*100;vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');delete mute.dataset.discordMuted;mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');icons()}return}
@@ -126,15 +127,47 @@ function discordPaint(){
  if(stateNode)stateNode.textContent=dc.problem||s.error||discordAudioStatus(s)||dcStatusLabels[s.status]||(s.playing?'Воспроизведение':'Пауза')
 }
 let discordSettingsVersion=0,discordSettingsSaving=false,discordAccountVersion=0
-async function discordRefreshStatus(){
+let discordStatusFlight=null,discordStatusTick=Date.now()
+function discordRefreshStatus(){
  const settingsVersion=discordSettingsVersion,accountVersion=discordAccountVersion
- try{
-  const data=await discordApi('status')
-  if(accountVersion!==discordAccountVersion)return false
-  dc.enabled=!!data.enabled;dc.authenticated=!!data.authenticated;dc.account=data.account||null;if(settingsVersion===discordSettingsVersion&&!discordSettingsSaving)dc.settings=data.settings||{};dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:'';if(dc.authenticated)dc.signedOut=false;if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
- }catch(e){if(accountVersion===discordAccountVersion&&!dc.session&&e.status===404){dc.enabled=false;dc.account=null}return false}
- discordPaint()
- return true
+ if(discordStatusFlight?.version===accountVersion)return discordStatusFlight.promise
+ const before=discordVisible(),wasUnavailable=dc.statusUnavailable,previousAccount=dc.account?.id,wasAuthenticated=dc.authenticated
+ const flight={version:accountVersion,promise:null}
+ discordStatusTick=Date.now()
+ const current=()=>accountVersion===discordAccountVersion
+ const refreshUI=()=>{
+  discordPaint()
+  if(before!==discordVisible()||wasUnavailable!==dc.statusUnavailable||previousAccount!==dc.account?.id||wasAuthenticated!==dc.authenticated){
+   if(page==='settings')draw()
+   if(pop.open&&mode==='discordConnect'&&!pop.querySelector?.('input:focus,select:focus'))discordRenderMenu()
+  }
+ }
+ flight.promise=(async()=>{
+  try{
+   const data=await discordApi('status')
+   if(!current())return false
+   if(typeof data.enabled!=='boolean')throw Error('Неизвестный ответ Discord Connect')
+   dc.statusChecked=true;dc.statusUnavailable=false;dc.enabled=data.enabled;dc.configured=data.enabled
+   dc.authenticated=!!data.authenticated;dc.account=data.account||null
+   if(settingsVersion===discordSettingsVersion&&!discordSettingsSaving)dc.settings=data.settings||{}
+   dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:''
+   if(dc.authenticated)dc.signedOut=false
+   if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
+   refreshUI();return true
+  }catch(e){
+   if(!current())return false
+   // The old server has no Discord route. A transient failure is not proof
+   // of a disabled feature or of the end of a remote playback session.
+   if(e.status===404&&!dc.session&&!dc.unknown&&!discordSeen()){
+    dc.statusChecked=true;dc.statusUnavailable=false;dc.enabled=false;dc.configured=false;dc.account=null
+   }else{
+    dc.statusChecked=false;dc.statusUnavailable=true;dc.configured=dc.configured||dc.enabled||e.configured===true
+   }
+   refreshUI();return false
+  }
+ })().finally(()=>{if(discordStatusFlight===flight)discordStatusFlight=null})
+ discordStatusFlight=flight
+ return flight.promise
 }
 async function discordRefresh(){
  if(dc.transition||dc.mutating||dc.checking)return dc.checking
@@ -170,14 +203,15 @@ function discordInit(){
 function discordAfterLogout(){
  discordAccountVersion++;discordAuthReset()
  // Closing or logging out of an ESLL client is not a request to stop the server.
- dc.generation++;dc.signedOut=true;dc.account=null;dc.library=[];dc.libraryChoice=null;dc.libraryLoaded=false;dc.session=null;dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem='';dc.guilds=[];dc.loaded=false;dc.enabled=false;discordPaint()
+ dc.generation++;dc.signedOut=true;dc.account=null;dc.library=[];dc.libraryChoice=null;dc.libraryLoaded=false;dc.session=null;dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem='';dc.guilds=[];dc.loaded=false;dc.enabled=false;dc.configured=false;dc.statusChecked=false;dc.statusUnavailable=false;discordPaint()
 }
-let discordStatusTick=0
-setInterval(()=>{
- if(dc.signedOut||!dc.enabled&&!dc.unknown&&!discordSeen())return
- if(Date.now()-discordStatusTick>30000){discordStatusTick=Date.now();discordRefreshStatus().catch(()=>{})}
- discordRefresh().catch(()=>{})
-},1700)
+async function discordPoll(now=Date.now()){
+ if(dc.signedOut||dc.statusChecked&&!discordVisible()&&!discordSeen())return
+ const retry=dc.statusChecked?30000:12000
+ if(now-discordStatusTick>=retry)await discordRefreshStatus()
+ await discordRefresh()
+}
+setInterval(()=>{discordPoll().catch(()=>{})},1700)
 setInterval(()=>{if(dc.session)discordPaint()},300)
 window.addEventListener('focus',()=>{discordRefreshStatus().then(()=>discordRefresh()).catch(()=>{});discordAuthPoll().catch(()=>{})})
 function discordLocalCapture(){
@@ -401,7 +435,7 @@ async function discordAuthConfirm(){
   if(dcAuthFlow!==flow)return
   const account=discordAuthCandidate(raw)
   if(!account||account.id!==candidate.id)throw Error('Сервер не подтвердил выбранный аккаунт')
-  discordAccountVersion++;dc.account=account;dc.authenticated=true;dc.enabled=true;dc.loaded=false;dc.libraryLoaded=false;dcJamsLoaded=false
+  discordAccountVersion++;dc.account=account;dc.authenticated=true;dc.enabled=true;dc.configured=true;dc.statusUnavailable=false;dc.statusChecked=true;dc.loaded=false;dc.libraryLoaded=false;dcJamsLoaded=false
   discordAuthReset();discordAuthRefreshUI();notice('Discord привязан')
   if(pop.open&&mode==='discordConnect'){discordLoadGuilds();discordLoadJams();discordLoadLibrary()}
  }catch(e){
@@ -540,16 +574,27 @@ function discordGuildHtml(){
  }).join('')
  return quick+servers
 }
+function discordRecoveryHtml(){
+ return '<p class="dcError" role="status">Не удалось подключиться к Discord Connect. Повторяем подключение…</p><button class="nav" onclick="discordRetryStatus()">Повторить подключение</button>'
+}
+async function discordRetryStatus(){
+ await discordRefreshStatus();await discordRefresh();discordRenderMenu()
+ if(!dc.statusUnavailable&&dc.account){
+  if(!dc.loaded&&!dc.loading)discordLoadGuilds()
+  if(!dcJamsLoaded)discordLoadJams()
+  if(!dc.libraryLoaded&&!dc.libraryLoading)discordLoadLibrary()
+ }
+}
 function discordMenuHtml(){
  const s=dc.session
  const cannotTransfer=!!s&&s.permissions?.owner!==false&&!discordCanTransfer(s)
  const local='<button class="dcDevice" '+(dc.transition||dc.unknown||cannotTransfer?'disabled ':'')+'onclick="'+(s?'discordTransferLocal()':'pop.close()')+'">'+ic('monitor')+'<span>'+(s?.permissions?.owner===false?'Покинуть Discord Jam':'Это устройство')+'</span>'+(!s&&!dc.unknown?ic('check'):'')+'</button>'+(cannotTransfer?'<p>Серверная медиатека доступна только в Discord. Чтобы вернуться к локальному плееру, отключите бота.</p>':'')
  const trusted=typeof deviceList==='function'?deviceList():''
- if(!dc.enabled&&!dc.unknown&&!s)return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>Discord Connect не настроен на сервере.</p></div>'
+ if(!discordVisible())return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>'+(dc.statusChecked?'Discord Connect не настроен на сервере.':'Проверяем доступность Discord Connect…')+'</p></div>'
  const heading=s?'<section class="dcSession"><b>'+esc(s.guildName||'Discord')+' · '+esc(s.channelName||'Канал')+'</b><small id="discordSessionStatus" role="status">'+esc(dc.problem||s.error||discordAudioStatus(s)||dcStatusLabels[s.status]||'Подключено')+'</small>'+
   ((s.memberCount??s.listenerCount)!==undefined?'<small>Слушателей: '+Math.max(0,Number(s.memberCount??s.listenerCount)||0)+'</small>':'')+(s.djName?'<small>DJ: '+esc(s.djName)+'</small>':'')+
   (s.permissions?.owner===false?'':'<button class="deviceAction disconnect" onclick="discordCommand(&quot;disconnect&quot;)">Отключить бота</button>')+'</section>':''
- const content=!dc.account?'<p>Привяжите Discord через ESLL ID, чтобы выбрать голосовой канал.</p>'+discordAuthHtml():discordLibraryHtml()+discordGuildHtml()+
+ const content=dc.statusUnavailable?discordRecoveryHtml():!dc.account?'<p>Привяжите Discord через ESLL ID, чтобы выбрать голосовой канал.</p>'+discordAuthHtml():discordLibraryHtml()+discordGuildHtml()+
  '<button class="nav dcInvite" onclick="discordInvite()">'+ic('plus')+'Добавить бота на сервер</button><button class="nav" onclick="discordLoadGuilds()">'+ic('refresh-cw')+'Обновить серверы</button>'
  return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">Другие устройства · ESLL Connect</button><h3>Discord</h3>'+heading+(dc.account?discordJamHtml()+discordNowHtml():'')+
   (dc.transition?'<p role="status">Подключение…</p>':'')+(dc.problem?'<p class="dcError" role="alert">'+esc(dc.problem)+'</p>':'')+content+'</div>'
@@ -558,7 +603,7 @@ function discordRenderMenu(){if(pop.open&&mode==='discordConnect')modal('Где 
 async function openDiscordConnect(){
  modal('Где воспроизводить?',discordMenuHtml(),'discordConnect')
  await discordRefreshStatus();await discordRefresh();discordRenderMenu()
- if(dc.account&&!dc.loaded&&!dc.loading)discordLoadGuilds();if(dc.account&&!dcJamsLoaded)discordLoadJams();if(dc.account&&!dc.libraryLoaded&&!dc.libraryLoading)discordLoadLibrary()
+ if(!dc.statusUnavailable&&dc.account&&!dc.loaded&&!dc.loading)discordLoadGuilds();if(!dc.statusUnavailable&&dc.account&&!dcJamsLoaded)discordLoadJams();if(!dc.statusUnavailable&&dc.account&&!dc.libraryLoaded&&!dc.libraryLoading)discordLoadLibrary()
 }
 function discordSettingsForm(){
  if(!dc.account)return ''
@@ -600,7 +645,8 @@ async function discordSaveSettings(form){
  finally{discordSettingsSaving=false;if(button)button.disabled=false;const visible=document.querySelector?.('.dcPrefs button[type=submit]');if(visible)visible.disabled=false}
 }
 function discordSettingsPane(){
- if(!dc.enabled)return '<p>Discord Connect не настроен на сервере ESLL Music.</p>'
+ if(dc.statusUnavailable&&discordVisible())return '<section class="discord dcSettings"><h3>Discord Connect</h3>'+discordRecoveryHtml()+'</section>'
+ if(!dc.enabled)return dc.statusChecked?'<p>Discord Connect не настроен на сервере ESLL Music.</p>':'<p>Проверяем доступность Discord Connect…</p>'
  const a=dc.account
  return '<section class="discord dcSettings"><h3>Discord Connect</h3><p>Воспроизведение в голосовых каналах, управляемое через ESLL Music.</p>'+
  (a?'<div class="dcAccount">'+(typeof a.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(a.avatarUrl)?'<img alt="" width="36" height="36" style="border-radius:50%" src="'+esc(a.avatarUrl)+'">':'')+'<b>'+esc(a.globalName||a.username||a.name||a.id||'Discord')+'</b><button onclick="discordUnlink()">Отвязать</button></div>':discordAuthHtml())+

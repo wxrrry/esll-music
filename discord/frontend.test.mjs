@@ -446,3 +446,80 @@ test('detached callback failure stops poll, clears reopen URL, shows safe reason
  assert.equal(h.calls.filter(c=>c.url.includes('/auth/start')).length,2)
  h.run('discordAuthReset()')
 })
+
+test('configured cold-start status failure shows recovery, retries without a focus event, redraws settings',async()=>{
+ const h=harness((call,n)=>{
+  assert.equal(call.url,'/api/discord/status')
+  return n===1?{status:502,body:{error:'safe outage',configured:true}}:{body:{enabled:true,authenticated:false,account:null}}
+ })
+ const btn={hidden:true,classList:{toggle(){}},setAttribute(){}}
+ h.ctx.document.getElementById=id=>id==='discordDeviceBtn'?btn:null
+ let draws=0;h.ctx.draw=()=>draws++
+ h.run("dc.enabled=false;dc.account=null;page='settings'")
+ assert.equal(await h.run('discordRefreshStatus()'),false)
+ assert.equal(h.run('dc.enabled'),false)
+ assert.equal(h.run('dc.statusChecked'),false)
+ assert.equal(h.run('dc.configured'),true)
+ assert.equal(btn.hidden,false)
+ assert.match(h.run('discordSettingsPane()'),/Повторить подключение/)
+ const lastDraws=draws
+ await h.run('discordPoll(discordStatusTick+12000)')
+ assert.equal(h.calls.length,2)
+ assert.equal(h.run('dc.enabled'),true)
+ assert.equal(h.run('dc.statusUnavailable'),false)
+ assert.ok(draws>lastDraws)
+ assert.equal(btn.hidden,false)
+})
+
+test('unknown initial timeout retries, but does not show Discord unless proven configured',async()=>{
+ const h=harness((call,n)=>{
+  if(n===1)throw Error('synthetic timeout')
+  return {body:{enabled:true,authenticated:false,account:null}}
+ })
+ h.run('dc.enabled=false;dc.account=null')
+ assert.equal(await h.run('discordRefreshStatus()'),false)
+ assert.equal(h.run('discordVisible()'),false)
+ await h.run('discordPoll(discordStatusTick+11999)')
+ assert.equal(h.calls.length,1)
+ await h.run('discordPoll(discordStatusTick+12000)')
+ assert.equal(h.calls.length,2)
+ assert.equal(h.run('discordVisible()'),true)
+})
+
+test('true disabled and legacy 404 statuses hide feature and do not keep polling',async()=>{
+ for(const failure of [{body:{enabled:false,account:null}},{status:404,body:{error:'not found'}}]){
+  const h=harness(()=>failure)
+  h.run('dc.enabled=false;dc.account=null')
+  await h.run('discordRefreshStatus()')
+  assert.equal(h.run('discordVisible()'),false)
+  assert.equal(h.run('dc.statusChecked'),true)
+  await h.run('discordPoll(discordStatusTick+90000)')
+  assert.equal(h.calls.length,1)
+ }
+})
+
+test('transient status failure cannot discard the linked account or remote playback ownership',async()=>{
+ const h=harness(()=>({status:500,body:{error:'temporary'}}))
+ h.ctx.initial=snapshot(h.tracks)
+ h.run('discordApply(initial)')
+ assert.equal(await h.run('discordRefreshStatus()'),false)
+ assert.equal(h.run('dc.account.id'),'12345678901234567')
+ assert.equal(h.run('dc.session.sessionId'),'session-a')
+ assert.equal(h.run('discordRemoteActive()'),true)
+ assert.equal(h.storage.discordRemote,'1')
+})
+
+test('logout while status is pending cannot resurrect the previous account or configured feature',async()=>{
+ let finish
+ const pending=new Promise(resolve=>{finish=resolve})
+ const h=harness(()=>pending)
+ const result=h.run('discordRefreshStatus()')
+ h.run('discordAfterLogout()')
+ finish({body:{enabled:true,authenticated:true,account:{id:'12345678901234567'}}})
+ assert.equal(await result,false)
+ assert.equal(h.run('dc.account'),null)
+ assert.equal(h.run('dc.signedOut'),true)
+ assert.equal(h.run('discordVisible()'),false)
+ await h.run('discordPoll(discordStatusTick+12000)')
+ assert.equal(h.calls.length,1)
+})

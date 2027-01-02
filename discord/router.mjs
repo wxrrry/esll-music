@@ -189,7 +189,10 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
       const audioStatus={SOURCE_UNAVAILABLE:422,INVALID_POSITION:400,AUDIO_BUSY:429,AUDIO_FAILED:503,AUDIO_CANCELLED:409,INVALID_VOLUME:400}[e?.code]
       const status=audioStatus||(Number.isInteger(e?.status)&&e.status>=400&&e.status<=599?e.status:500)
       // Never echo library/internal errors that might contain tokens or local paths.
-      return json(res,{error:status>=500?'Не удалось выполнить операцию Discord':String(e.message).slice(0,240)},status)
+      return json(res,{
+        error:e?.code==='ESLL_ID_UNAVAILABLE'?'Нет связи с ESLL ID':status>=500?'Не удалось выполнить операцию Discord':String(e.message).slice(0,240),
+        ...(enabled&&path==='status'&&method==='GET'?{configured:true}:{}),
+      },status)
     }
   }
   return {handle,async close(){if(servicesPromise){const s=await servicesPromise.catch(()=>null);if(s){await s.sessions.close();await s.nowPlaying?.close();await s.voice.close();if(!initializeAuth)s.auth.close()}}if(authPromise)(await authPromise.catch(()=>null))?.close()}}
@@ -206,6 +209,7 @@ async function readBody(req) {
   if (!value||typeof value!=='object'||Array.isArray(value))throw fail(400,'Некорректный запрос')
   return value
 }
+const identityUnavailable=()=>Object.assign(fail(502,'Нет связи с ESLL ID'),{code:'ESLL_ID_UNAVAILABLE'})
 export function createIdentityResolver({getSid,ensureToken,issuer,fetchImpl=fetch,now=Date.now}) {
   const cache=new Map(),pending=new Map()
   return async req=>{
@@ -215,7 +219,7 @@ export function createIdentityResolver({getSid,ensureToken,issuer,fetchImpl=fetc
     const sid=bearer?'':getSid(req)
     if(!bearer&&!sid)return null
     let token
-    try{token=bearer?auth.slice(7):await ensureToken(sid)}catch(e){if(e.status===401)return null;throw e}
+    try{token=bearer?auth.slice(7):await ensureToken(sid)}catch(e){if(e.status===401)return null;throw identityUnavailable()}
     if(!token||token.length>8192)return null
     const key=createHash('sha256').update(token).digest('hex')
     const old=cache.get(key)
@@ -224,11 +228,14 @@ export function createIdentityResolver({getSid,ensureToken,issuer,fetchImpl=fetc
     if(!lookup){
       if(pending.size>=32)throw fail(429,'Слишком много запросов авторизации')
       lookup=(async()=>{
-        const r=await fetchImpl(issuer+'/oauth/userinfo',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)})
-        if(r.status===401||r.status===403)return null
-        if(!r.ok)throw fail(502,'Нет связи с ESLL ID')
-        const info=await r.json()
-        if(typeof info.sub!=='string'||!info.sub||info.sub.length>200)return null
+        let r,info
+        try{
+          r=await fetchImpl(issuer+'/oauth/userinfo',{headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(8000)})
+          if(r.status===401||r.status===403)return null
+          if(!r.ok)throw identityUnavailable()
+          info=await r.json()
+        }catch{throw identityUnavailable()}
+        if(typeof info?.sub!=='string'||!info.sub||info.sub.length>200)return null
         if(cache.size>=1024)cache.delete(cache.keys().next().value)
         cache.set(key,{userId:info.sub,until:now()+15000})
         return info.sub

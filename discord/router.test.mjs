@@ -394,7 +394,7 @@ test('failed or rejected validation clears pending lookup and does not fabricate
     },
   })
   const req={headers:{authorization:'Bearer fake-token'}}
-  await assert.rejects(()=>resolver(req),/fixture transient outage/)
+  await assert.rejects(()=>resolver(req),{status:502,code:'ESLL_ID_UNAVAILABLE',message:'Нет связи с ESLL ID'})
   assert.equal(await resolver(req),null)
   assert.equal(await resolver(req),null)
   assert.deepEqual(await resolver(req),{userId:USER,sid:''})
@@ -483,4 +483,43 @@ test('detached callback page reports only fixed failure details, never raw provi
   h.service.auth.callback=async()=>({status:'failed',reason:'declined',secret:'must-not-expose'})
   const declined=await request(h,'callback?state=synthetic-state&error=access_denied',{headers:{}})
   assert.equal(declined.status,400);assert.doesNotMatch(declined.data,/must-not-expose|access_denied/)
+})
+
+test('configured status maps issuer network and invalid JSON to a safe 502, then recovers',async()=>{
+  let attempts=0
+  const identity=createIdentityResolver({
+    issuer:'https://id.example',getSid:()=>null,ensureToken:async()=>null,
+    fetchImpl:async()=>{
+      attempts++
+      if(attempts===1)throw Error('private upstream token')
+      if(attempts===2)return new Response('private malformed issuer data',{status:200})
+      return Response.json({sub:USER})
+    },
+  })
+  const h=harness({identity,separateAuth:true})
+  const headers={authorization:'Bearer synthetic-token'}
+  for(let i=0;i<2;i++){
+    const result=await request(h,'status',{headers})
+    assert.equal(result.status,502)
+    assert.deepEqual(result.data,{error:'Нет связи с ESLL ID',configured:true})
+    assert.equal(h.authInitialized,0)
+  }
+  const recovered=await request(h,'status',{headers})
+  assert.equal(recovered.status,200)
+  assert.equal(recovered.data.enabled,true)
+  assert.deepEqual(recovered.data.account,ACCOUNT)
+})
+
+test('cookie refresh outages use safe identity errors, never return credential material',async()=>{
+  const identity=createIdentityResolver({
+    issuer:'https://id.example',getSid:()=>SID,
+    ensureToken:async()=>{throw Error('private refresh-token')},
+    fetchImpl:async()=>{throw Error('must not fetch')},
+  })
+  const h=harness({identity,separateAuth:true})
+  const result=await request(h,'status')
+  assert.equal(result.status,502)
+  assert.deepEqual(result.data,{error:'Нет связи с ESLL ID',configured:true})
+  const disabled=harness({enabled:false,identity,separateAuth:true})
+  assert.deepEqual((await request(disabled,'status')).data,{enabled:false,account:null})
 })

@@ -520,7 +520,7 @@ function pref(key,title,description,invert=false){
 }
 function settingRow(title,desc,action){return '<div class="setting"><div><b>'+title+'</b><small>'+desc+'</small></div>'+action+'</div>'}
 function renderSettings(){
- const tabs=[['look','palette','Оформление'],['play','audio-lines','Воспроизведение'],...(typeof dc!=='undefined'&&dc.enabled?[['discord','monitor','Discord']]:[]),['player','play','Плеер'],['text','mic-2','Тексты песен'],['privacy','database','Медиатека'],['keys','keyboard','Клавиши']]
+ const tabs=[['look','palette','Оформление'],['play','audio-lines','Воспроизведение'],...(typeof discordVisible==='function'&&discordVisible()?[['discord','monitor','Discord']]:[]),['player','play','Плеер'],['text','mic-2','Тексты песен'],['privacy','database','Медиатека'],['keys','keyboard','Клавиши']]
  const me=accountData?.profile
  const ytActive=!!document.getElementById('videoDock')&&id>=0&&tracks[id]
  const ytVer=ytActive?(resolved(id)||tracks[id]):null
