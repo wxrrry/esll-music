@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, readdir, lstat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, readdir, lstat, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -20,7 +20,8 @@ async function reapAbandoned() {
 // Each session owns its files; no browser-provided path or URL is ever used.
 export async function createPreloader({ audio, onChange = () => {}, maxBytes = 256 * 1024 * 1024, ttlMs = 60 * 60 * 1000 } = {}) {
   await reapAbandoned()
-  const root = await mkdtemp(join(tmpdir(), `esll-discord-cache-${process.pid}-`))
+  // Canonicalize Windows junctions and short-name aliases before deriving paths.
+  const root = await realpath(await mkdtemp(join(tmpdir(), `esll-discord-cache-${process.pid}-`)))
   const entries = new Map(), retired = new Set()
   let closed = false, chain = Promise.resolve(), currentId = null, lastNotice = 0
   const publish = () => { if (!closed) { try { onChange() } catch {} } }
