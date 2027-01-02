@@ -491,7 +491,7 @@ function discordMenuHtml(){
  const cannotTransfer=!!s&&s.permissions?.owner!==false&&!discordCanTransfer(s)
  const local='<button class="dcDevice" '+(dc.transition||dc.unknown||cannotTransfer?'disabled ':'')+'onclick="'+(s?'discordTransferLocal()':'pop.close()')+'">'+ic('monitor')+'<span>'+(s?.permissions?.owner===false?'Покинуть Discord Jam':'Это устройство')+'</span>'+(!s&&!dc.unknown?ic('check'):'')+'</button>'+(cannotTransfer?'<p>Серверная медиатека доступна только в Discord. Чтобы вернуться к локальному плееру, отключите бота.</p>':'')
  const trusted=typeof deviceList==='function'?deviceList():''
- if(!dc.enabled&&!dc.unknown&&!s)return '<div class="deviceSetup">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>Discord Connect не настроен на сервере.</p></div>'
+ if(!dc.enabled&&!dc.unknown&&!s)return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>Discord Connect не настроен на сервере.</p></div>'
  const heading=s?'<section class="dcSession"><b>'+esc(s.guildName||'Discord')+' · '+esc(s.channelName||'Канал')+'</b><small id="discordSessionStatus" role="status">'+esc(dc.problem||s.error||dcStatusLabels[s.status]||'Подключено')+'</small>'+
   ((s.memberCount??s.listenerCount)!==undefined?'<small>Слушателей: '+Math.max(0,Number(s.memberCount??s.listenerCount)||0)+'</small>':'')+(s.djName?'<small>DJ: '+esc(s.djName)+'</small>':'')+
   (s.permissions?.owner===false?'':'<button class="deviceAction disconnect" onclick="discordCommand(&quot;disconnect&quot;)">Отключить бота</button>')+'</section>':''
