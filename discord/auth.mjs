@@ -15,6 +15,32 @@ const INVITE_PERMISSIONS = String((1n << 10n) | (1n << 11n) | (1n << 14n) | (1n 
 const error = (status, message) => Object.assign(new Error(message), { status })
 const stateDigest = value => createHash('sha256').update(value).digest('hex')
 
+const DEFAULT_SETTINGS = Object.freeze({ defaultVolume: 0.5, idleTimeout: 60, autoLeave: true, autoCurrent: true })
+const VALID_SETTING = Object.freeze({
+  defaultVolume: value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1,
+  idleTimeout: value => Number.isInteger(value) && value >= 10 && value <= 3600,
+  autoLeave: value => typeof value === 'boolean',
+  autoCurrent: value => typeof value === 'boolean',
+})
+
+function validatedSettingsPatch(patch) {
+  if (!patch || typeof patch !== 'object' ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(patch))) {
+    throw error(400, 'Некорректные настройки Discord')
+  }
+  const clean = {}
+  for (const name of Reflect.ownKeys(patch)) {
+    if (!Object.hasOwn(VALID_SETTING, name)) throw error(400, 'Неизвестная настройка Discord')
+    const entry = Object.getOwnPropertyDescriptor(patch, name)
+    if (!entry || !Object.hasOwn(entry, 'value') || !VALID_SETTING[name](entry.value)) {
+      throw error(400, 'Некорректное значение настройки Discord: ' + name)
+    }
+    clean[name] = entry.value
+  }
+  return clean
+}
+
+
 function requireString(value, name, maxLength = 256) {
   if (typeof value !== 'string' || !value || value.length > maxLength) throw error(400, `Invalid ${name}`)
   return value
@@ -87,8 +113,9 @@ function publicGuild(guild) {
  */
 export function createDiscordAuth({
   dataDir, clientId, clientSecret, redirectUri, tokenKey,
-  fetchImpl = globalThis.fetch, now = Date.now,
+  fetchImpl = globalThis.fetch, now = Date.now, defaults = {},
 }) {
+  const settingsDefaults = Object.freeze({ ...DEFAULT_SETTINGS, ...validatedSettingsPatch(defaults) })
   if (!ID_RE.test(clientId || '') || typeof clientSecret !== 'string' || !clientSecret) {
     throw new Error('Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET')
   }
@@ -123,6 +150,23 @@ export function createDiscordAuth({
     );
     CREATE INDEX IF NOT EXISTS discord_flow_expiration ON discord_oauth_flows(expires_at);
     CREATE INDEX IF NOT EXISTS discord_flow_owner ON discord_oauth_flows(user_id, sid);
+    CREATE TABLE IF NOT EXISTS discord_preferences (
+      user_id TEXT PRIMARY KEY,
+      default_volume REAL CHECK (default_volume BETWEEN 0.0 AND 1.0),
+      idle_timeout INTEGER CHECK (typeof(idle_timeout) = 'integer' AND idle_timeout BETWEEN 10 AND 3600 OR idle_timeout IS NULL),
+      auto_leave INTEGER CHECK (auto_leave IN (0, 1)),
+      auto_current INTEGER CHECK (auto_current IN (0, 1))
+    );
+  `)
+  const selectSettings = db.prepare('SELECT default_volume, idle_timeout, auto_leave, auto_current FROM discord_preferences WHERE user_id = ?')
+  const upsertSettings = db.prepare(`
+    INSERT INTO discord_preferences (user_id, default_volume, idle_timeout, auto_leave, auto_current)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      default_volume = COALESCE(excluded.default_volume, discord_preferences.default_volume),
+      idle_timeout = COALESCE(excluded.idle_timeout, discord_preferences.idle_timeout),
+      auto_leave = COALESCE(excluded.auto_leave, discord_preferences.auto_leave),
+      auto_current = COALESCE(excluded.auto_current, discord_preferences.auto_current)
   `)
   const getLink = db.prepare('SELECT * FROM discord_links WHERE user_id = ?')
   const byDiscordId = db.prepare('SELECT user_id FROM discord_links WHERE discord_id = ?')
@@ -318,6 +362,29 @@ export function createDiscordAuth({
     })
   }
 
+  // Preferences belong to the authenticated ESLL user, not to an arbitrary
+  // Discord account or browser. Unset values track the operator's defaults.
+  function getSettings(userId) {
+    const row = selectSettings.get(requireString(userId, 'userId'))
+    return {
+      defaultVolume: row?.default_volume ?? settingsDefaults.defaultVolume,
+      idleTimeout: row?.idle_timeout ?? settingsDefaults.idleTimeout,
+      autoLeave: row?.auto_leave == null ? settingsDefaults.autoLeave : row.auto_leave === 1,
+      autoCurrent: row?.auto_current == null ? settingsDefaults.autoCurrent : row.auto_current === 1,
+    }
+  }
+
+  function setSettings(userId, patch) {
+    requireString(userId, 'userId')
+    const clean = validatedSettingsPatch(patch)
+    if (Object.keys(clean).length) {
+      upsertSettings.run(userId, clean.defaultVolume ?? null, clean.idleTimeout ?? null,
+        clean.autoLeave === undefined ? null : Number(clean.autoLeave),
+        clean.autoCurrent === undefined ? null : Number(clean.autoCurrent))
+    }
+    return getSettings(userId)
+  }
+
   // Internal only: map authenticated Discord interaction actors to their ESLL account.
   function ownerForDiscordId(discordId) {
     if (typeof discordId !== 'string' || !ID_RE.test(discordId)) return null
@@ -330,5 +397,5 @@ export function createDiscordAuth({
     })
   }
 
-  return { start, callback, me, guilds, unlink, invite, ownerForDiscordId, close: () => db.close() }
+  return { start, callback, me, guilds, unlink, invite, ownerForDiscordId, getSettings, setSettings, close: () => db.close() }
 }

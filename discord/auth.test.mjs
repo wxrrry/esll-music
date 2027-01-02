@@ -27,7 +27,7 @@ function setup(t, opts = {}) {
   let current = null
   let config = {
     dataDir: dir, clientId: CLIENT_ID, clientSecret: 'fake-client-secret',
-    redirectUri: REDIRECT, tokenKey: KEY, now: () => time,
+    redirectUri: REDIRECT, tokenKey: KEY, now: () => time, defaults: opts.defaults,
     fetchImpl: async (url, init) => {
       calls.push({url, init})
       if (opts.fetchImpl) {
@@ -41,9 +41,9 @@ function setup(t, opts = {}) {
       throw new Error('Unexpected mocked route')
     }
   }
-  const restart = key => {
+  const restart = (key, defaults=config.defaults) => {
     current?.close()
-    current = createDiscordAuth({...config, tokenKey: key ?? KEY})
+    current = createDiscordAuth({...config, tokenKey: key ?? KEY,defaults})
     return current
   }
   current = createDiscordAuth(config)
@@ -195,4 +195,73 @@ test('bot invite permissions omit Administrator', t => {
 test('invalid key and unsafe redirect fail before creating storage', () => {
   assert.throws(()=>createDiscordAuth({clientId:CLIENT_ID, clientSecret:'dummy',redirectUri:REDIRECT,tokenKey:'insecure'}),/DISCORD_TOKEN_KEY/)
   assert.throws(()=>createDiscordAuth({clientId:CLIENT_ID, clientSecret:'dummy',redirectUri:'http://evil.example/api/discord/callback',tokenKey:KEY}),/DISCORD_REDIRECT_URI/)
+})
+
+
+test('Discord preferences use validated configured defaults and return independent copies', t=>{
+  const a=setup(t,{defaults:{defaultVolume:.4,idleTimeout:120,autoCurrent:false}})
+  const expected={defaultVolume:.4,idleTimeout:120,autoLeave:true,autoCurrent:false}
+  assert.deepEqual(a.auth.getSettings(USER),expected)
+  const copy=a.auth.getSettings(USER)
+  copy.defaultVolume=1
+  assert.deepEqual(a.auth.getSettings(USER),expected)
+  assert.deepEqual(a.auth.getSettings('other'),expected)
+  assert.deepEqual(a.auth.setSettings(USER,{}),expected)
+  assert.equal(a.calls.length,0)
+})
+
+test('partial per-user preferences persist across auth restarts; unset values inherit new defaults', t=>{
+  const a=setup(t)
+  assert.deepEqual(a.auth.getSettings(USER),{defaultVolume:.5,idleTimeout:60,autoLeave:true,autoCurrent:true})
+  assert.deepEqual(a.auth.setSettings(USER,{defaultVolume:0,idleTimeout:10,autoLeave:false}),{defaultVolume:0,idleTimeout:10,autoLeave:false,autoCurrent:true})
+  assert.deepEqual(a.auth.setSettings('other',{defaultVolume:1,idleTimeout:3600,autoCurrent:false}),{defaultVolume:1,idleTimeout:3600,autoLeave:true,autoCurrent:false})
+  a.restart(undefined,{defaultVolume:.7,idleTimeout:80,autoLeave:false,autoCurrent:false})
+  assert.deepEqual(a.auth.getSettings(USER),{defaultVolume:0,idleTimeout:10,autoLeave:false,autoCurrent:false})
+  assert.deepEqual(a.auth.getSettings('other'),{defaultVolume:1,idleTimeout:3600,autoLeave:false,autoCurrent:false})
+  assert.deepEqual(a.auth.setSettings(USER,{autoLeave:true}),{defaultVolume:0,idleTimeout:10,autoLeave:true,autoCurrent:false})
+  assert.deepEqual(a.auth.getSettings('new'),{defaultVolume:.7,idleTimeout:80,autoLeave:false,autoCurrent:false})
+  const db=new DatabaseSync(join(a.dir,'discord-auth.sqlite'))
+  const row=db.prepare('SELECT * FROM discord_preferences WHERE user_id=?').get(USER)
+  assert.deepEqual(Object.keys(row).sort(),['auto_current','auto_leave','default_volume','idle_timeout','user_id'])
+  assert.equal(row.auto_current,null)
+  db.close()
+})
+
+test('preferences reject unknown fields, wrong types and out-of-range values atomically', t=>{
+  const a=setup(t)
+  const expected=a.auth.setSettings(USER,{defaultVolume:.3,autoLeave:false})
+  for(const invalid of [
+    null,[],new Date(),{defaultVolume:'0.3'},{defaultVolume:-1},{defaultVolume:1.01},
+    {defaultVolume:NaN},{defaultVolume:Infinity},{defaultVolume:null},{idleTimeout:9},
+    {idleTimeout:3601},{idleTimeout:60.5},{idleTimeout:'60'},{idleTimeout:null},
+    {autoLeave:'true'},{autoCurrent:1},{autoCurrent:null},{defaultVolume:.7,autoLeave:1},
+    {userId:'other'},{accessToken:'fixture-secret'},{path:'/private'},
+    JSON.parse('{"__proto__":{"autoLeave":false}}'),{constructor:true},
+  ])assert.throws(()=>a.auth.setSettings(USER,invalid),{status:400})
+  const getter={get defaultVolume(){throw Error('must not evaluate getters')}}
+  assert.throws(()=>a.auth.setSettings(USER,getter),{status:400})
+  assert.throws(()=>a.auth.getSettings(''),{status:400})
+  assert.throws(()=>a.auth.setSettings(null,{autoLeave:true}),{status:400})
+  assert.deepEqual(a.auth.getSettings(USER),expected)
+  assert.deepEqual(a.auth.getSettings('other'),{defaultVolume:.5,idleTimeout:60,autoLeave:true,autoCurrent:true})
+  assert.equal(a.calls.length,0)
+})
+
+test('preferences survive explicit unlink and do not contain or expose OAuth credentials',async t=>{
+  const a=setup(t)
+  const expected=a.auth.setSettings(USER,{autoCurrent:false,idleTimeout:25})
+  await finish(a.auth,authStart(a.auth))
+  assert.equal(a.auth.me(USER).id,DISCORD_ID)
+  assert.deepEqual(await a.auth.unlink(USER),{ok:true,revoked:true})
+  assert.equal(a.auth.me(USER),null)
+  assert.deepEqual(a.auth.getSettings(USER),expected)
+  assert.ok(!JSON.stringify(expected).includes(TOKEN))
+  await finish(a.auth,authStart(a.auth))
+  assert.deepEqual(a.auth.getSettings(USER),expected)
+})
+
+test('invalid configured preference defaults fail before data storage creation',()=>{
+  const opts={clientId:CLIENT_ID,clientSecret:'fixture-client-secret',redirectUri:REDIRECT,tokenKey:KEY}
+  assert.throws(()=>createDiscordAuth({...opts,defaults:{idleTimeout:5}}),{status:400})
+  assert.throws(()=>createDiscordAuth({...opts,defaults:{defaultVolume:.8,unexpected:true}}),{status:400})
 })
