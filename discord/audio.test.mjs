@@ -30,7 +30,6 @@ async function fixture(t) {
   await writeFile(join(mediaRoot, 'tone.wav'), wave())
   await writeFile(join(base, 'outside.wav'), wave())
   await writeFile(join(mediaRoot, 'playlist.m3u'), '#EXTM3U\nhttps://invalid.example/non-audio')
-  await symlink(join(base, 'outside.wav'), join(mediaRoot, 'escape.wav'))
   await writeFile(manifestPath, JSON.stringify({ tracks: {
     'owned:tone': { file: 'tone.wav' }, escape: { file: '../outside.wav' }, absolute: { file: join(base, 'outside.wav') },
     symlink: { file: 'escape.wav' }, playlist: { file: 'playlist.m3u' }, missing: { file: 'absent.wav' },
@@ -66,9 +65,26 @@ test('deny all unconfigured and unapproved sources without attempting network ac
   const engine = createAudioEngine(config)
   const noConfig = createAudioEngine()
   await assert.rejects(noConfig.prepare({ key: 'owned:tone' }), { code: 'SOURCE_UNAVAILABLE' })
-  for (const key of ['unapproved', 'escape', 'absolute', 'symlink', 'playlist', 'missing', 'url', 'constructor', '__proto__']) {
+  for (const key of ['unapproved', 'escape', 'absolute', 'playlist', 'missing', 'url', 'constructor', '__proto__']) {
     await assert.rejects(engine.prepare({ key, url: 'https://invalid.example/ignored' }), { code: 'SOURCE_UNAVAILABLE' }, key)
   }
+})
+
+test('reject a permitted media key resolving through a symlink outside the media root', async t => {
+  const config = await fixture(t)
+  // File symlinks require Developer Mode or an elevated account on some Windows
+  // installations. Only this diagnostic depends on that capability.
+  try { await symlink(join(config.base, 'outside.wav'), join(config.mediaRoot, 'escape.wav'), 'file') }
+  catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) throw error
+    t.skip(`File symlink creation unavailable in this environment (${error.code})`)
+    return
+  }
+  // Check that the link really resolves outside first, rather than passing due
+  // to a missing target. The engine must reject the otherwise valid WAV file.
+  assert.equal(await realpath(join(config.mediaRoot, 'escape.wav')), await realpath(join(config.base, 'outside.wav')))
+  const engine = createAudioEngine(config)
+  await assert.rejects(engine.prepare({ key: 'symlink' }), { code: 'SOURCE_UNAVAILABLE' })
 })
 
 test('probe synthetic media, reject invalid positions, ignore client paths and duration', async t => {
