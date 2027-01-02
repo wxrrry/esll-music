@@ -28,6 +28,16 @@ export function createVoiceManager({
     throw issue(400, 'invalid_config', 'DISCORD_MAX_SESSIONS должен быть от 1 до 100')
   if (!Number.isFinite(idleTimeout) || idleTimeout < 0 || idleTimeout > 3600)
     throw issue(400, 'invalid_config', 'DISCORD_IDLE_TIMEOUT должен быть от 0 до 3600')
+  // Constructor defaults retain the short idle values accepted by existing
+  // gateway fixtures. Explicit session preferences are bounded to 10–3600 s.
+  const defaultIdlePolicy = { autoLeave: idleTimeout > 0, idleTimeout }
+  function normalizeIdlePolicy(policy) {
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
+      typeof policy.autoLeave !== 'boolean' || !Number.isInteger(policy.idleTimeout) ||
+      policy.idleTimeout < 10 || policy.idleTimeout > 3600)
+      throw issue(400, 'invalid_idle_policy', 'Некорректная настройка выхода из пустого канала')
+    return { autoLeave: policy.autoLeave, idleTimeout: policy.idleTimeout }
+  }
   let client = injectedClient
   let voice = injectedVoice
   let starting
@@ -157,18 +167,47 @@ export function createVoiceManager({
   }
 
   function refreshIdle(state) {
-    clearIdle(state)
-    if (!idleTimeout || !state.active || state.moving) return
+    if (!state.idlePolicy.autoLeave || !state.idlePolicy.idleTimeout || !state.active || state.moving) {
+      clearIdle(state)
+      return
+    }
     const guild = client.guilds.cache.get(state.guildId)
     const channel = guild?.channels.cache.get(state.channelId)
-    if (!channel || humanCount(channel) > 0) return
-    state.idleTimer = setTimeout(() => {
-      if (!state.active || state.moving || connections.get(state.guildId) !== state) return
+    if (!channel || humanCount(channel) > 0) {
+      clearIdle(state)
+      return
+    }
+    // Count continuous emptiness; repeated bot-only voice state updates cannot
+    // postpone an otherwise valid idle timeout indefinitely.
+    if (state.idleTimer) return
+    const timer = setTimeout(() => {
+      if (state.idleTimer !== timer) return
+      state.idleTimer = null
+      if (!state.idlePolicy.autoLeave || !state.active || state.moving || connections.get(state.guildId) !== state) return
       const fresh = client.guilds.cache.get(state.guildId)?.channels.cache.get(state.channelId)
       if (fresh && humanCount(fresh) === 0)
         teardown(state, { callback: onEmpty, reason: 'empty_channel' })
-    }, idleTimeout * 1000)
-    state.idleTimer.unref?.()
+    }, state.idlePolicy.idleTimeout * 1000)
+    state.idleTimer = timer
+    timer.unref?.()
+  }
+
+  function applyIdlePolicy(state, policy) {
+    if (state.idlePolicy.autoLeave !== policy.autoLeave || state.idlePolicy.idleTimeout !== policy.idleTimeout) {
+      clearIdle(state)
+      state.idlePolicy = policy
+    }
+    refreshIdle(state)
+  }
+
+  // Internal trusted caller only: the session coordinator checks ownership.
+  function setIdlePolicy(guildId, policy) {
+    if (!validateId(guildId)) throw invalid()
+    const normalized = normalizeIdlePolicy(policy)
+    const state = connections.get(guildId)
+    if (!state?.active || closed) return false
+    applyIdlePolicy(state, normalized)
+    return true
   }
 
   function scheduleRecovery(state) {
@@ -282,9 +321,10 @@ export function createVoiceManager({
     }
   }
 
-  async function connect({ guildId, channelId, discordUserId }) {
+  async function connect({ guildId, channelId, discordUserId, idlePolicy }) {
     ensureReady()
     if (!validateId(guildId) || !validateId(channelId) || !validateId(discordUserId)) throw invalid()
+    const requestedIdlePolicy = idlePolicy === undefined ? undefined : normalizeIdlePolicy(idlePolicy)
     if (pending.has(guildId)) throw issue(409, 'discord_busy', 'Подключение уже выполняется')
     let state = connections.get(guildId)
     if (state && state.discordUserId !== discordUserId)
@@ -297,12 +337,16 @@ export function createVoiceManager({
       const { guild } = await checkAccess({ guildId, channelId, discordUserId })
       if (closed || operation.cancelled) throw unavailable()
       if (state?.active && state.channelId === channelId &&
-        state.connection.state.status === voice.VoiceConnectionStatus.Ready) return makeWrapper(state)
+        state.connection.state.status === voice.VoiceConnectionStatus.Ready) {
+        if (requestedIdlePolicy) applyIdlePolicy(state, requestedIdlePolicy)
+        return makeWrapper(state)
+      }
       if (state && !state.active) throw unavailable()
       const previousChannelId = state?.channelId
       if (state) { clearIdle(state); state.moving = true }
       else {
-        state = { guildId, channelId, discordUserId, active: true, moving: true, recovering: false }
+        state = { guildId, channelId, discordUserId, active: true, moving: true, recovering: false,
+          idlePolicy: requestedIdlePolicy || {...defaultIdlePolicy} }
         connections.set(guildId, state)
       }
       try {
@@ -323,7 +367,8 @@ export function createVoiceManager({
         if (closed || operation.cancelled || !state.active) throw unavailable()
         state.channelId = channelId
         state.moving = false
-        refreshIdle(state)
+        if (requestedIdlePolicy) applyIdlePolicy(state, requestedIdlePolicy)
+        else refreshIdle(state)
         return makeWrapper(state)
       } catch {
         if (previousChannelId && previousChannelId !== channelId && state.active && !closed && !operation.cancelled) {
@@ -372,7 +417,7 @@ export function createVoiceManager({
     return { guildId, channelId: state.channelId, guildName: guild?.name ?? '', channelName: channel?.name ?? '',
       status: state.recovering || (!state.moving && state.connection?.state.status !== voice.VoiceConnectionStatus.Ready)
         ? 'reconnecting' : (state.connection?.state.status ?? 'signalling'),
-      memberCount: channel ? humanCount(channel) : 0 }
+      memberCount: channel ? humanCount(channel) : 0, idlePolicy: {...state.idlePolicy} }
   }
 
   async function close() {
@@ -387,6 +432,6 @@ export function createVoiceManager({
     }
   }
 
-  return { start, listGuilds, connect, checkAccess, disconnect, getState, isVoiceMember, getVoiceMemberIds,
+  return { start, listGuilds, connect, checkAccess, disconnect, getState, setIdlePolicy, isVoiceMember, getVoiceMemberIds,
     isReady: () => !closed && Boolean(client?.isReady?.()), getClient() { ensureReady(); return client }, close }
 }

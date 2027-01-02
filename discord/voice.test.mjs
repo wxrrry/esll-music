@@ -249,3 +249,78 @@ test('temporary disconnection reports reconnecting, survives quick recovery', as
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(manager.getState(ids.guild).status,'ready')
 })
+
+test('per-guild idle preferences: disabling auto leave cancels pending timer without affecting another guild',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const events=[]
+  const {manager,client,guild,guild2,joined}=await setup({idleTimeout:60,onEmpty:(...args)=>events.push(args)})
+  t.after(()=>manager.close())
+  await manager.connect({...query(),idlePolicy:{autoLeave:true,idleTimeout:10}})
+  await manager.connect({...query(ids.guild2,ids.voice3),idlePolicy:{autoLeave:true,idleTimeout:20}})
+  for(const [g,c]of [[guild,ids.voice],[guild2,ids.voice3]]) {
+    g.channels.cache.get(c).members.clear()
+    client.emit('voiceStateUpdate',{id:ids.user,guild:g,channelId:c},{id:ids.user,guild:g,channelId:null})
+  }
+  t.mock.timers.tick(5000)
+  assert.equal(manager.setIdlePolicy(ids.guild,{autoLeave:false,idleTimeout:10}),true)
+  t.mock.timers.tick(15000)
+  assert.deepEqual(events,[[ids.guild2,'empty_channel']])
+  assert.equal(joined[0].destroyed,undefined)
+  assert.equal(joined[1].destroyed,true)
+  assert.deepEqual(manager.getState(ids.guild).idlePolicy,{autoLeave:false,idleTimeout:10})
+  manager.setIdlePolicy(ids.guild,{autoLeave:true,idleTimeout:10})
+  t.mock.timers.tick(9999)
+  assert.equal(joined[0].destroyed,undefined)
+  t.mock.timers.tick(1)
+  assert.deepEqual(events,[[ids.guild2,'empty_channel'],[ids.guild,'empty_channel']])
+})
+
+test('explicit timeout validated, policy survives move or rollback, and returned state is a copy',async t=>{
+  const {manager,voice,joined}=await setup()
+  t.after(()=>manager.close())
+  await assert.rejects(manager.connect({...query(),idlePolicy:{autoLeave:false,idleTimeout:9}}),{status:400})
+  await assert.rejects(manager.connect({...query(),idlePolicy:{autoLeave:'false',idleTimeout:10}}),{status:400})
+  assert.equal(joined.length,0)
+  await manager.connect({...query(),idlePolicy:{autoLeave:false,idleTimeout:120}})
+  const state=manager.getState(ids.guild)
+  state.idlePolicy.autoLeave=true
+  assert.deepEqual(manager.getState(ids.guild).idlePolicy,{autoLeave:false,idleTimeout:120})
+  await manager.connect(query(ids.guild,ids.voice2))
+  assert.deepEqual(manager.getState(ids.guild).idlePolicy,{autoLeave:false,idleTimeout:120})
+  const realWait=voice.entersState
+  voice.entersState=async(connection,status)=>{
+    if(connection.options.channelId===ids.voice)throw Error('move failed')
+    return realWait(connection,status)
+  }
+  await assert.rejects(manager.connect({...query(),idlePolicy:{autoLeave:true,idleTimeout:10}}),{code:'discord_connect_failed'})
+  assert.deepEqual(manager.getState(ids.guild).idlePolicy,{autoLeave:false,idleTimeout:120})
+  assert.throws(()=>manager.setIdlePolicy(ids.guild,{autoLeave:true,idleTimeout:3601}),{status:400})
+  assert.equal(manager.setIdlePolicy(ids.guild2,{autoLeave:true,idleTimeout:3600}),false)
+})
+
+test('empty auto-leave disabled still enforces capacity and explicit cleanup',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {manager,client,guild,joined}=await setup({maxSessions:1})
+  t.after(()=>manager.close())
+  guild.channels.cache.get(ids.voice).members.clear()
+  await manager.connect({...query(),idlePolicy:{autoLeave:false,idleTimeout:10}})
+  t.mock.timers.tick(60000)
+  assert.equal(joined[0].destroyed,undefined)
+  await assert.rejects(manager.connect(query(ids.guild2,ids.voice3)),{status:429})
+  client.emit('guildDelete',guild)
+  assert.equal(joined[0].destroyed,true)
+  await manager.connect(query(ids.guild2,ids.voice3))
+  assert.equal(manager.setIdlePolicy(ids.guild,{autoLeave:true,idleTimeout:10}),false)
+})
+
+test('repeated empty-channel voice updates do not reset existing idle timer',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {manager,client,guild,joined}=await setup()
+  t.after(()=>manager.close())
+  guild.channels.cache.get(ids.voice).members.clear()
+  await manager.connect({...query(),idlePolicy:{autoLeave:true,idleTimeout:10}})
+  t.mock.timers.tick(6000)
+  client.emit('voiceStateUpdate',{id:ids.bot,guild,channelId:ids.voice},{id:ids.bot,guild,channelId:ids.voice})
+  t.mock.timers.tick(4000)
+  assert.equal(joined[0].destroyed,true)
+})
