@@ -114,10 +114,12 @@ function discordPaint(){
  const stateNode=document.getElementById('discordSessionStatus')
  if(stateNode)stateNode.textContent=dc.problem||s.error||dcStatusLabels[s.status]||(s.playing?'Воспроизведение':'Пауза')
 }
+let discordSettingsVersion=0,discordSettingsSaving=false
 async function discordRefreshStatus(){
+ const settingsVersion=discordSettingsVersion
  try{
   const data=await discordApi('status')
-  dc.enabled=!!data.enabled;dc.authenticated=!!data.authenticated;dc.account=data.account||null;dc.settings=data.settings||{};dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:'';if(dc.authenticated)dc.signedOut=false;if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
+  dc.enabled=!!data.enabled;dc.authenticated=!!data.authenticated;dc.account=data.account||null;if(settingsVersion===discordSettingsVersion&&!discordSettingsSaving)dc.settings=data.settings||{};dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:'';if(dc.authenticated)dc.signedOut=false;if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
  }catch(e){if(!dc.session&&e.status===404){dc.enabled=false;dc.account=null}return false}
  discordPaint()
  return true
@@ -317,7 +319,7 @@ async function discordUnlink(){
 async function discordInvite(){try{const {url}=await discordApi('invite');discordExternal(url)}catch(e){notice(e.message)}}
 async function discordLoadGuilds(){
  if(dc.loading)return;dc.loading=true;dc.problem='';discordRenderMenu()
- try{const {guilds}=await discordApi('guilds');dc.guilds=Array.isArray(guilds)?guilds:[];for(const g of dc.guilds)if(g.id===dc.session?.guildId||g.currentChannelId)dc.opened.add(g.id);dc.loaded=true}catch(e){dc.problem=e.message}
+ try{const {guilds}=await discordApi('guilds');dc.guilds=Array.isArray(guilds)?guilds:[];for(const g of dc.guilds)if(g.id===dc.session?.guildId||dc.settings.autoCurrent!==false&&g.currentChannelId)dc.opened.add(g.id);dc.loaded=true}catch(e){dc.problem=e.message}
  finally{dc.loading=false;discordRenderMenu()}
 }
 function discordPick(g,c){
@@ -332,7 +334,7 @@ function discordGuildHtml(){
  const servers=dc.guilds.map((g,gi)=>{
   const channels=Array.isArray(g.channels)?g.channels:[]
   const current=channels.findIndex(c=>c.id===g.currentChannelId&&c.available!==false)
-  if(current>=0&&!quick)quick='<button class="deviceAction" onclick="discordPick('+gi+','+current+')">'+ic('radio')+'Подключиться к моему каналу</button>'
+  if(dc.settings.autoCurrent!==false&&current>=0&&!quick)quick='<button class="deviceAction" onclick="discordPick('+gi+','+current+')">'+ic('radio')+'Подключиться к моему каналу</button>'
   const open=dc.opened.has(g.id)
   const img=typeof g.icon==='string'&&/^\d{17,22}$/.test(g.id)&&/^[a-zA-Z0-9_]+$/.test(g.icon)?'<img alt="" src="https://cdn.discordapp.com/icons/'+g.id+'/'+g.icon+'.png?size=64">':'<span class="dcGuildIcon">'+ic('server')+'</span>'
   return '<div class="dcGuild"><button class="dcGuildRow" aria-expanded="'+open+'" onclick="discordToggleGuild('+gi+')">'+img+'<span>'+esc(g.name||'Сервер')+'</span>'+ic(open?'chevron-up':'chevron-down')+'</button>'+
@@ -360,13 +362,52 @@ async function openDiscordConnect(){
  await discordRefreshStatus();await discordRefresh();discordRenderMenu()
  if(dc.account&&!dc.loaded&&!dc.loading)discordLoadGuilds();if(dc.account&&!dcJamsLoaded)discordLoadJams();if(dc.account&&!dc.libraryLoaded&&!dc.libraryLoading)discordLoadLibrary()
 }
+function discordSettingsForm(){
+ if(!dc.account)return ''
+ const volume=Number.isFinite(dc.settings.defaultVolume)?Math.round(Math.max(0,Math.min(1,dc.settings.defaultVolume))*100):50
+ const timeout=Math.floor(Math.max(10,Math.min(3600,Number(dc.settings.idleTimeout)||60)))
+ const autoLeave=dc.settings.autoLeave!==false,autoCurrent=dc.settings.autoCurrent!==false
+ return '<form class="dcPrefs" onsubmit="event.preventDefault();discordSaveSettings(this)">'+
+  '<h3>Настройки воспроизведения</h3>'+
+  '<label class="dcPrefRange" for="dcPrefVolume"><span>Громкость по умолчанию</span><output id="dcPrefVolumeValue" for="dcPrefVolume">'+volume+'%</output></label>'+
+  '<input type="range" id="dcPrefVolume" name="defaultVolume" min="0" max="100" step="1" value="'+volume+'" aria-label="Громкость бота по умолчанию" oninput="document.getElementById(&quot;dcPrefVolumeValue&quot;).textContent=this.value+&quot;%&quot;">'+
+  '<small>Для новых серверных записей. При переносе текущего трека сохраняется громкость плеера.</small>'+
+  '<label class="dcPrefCheck"><input name="autoLeave" type="checkbox" '+(autoLeave?'checked ':'')+'>Выходить из пустого голосового канала</label>'+
+  '<label class="dcPrefNumber"><span>Время ожидания (сек.)</span><input name="idleTimeout" type="number" min="10" max="3600" step="1" value="'+timeout+'" required></label>'+
+  '<label class="dcPrefCheck"><input name="autoCurrent" type="checkbox" '+(autoCurrent?'checked ':'')+'>Предлагать текущий голосовой канал</label>'+
+  '<small>Если выключено, голосовой канал всегда можно выбрать вручную.</small>'+
+  '<div class="dcPrefActions"><button class="cta" type="submit" '+(discordSettingsSaving?'disabled ':'')+'>Сохранить</button><span class="dcPrefStatus" role="status" aria-live="polite"></span></div></form>'
+}
+async function discordSaveSettings(form){
+ if(!dc.account||discordSettingsSaving)return
+ const elements=form?.elements
+ const rawVolume=elements?.defaultVolume?.value,rawTimeout=elements?.idleTimeout?.value
+ const volume=Number(rawVolume),timeout=Number(rawTimeout)
+ if(rawVolume===''||rawTimeout===''||!Number.isInteger(volume)||volume<0||volume>100||!Number.isInteger(timeout)||timeout<10||timeout>3600||typeof elements?.autoLeave?.checked!=='boolean'||typeof elements?.autoCurrent?.checked!=='boolean'){
+  notice('Проверьте громкость и время ожидания: от 10 до 3600 секунд');return
+ }
+ const patch={defaultVolume:volume/100,idleTimeout:timeout,autoLeave:elements.autoLeave.checked,autoCurrent:elements.autoCurrent.checked}
+ const button=form.querySelector?.('button[type="submit"]'),status=form.querySelector?.('.dcPrefStatus')
+ if(button)button.disabled=true
+ if(status)status.textContent='Сохранение…'
+ discordSettingsSaving=true;discordSettingsVersion++
+ try{
+  const {settings}=await discordApi('settings',patch)
+  if(!settings||typeof settings!=='object')throw Error('Сервер не подтвердил настройки')
+  dc.settings=settings
+  if(status)status.textContent='Сохранено'
+  notice('Настройки Discord сохранены')
+  discordRenderMenu()
+ }catch(e){if(status)status.textContent=e.message;notice(e.message)}
+ finally{discordSettingsSaving=false;if(button)button.disabled=false;const visible=document.querySelector?.('.dcPrefs button[type=submit]');if(visible)visible.disabled=false}
+}
 function discordSettingsPane(){
  if(!dc.enabled)return '<p>Discord Connect не настроен на сервере ESLL Music.</p>'
  const a=dc.account
  return '<section class="discord"><h3>Discord Connect</h3><p>Воспроизведение в голосовых каналах, управляемое через ESLL Music.</p>'+
  (a?'<div class="dcAccount">'+(typeof a.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(a.avatarUrl)?'<img alt="" width="36" height="36" style="border-radius:50%" src="'+esc(a.avatarUrl)+'">':'')+'<b>'+esc(a.globalName||a.username||a.name||a.id||'Discord')+'</b><button onclick="discordUnlink()">Отвязать</button></div>':'<button class="cta" onclick="discordLink()">Привязать Discord</button>')+
  '<div class="chips"><button onclick="openDiscordConnect()">Устройства и сессии</button><button onclick="discordInvite()">Пригласить бота</button></div>'+
- '<small>Громкость по умолчанию: '+Math.round((Number.isFinite(dc.settings.defaultVolume)?dc.settings.defaultVolume:.5)*100)+'% · выход из пустого канала: '+(Number(dc.settings.idleTimeout)||60)+' с.</small></section>'
+ discordSettingsForm()+'</section>'
 }
 
 // Discord Jam is an authenticated server session, never a command channel

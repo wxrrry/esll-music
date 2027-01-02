@@ -28,3 +28,14 @@
 .dcJamMember>span{min-width:100px;flex:1;overflow-wrap:anywhere}
 .dcJamMember button{background:#ffffff12;border-radius:8px;padding:8px 10px}
 .dcSession select{max-width:100%;padding:8px;border:1px solid #ffffff20;background:#18181c;color:inherit;border-radius:8px}
+.dcPrefs{display:grid!important;grid-template-columns:1fr;gap:12px!important;margin-top:18px}
+.dcPrefs h3{margin:0 0 2px}
+.dcPrefs label{height:auto;min-height:36px;width:100%;margin:0;padding:4px 0;gap:10px;background:transparent;border:0;border-radius:0;color:inherit;align-items:center;font-size:13px}
+.dcPrefs .dcPrefRange,.dcPrefs .dcPrefNumber{justify-content:space-between}
+.dcPrefs input[type=range]{width:100%;max-width:none;padding:0}
+.dcPrefs input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--red,#ff3549)}
+.dcPrefs input[type=number]{min-width:0;width:95px;max-width:45%;background:#ffffff09;color:inherit;border:1px solid #ffffff20;border-radius:10px;padding:8px}
+.dcPrefActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dcPrefStatus{font-size:12px;color:var(--sub,#aaa);overflow-wrap:anywhere}
+.dcPrefs small{color:var(--sub,#aaa);font-size:12px;line-height:1.5}
+.dcGuildRow>.dcGuildIcon{flex:0 0 32px;width:32px}

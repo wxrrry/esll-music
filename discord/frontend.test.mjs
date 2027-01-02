@@ -195,3 +195,57 @@ test('desktop link fallback opens exact loopback origin, rejects other HTTP orig
   if(allowed)assert.deepEqual(fallback.body,{url})
  }
 })
+
+function settingsForm(values={}){
+ const button={disabled:false},status={textContent:''}
+ return {elements:{defaultVolume:{value:'0'},idleTimeout:{value:'90'},autoLeave:{checked:false},autoCurrent:{checked:false},...values},
+ button,status,querySelector(q){return q.startsWith('button')?button:status}}
+}
+test('linked user can persist editable Discord defaults via authenticated PATCH-style body',async()=>{
+ const saved={defaultVolume:0,idleTimeout:90,autoLeave:false,autoCurrent:false}
+ const h=harness(()=>({body:{settings:saved}}))
+ h.ctx.form=settingsForm()
+ await h.run('discordSaveSettings(form)')
+ const call=h.calls[0]
+ assert.equal(call.url,'/api/discord/settings')
+ assert.equal(call.method,'POST')
+ assert.equal(call.headers['X-ESLL-Discord'],'1')
+ assert.deepEqual(call.body,saved)
+ assert.equal(h.run('dc.settings.defaultVolume'),0)
+ assert.equal(h.run('dc.settings.autoCurrent'),false)
+ assert.equal(h.ctx.form.status.textContent,'Сохранено')
+ assert.equal(h.ctx.form.button.disabled,false)
+ assert.match(h.run('discordSettingsForm()'),/aria-live="polite"/)
+})
+test('unlinked users or invalid defaults submit nothing',async()=>{
+ const h=harness(()=>{throw Error('unexpected network')})
+ h.ctx.form=settingsForm({idleTimeout:{value:'9'}})
+ await h.run('discordSaveSettings(form)')
+ assert.equal(h.calls.length,0)
+ h.ctx.form=settingsForm()
+ h.run('dc.account=null')
+ await h.run('discordSaveSettings(form)')
+ assert.equal(h.calls.length,0)
+ assert.equal(h.run('discordSettingsForm()'),'')
+})
+test('turning off current-channel suggestion removes shortcut without removing manual channel selection',()=>{
+ const h=harness(()=>{throw Error('unexpected network')})
+ h.ctx.esc=s=>String(s)
+ h.ctx.guildExample={id:'12345678901234567',name:'Тестовый сервер',currentChannelId:'12345678901234568',channels:[{id:'12345678901234568',name:'Тестовый канал',available:true,memberCount:1}]}
+ h.run("dc.guilds=[guildExample];dc.opened.add(guildExample.id);dc.settings.autoCurrent=true")
+ assert.match(h.run('discordGuildHtml()'),/Подключиться к моему каналу/)
+ h.run('dc.settings.autoCurrent=false')
+ const html=h.run('discordGuildHtml()')
+ assert.doesNotMatch(html,/Подключиться к моему каналу/)
+ assert.match(html,/Тестовый канал/)
+ assert.match(html,/discordPick\(0,0\)/)
+})
+test('failed settings save leaves last confirmed state and reports error',async()=>{
+ const h=harness(()=>({status:403,body:{error:'Нет доступа'}}))
+ h.ctx.form=settingsForm()
+ h.run('dc.settings={defaultVolume:0.6,idleTimeout:60,autoLeave:true,autoCurrent:true}')
+ await h.run('discordSaveSettings(form)')
+ assert.equal(h.run('dc.settings.defaultVolume'),.6)
+ assert.equal(h.ctx.form.status.textContent,'Нет доступа')
+ assert.equal(h.ctx.form.button.disabled,false)
+})
