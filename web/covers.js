@@ -55,6 +55,7 @@ async function sharpenCover(el){
  }
 }
 function trackArt(t,i,large=false){
+ if(t?.discordOnly)return '<span class="art badge neutral">'+ic('disc-3')+'</span>'
  const url=artUrl(t)
  const data=(Number.isInteger(i)?' data-cover="'+i+'"':'')+(large?' data-large="true"':'')
  if(url)return '<img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="art" '+data+' src="'+esc(url)+'">'

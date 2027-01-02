@@ -1,5 +1,5 @@
 let searchSeq=0,spotifySetup=false,debounce,found=[],searchStatus='',pendingImport,matchJob=0,remote=null,remotePlaying=false,positionPoll,playerSeq=0,clockTimer,matchIds=[],chosenId,proposals=[]
-const services={au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
+const services={discord:'Сервер Discord',au:'Audius',ya:'Яндекс Музыка',video:'Клипы',yt:'YouTube Music',sc:'SoundCloud',sp:'Spotify',ap:'Apple Music',dz:'Deezer'}
 const youtubeTrack=t=>t?.source==='yt'&&/^[\w-]{11}$/.test(t.ref||'')
 function resolved(i){
  const t=tracks[i]
@@ -9,7 +9,7 @@ function resolved(i){
 let youtubeBackup=null,activeFile=null
 const audiusTrack=t=>t?.source==='au'&&/^[a-zA-Z0-9_-]+$/.test(t.ref)
 const usingAudio=()=>!!activeFile||isClip()||audiusTrack(resolved(id))
-const isPlaying=()=>id>=0&&(tracks[id]?.source&&!usingAudio()?remotePlaying:!audio.paused)
+const isPlaying=()=>typeof discordRemoteActive==='function'&&discordRemoteActive()?discordRemotePlaying():id>=0&&(tracks[id]?.source&&!usingAudio()?remotePlaying:!audio.paused)
 const scURL=t=>(t.ref.startsWith('/tracks/')?'https://api.soundcloud.com':'https://soundcloud.com')+t.ref
 const original=t=>t.link||(t.source==='yt'?'https://www.youtube.com/watch?v='+encodeURIComponent(t.ref):scURL(t))
 function sourceLabel(i){const t=tracks[i];return t.source?(t.video?'YouTube':services[t.source]):'Мои файлы'}
@@ -348,6 +348,7 @@ async function batchMatch(){
 }
 function trackTools(i){
  const t=tracks[i]
+ if(t.discordOnly)return '<p>Эта запись доступна только в Discord Connect.</p>'
  return extraTools(i)+(t.source?'<button class="nav" onclick="matchBox('+i+',menuQueue)">'+ic('replace')+'Выбрать другую запись</button><button class="nav" onclick="lyrics('+i+')">'+ic('text')+'Текст песни</button>':(t.offlineId?'<button class="nav" onclick="removeLocalTrack('+i+')">'+ic('trash-2')+'Удалить файл</button>':''))+(t.albumRef?'<button class="nav" onclick="openAlbum('+i+')">'+ic('disc')+'Открыть альбом</button>':'')
 }
 let platformLoad
@@ -368,6 +369,7 @@ function closeOnline(){
  pos.textContent='0:00';seek.value=0;seek.style.setProperty('--v','0%')
 }
 function onlineState(value){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(remotePlaying===value)return
  remotePlaying=value
  if(typeof partyChanged==='function'){if(value)partyStarted();else partyChanged()}
@@ -381,6 +383,7 @@ function onlineState(value){
  draw()
 }
 function updateTime(position,length){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!length||!Number.isFinite(length))return
  pos.textContent=time(position);end.textContent=time(length);seek.value=1000*position/length;seek.style.setProperty('--v',seek.value/10+'%')
  if(!tracks[id].d)tracks[id].d=Math.round(length);syncWords(position)
@@ -392,6 +395,7 @@ function remoteSeek(){
 }
 function syncVolume(){remote?.setVolume?.(audio.muted?0:audio.volume*100)}
 function sourceCredit(i){
+ if(typeof dc!=='undefined'&&dc.session&&i===id)return ''
  if(i===id&&activeFile?.ytDirect)return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(tracks[i].match||tracks[i]))+'">YouTube · Аудио</a>'
  if(i===id&&activeFile)return '<small class="sourceCredit">Мои файлы</small>'
  const t=resolved(i)
@@ -402,6 +406,7 @@ function sourceCredit(i){
  return '<a class="sourceCredit" target="_blank" rel="noopener noreferrer" href="'+esc(original(t))+'">SoundCloud · '+(t.access==='SNIP'?'Фрагмент':esc(t.artist))+'</a>'
 }
 async function playOnline(i,t=resolved(i)){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  closeOnline();const token=playerSeq,valid=()=>token===playerSeq
  if(typeof partyPrepare==='function'&&t)partyPrepare(t)
  if(audiusTrack(t)){

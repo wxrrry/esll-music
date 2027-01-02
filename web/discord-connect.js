@@ -1,0 +1,439 @@
+// Server-owned Discord playback. No audio URLs or Discord tokens are sent from the client.
+const dc={enabled:false,authenticated:false,linkUrl:'',account:null,settings:{},library:[],libraryChoice:null,libraryLoaded:false,libraryLoading:false,guilds:[],loaded:false,loading:false,session:null,
+ transition:false,mutating:false,unknown:false,unknownUntil:0,rollbackLocal:null,signedOut:false,problem:'',checking:null,serial:Promise.resolve(),generation:0,opened:new Set(),positionClock:0,receivedAt:0,lastVolume:.7}
+const dcStatusLabels={connecting:'Подключение',buffering:'Буферизация',playing:'Воспроизведение',paused:'Пауза',reconnecting:'Переподключение',error:'Ошибка воспроизведения',idle:'Ожидание',ended:'Трек завершён',disconnected:'Отключено'}
+const dcRequestId=()=>deviceKey()
+function discordRemoteActive(){return !!dc.session||dc.transition||dc.unknown}
+function discordRemotePlaying(){return !!dc.session?.playing&&!dc.transition}
+function discordPosition(){const s=dc.session;return s?Math.max(0,Math.min(s.duration||86400,dc.positionClock+(s.playing&&!dc.transition?(performance.now()-dc.receivedAt)/1000:0))):0}
+function discordCanControl(){return dc.session?.jam?dc.session.jam.canControl===true:dc.session?.permissions?.canControl!==false&&dc.session?.permissions?.control!==false}
+function discordRemember(active){try{if(active)localStorage[libraryKey('discordRemote')]='1';else localStorage.removeItem(libraryKey('discordRemote'))}catch{}}
+function discordSeen(){try{return localStorage[libraryKey('discordRemote')]==='1'}catch{return false}}
+dc.unknown=discordSeen()
+async function discordApi(path,body,method=body===undefined?'GET':'POST'){
+ const r=await fetch('/api/discord/'+path,{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(method==='GET'?6000:30000),
+  ...(method==='GET'?{}:{headers:{'Content-Type':'application/json','X-ESLL-Discord':'1'},body:JSON.stringify(body??{})})})
+ const data=await r.json().catch(()=>({}))
+ if(!r.ok||data.error){const e=new Error(data.message||data.error||('Ошибка Discord ('+r.status+')'));e.status=r.status;throw e}
+ return data
+}
+const discordAmbiguous=e=>!Number.isInteger(e.status)||e.status>=500||e.status===429
+async function discordHandoffApi(path,payload){
+ try{return await discordApi(path,payload)}catch(e){if(!discordAmbiguous(e))throw e;return discordApi(path,payload)}
+}
+const discordLocalSources=['sc','yt','ya','sp','au','dz','ap']
+function discordTrackMetadata(item){
+ if(typeof item?.key!=='string'||!(/^[A-Za-z0-9_-]{1,24}:[^\s<>"\\\x00-\x1f]{1,160}$/u.test(item.key))||typeof item.name!=='string'||!item.name.trim())return null
+ return {key:item.key,name:item.name.slice(0,120),artist:String(item.artist||'').slice(0,120),d:Math.max(0,Math.min(86400,Number(item.d)||0))}
+}
+function discordCanTransfer(s){
+ if(!s)return true
+ return !!s.queue.length&&s.queue.every(t=>{
+  const ix=tracks.findIndex(x=>x.key===t.key&&!x.removed)
+  return ix>=0?!tracks[ix].discordOnly:discordLocalSources.includes(String(t.key).split(':')[0])
+ })
+}
+function discordMetadata(i){
+ const t=tracks[i];if(!t||t.removed||!t.source||typeof t.key!=='string')return null
+ if(t.discordOnly)return discordTrackMetadata(t)
+ const item=toPublicTrack(t);if(!item)return null
+ const {key,name,artist,d,cover}=item
+ return {key,name,artist,d,...(cover?{cover}:{})}
+}
+function discordQueue(i,ids){
+ const list=[...new Set(ids.includes(i)?ids:[i,...ids])]
+ const items=list.map(discordMetadata)
+ if(items.some(t=>!t))throw Error('Локальные записи нельзя передать в Discord. Уберите их из очереди.')
+ if(!items.length)throw Error('Выберите трек для воспроизведения')
+ return {queue:items,currentIndex:list.indexOf(i)}
+}
+function discordRestoreTrack(item){
+ const meta=discordTrackMetadata(item);if(!meta)return -1
+ const old=tracks.findIndex(t=>t.key===item.key&&!t.removed)
+ if(old>=0)return old
+ const [source,...parts]=item.key.split(':')
+ // Existing local source metadata is retained; no stream URL accepted from server.
+ if(!discordLocalSources.includes(source))return remember({...meta,source:'discord',discordOnly:true})
+ const ref=parts.join(':')
+ if(!ref||/\s|["<>]/.test(ref)||ref.length>160)return -1
+ return remember({key:item.key,source,ref,name:item.name.slice(0,120),artist:String(item.artist||'').slice(0,120),
+  d:Math.max(0,Math.min(86400,Number(item.d)||0)),cover:typeof item.cover==='string'&&/^https:\/\//.test(item.cover)?item.cover.slice(0,512):''})
+}
+function discordStopLocal(){
+ // Invalidate pending resolvers and widget callbacks before changing the player state.
+ resolveJob++;starting=false;waitingWave=false;clearTimeout(stalledTimer)
+ if(typeof resetTrackWave==='function')resetTrackWave()
+ if(typeof stopOverlap==='function')stopOverlap();if(typeof endJournal==='function')endJournal()
+ closeOnline();audio.pause();audio.removeAttribute('src');audio.load();activeFile=null;loadedAudio=-1
+}
+function discordApply(s){
+ if(s?.status==='disconnected')s=null
+ if(s&&(!s.sessionId||!Array.isArray(s.queue)))return
+ const before=dc.session
+ if(!s){
+  if(dc.unknown&&dc.unknownUntil>Date.now())return
+  const rollback=dc.rollbackLocal;dc.rollbackLocal=null;dc.unknownUntil=0
+  if(before||dc.unknown){if(tracks[id]?.discordOnly){id=-1;queue=[];pendingResumeTime=0}else queue=queue.filter(i=>!tracks[i]?.discordOnly);dc.session=null;dc.unknown=false;dcNowPlaying=null;dcNowChannels=[];discordRemember(false);starting=false;draw()}
+  if(rollback)discordRestoreLocal(rollback)
+  return
+ }
+ if(before&&before.sessionId===s.sessionId&&Number(s.revision)<Number(before.revision))return
+ if(!before){dc.session=s;discordRemember(true);discordStopLocal();dcNowPlaying=null;dcNowChannels=[]}else dc.session=s
+ dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem=''
+ dc.positionClock=Math.max(0,Number(s.position)||0)
+ // The sampled position is server-owned; interpolate with monotonic client time to avoid clock skew.
+ const sent=Number(s.sampledAt),now=Date.now()
+ if(s.playing&&Number.isFinite(sent)&&Math.abs(now-sent)<5000)dc.positionClock+=Math.max(0,now-sent)/1000
+ dc.receivedAt=performance.now()
+ const mapped=s.queue.map(discordRestoreTrack)
+ const next=Number.isInteger(s.currentIndex)?mapped[s.currentIndex]:discordRestoreTrack(s.track)
+ queue=mapped.filter(x=>x>=0)
+ if(next>=0)id=next
+ else if(s.track){const ix=discordRestoreTrack(s.track);if(ix>=0)id=ix}
+ if(id>=0&&!queue.includes(id))queue.unshift(id)
+ if(page==='words'&&tracks[id]?.discordOnly)page='home'
+ shuffle=!!s.shuffle;repeat=['off','all','one'].includes(s.repeat)?s.repeat:'off';mix=false;starting=false
+ if(typeof s.volume==='number'&&document.activeElement!==vol)vol.value=Math.round(s.volume*100)
+ if(!before||before.sessionId!==s.sessionId||before.revision!==s.revision||before.status!==s.status||before.playing!==s.playing||before.currentIndex!==s.currentIndex){
+  draw();saveResume(true);if(pop.open&&mode==='discordConnect'&&!pop.querySelector('input:focus,select:focus'))discordRenderMenu()
+ }
+ discordPaint()
+}
+function discordPaint(){
+ const s=dc.session,b=document.getElementById('discordDeviceBtn'),m=document.getElementById('discordMobileBtn')
+ const label=s?'Discord · '+(s.guildName||'Сервер')+' · '+(s.channelName||'Канал'):'Устройство воспроизведения'
+ for(const el of [b,m])if(el){el.hidden=!dc.enabled&&!dc.unknown&&!s;el.classList.toggle('discord-active',!!s);el.title=label;el.setAttribute('aria-label',label);el.setAttribute('aria-pressed',String(!!s))}
+ const tag=document.getElementById('discordDeviceTag')
+ if(tag){tag.hidden=!s;tag.textContent=s?label:''}
+ if(!s){if(mute.dataset.discordMuted!==undefined){vol.value=audio.volume*100;vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');delete mute.dataset.discordMuted;mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');icons()}return}
+ const p=discordPosition(),d=Number(s.duration)||Number(s.track?.d)||0
+ if(d>0&&id>=0&&document.activeElement!==seek){pos.textContent=time(p);end.textContent=time(d);seek.value=Math.min(1000,Math.max(0,1000*p/d));seek.style.setProperty('--v',seek.value/10+'%');syncWords(p)}
+ const v=Number(s.volume)||0
+ vol.style.setProperty('--v',Math.round(v*100)+'%')
+ if(mute.dataset.discordMuted!==String(!v)){mute.dataset.discordMuted=String(!v);mute.innerHTML=ic(v?'volume-2':'volume-x');icons()}
+ const stateNode=document.getElementById('discordSessionStatus')
+ if(stateNode)stateNode.textContent=dc.problem||s.error||dcStatusLabels[s.status]||(s.playing?'Воспроизведение':'Пауза')
+}
+async function discordRefreshStatus(){
+ try{
+  const data=await discordApi('status')
+  dc.enabled=!!data.enabled;dc.authenticated=!!data.authenticated;dc.account=data.account||null;dc.settings=data.settings||{};dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:'';if(dc.authenticated)dc.signedOut=false;if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
+ }catch(e){if(!dc.session&&e.status===404){dc.enabled=false;dc.account=null}return false}
+ discordPaint()
+ return true
+}
+async function discordRefresh(){
+ if(dc.transition||dc.mutating||dc.checking)return dc.checking
+ const gen=dc.generation
+ dc.checking=(async()=>{
+  if(dc.signedOut||!dc.account&&!dc.unknown&&!discordSeen()||!dc.enabled&&!dc.unknown&&!discordSeen())return true
+  try{
+   const data=await discordApi('session')
+   if(dc.generation===gen&&!dc.transition)discordApply(data.session||null)
+   return true
+  }catch(e){
+   if(dc.generation===gen&&e.status===403&&dc.session?.permissions?.owner===false){
+    dc.rollbackLocal=null;dc.unknownUntil=0;discordApply(null);dc.problem='Доступ к Discord Jam изменился. Воспроизведение остановлено на этом устройстве.';notice(dc.problem);discordRenderMenu();return true
+   }
+   if(dc.generation===gen&&(dc.session||dc.unknown||discordSeen())){dc.unknown=!dc.session;dc.problem='Связь с Discord потеряна · переподключение';discordPaint()}
+   return false
+  }
+ })().finally(()=>{dc.checking=null})
+ return dc.checking
+}
+let discordBootstrap=null
+async function discordBeforeAutoResume(){
+ if(discordBootstrap)return discordBootstrap
+ discordBootstrap=(async()=>{if(!dc.session&&!dc.signedOut)dc.unknown=discordSeen()
+ await discordRefreshStatus()
+ await discordRefresh()
+ return !discordRemoteActive()})().finally(()=>{discordBootstrap=null})
+ return discordBootstrap
+}
+function discordInit(){
+ discordBeforeAutoResume().finally(()=>{if(page==='settings')draw()})
+}
+function discordAfterLogout(){
+ // Closing or logging out of an ESLL client is not a request to stop the server.
+ dc.generation++;dc.signedOut=true;dc.account=null;dc.library=[];dc.libraryChoice=null;dc.libraryLoaded=false;dc.session=null;dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem='';dc.guilds=[];dc.loaded=false;dc.enabled=false;discordPaint()
+}
+let discordStatusTick=0
+setInterval(()=>{
+ if(dc.signedOut||!dc.enabled&&!dc.unknown&&!discordSeen())return
+ if(Date.now()-discordStatusTick>30000){discordStatusTick=Date.now();discordRefreshStatus().catch(()=>{})}
+ discordRefresh().catch(()=>{})
+},1700)
+setInterval(()=>{if(dc.session)discordPaint()},300)
+window.addEventListener('focus',()=>{discordRefreshStatus().then(()=>discordRefresh()).catch(()=>{})})
+function discordLocalCapture(){
+ return {i:id,queue:queue.slice(),mix,shuffle,repeat,position:currentPosition(),playing:isPlaying(),volume:audio.volume}
+}
+function discordRestoreLocal(snapshot){
+ if(!snapshot||snapshot.i<0||!tracks[snapshot.i])return
+ id=snapshot.i;queue=snapshot.queue;mix=snapshot.mix;shuffle=!!snapshot.shuffle;repeat=snapshot.repeat||'off'
+ pendingResumeTime=Math.max(0,Number(snapshot.position)||0);audio.volume=Math.max(0,Math.min(1,Number(snapshot.volume)||0));vol.value=audio.volume*100
+ if(snapshot.playing)start(id,queue,mix)
+ else {pos.textContent=time(pendingResumeTime);if(tracks[id].d)seek.value=Math.round(1000*pendingResumeTime/tracks[id].d);seek.style.setProperty('--v',seek.value/10+'%');draw()}
+ saveResume(true)
+}
+function discordSwitchChannel(guildId,channelId){
+ if(!dc.session?.permissions?.owner)return notice('Канал может сменить только владелец сессии')
+ if(guildId!==dc.session.guildId)return notice('Перенесите музыку на это устройство перед выбором другого сервера')
+ return discordCommand('move-channel',{channelId})
+}
+async function discordConnectChannel(guildId,channelId){
+ if(dc.transition)return
+ if(dc.session&&dc.session.guildId===guildId&&dc.session.channelId===channelId)return
+ if(dc.unknown)return notice('Сначала дождитесь восстановления связи с Discord')
+ if(dc.session)return discordSwitchChannel(guildId,channelId)
+ const choice=dc.libraryChoice
+ if(!choice&&(id<0||!tracks[id]))return notice('Сначала выберите трек')
+ if(!choice&&starting)return notice('Дождитесь загрузки текущего трека')
+ let payload
+ try{payload=choice?{queue:[choice],currentIndex:0}:discordQueue(id,queue)}catch(e){return notice(e.message+' Можно выбрать запись из серверной медиатеки.')}
+ const local=discordLocalCapture()
+ dc.generation++;dc.transition=true;dc.problem='Подключение…'
+ discordStopLocal();discordRenderMenu()
+ try{
+  const {session}=await discordHandoffApi('connect',{guildId,channelId,...payload,position:choice?0:local.position,playing:choice?true:local.playing,
+   volume:choice?(Number.isFinite(dc.settings.defaultVolume)?dc.settings.defaultVolume:local.volume):local.volume,repeat:repeatMode(),shuffle:local.shuffle,requestId:dcRequestId(),
+   ...(partyState?.isHost?{jamCode:partyState.code}:{})})
+  if(!session)throw Error('Сервер не подтвердил подключение')
+  dc.transition=false;dc.libraryChoice=null;discordApply(session);notice(choice?'Серверная запись воспроизводится в Discord':'Воспроизведение перенесено в Discord')
+ }catch(e){
+  dc.transition=false;dc.problem=e.message
+  // A lost response can mean a successful handoff. Confirm server state before unmuting.
+  if(dc.checking)await dc.checking
+  if(discordAmbiguous(e)){dc.unknown=true;dc.unknownUntil=Date.now()+45000;dc.rollbackLocal=local;discordRemember(true)}
+  const recovered=await discordRefresh()
+  if(!dc.session&&recovered&&!dc.unknown)discordRestoreLocal(local)
+  else if(!dc.session){dc.unknown=true;dc.rollbackLocal=local;discordRemember(true);notice('Не удалось подтвердить остановку бота. Локальный звук приостановлен.')}
+  notice(e.message)
+ }finally{discordRenderMenu()}
+}
+function discordCommand(op,value){
+ if(!dc.session){notice('Ожидаем подключения к Discord');return Promise.resolve(false)}
+ if(dc.transition)return Promise.resolve(false)
+ if(!discordCanControl()&&!op.startsWith('jam:')){notice('У вас нет прав управления сессией');return Promise.resolve(false)}
+ const sid=dc.session.sessionId
+ // Absolute commands use the latest acknowledged revision, never parallel optimistic writes.
+ const task=dc.serial.then(async()=>{
+  if(dc.session?.sessionId!==sid||dc.transition)return false
+  const revision=dc.session.revision
+  try{
+   dc.generation++;dc.mutating=true
+   const {session}=await discordApi('command',{sessionId:sid,expectedRevision:revision,requestId:dcRequestId(),op,value})
+   discordApply(op==='disconnect'||op==='jam:leave'&&!dc.session?.permissions?.owner?null:session||null);discordRenderMenu();return true
+  }catch(e){dc.mutating=false;notice(e.message);if(dc.checking)await dc.checking;await discordRefresh();return false}finally{dc.mutating=false}
+ })
+ dc.serial=task.catch(()=>false);return task
+}
+async function discordTransferLocal(){
+ if(!dc.session||dc.transition)return
+ if(dc.session.permissions?.owner===false)return discordCommand('jam:leave',{})
+ if(!discordCanTransfer(dc.session))return notice('Серверная запись недоступна на этом устройстве. Отключите бота или выберите обычный трек.')
+ dc.transition=true;dc.generation++;await dc.serial
+ const old=dc.session
+ if(!old){dc.transition=false;return}
+ try{
+  const {session}=await discordHandoffApi('transfer',{sessionId:old.sessionId,expectedRevision:old.revision,requestId:dcRequestId()})
+  if(!session)throw Error('Сервер не подтвердил перенос')
+  const ids=session.queue.map(discordRestoreTrack)
+  const ix=ids[session.currentIndex]
+  dc.transition=false;discordApply(null)
+  if(ix<0||ix===undefined||tracks[ix]?.discordOnly){notice('Этот источник недоступен для локального воспроизведения');return}
+  discordRestoreLocal({i:ix,queue:ids.filter(i=>i>=0),mix:false,shuffle:session.shuffle,repeat:session.repeat,
+   position:session.position,playing:session.wasPlaying??session.playing,volume:session.volume})
+  if(pop.open&&mode==='discordConnect')pop.close()
+  notice('Воспроизведение перенесено на это устройство')
+ }catch(e){dc.transition=false;notice(e.message);await discordRefresh();discordRenderMenu()}
+}
+function discordPlayTrack(i,ids,w){
+ try{const selection=discordQueue(i,ids);discordCommand('play',{...selection,position:0,shuffle,repeat:repeatMode()});if(w)notice('В Discord воспроизводится текущая подборка; автоматическое пополнение зависит от сервера')}catch(e){notice(e.message)}
+}
+function discordToggle(){return discordCommand(dc.session?.playing?'pause':'resume')}
+let discordSeekTimer
+function discordSeek(seconds){clearTimeout(discordSeekTimer);const n=Math.max(0,Math.min((dc.session?.duration||86400)-.02,Number(seconds)||0));discordSeekTimer=setTimeout(()=>discordCommand('seek',n),180)}
+let discordVolumeTimer
+function discordSetVolume(v){
+ clearTimeout(discordVolumeTimer);const n=Math.min(1,Math.max(0,Number(v)||0))
+ if(n)dc.lastVolume=n
+ discordVolumeTimer=setTimeout(()=>discordCommand('volume',n),140)
+}
+function discordMute(){if(discordRemoteActive()){discordSetVolume(dc.session?.volume?0:dc.lastVolume||.7);return}audio.muted=!audio.muted}
+function discordEnqueue(i,next){
+ const track=discordMetadata(i)
+ if(!track)return notice('Этот источник недоступен в Discord')
+ if(dc.session?.queue.some(t=>t.key===track.key))return notice('Трек уже есть в очереди')
+ discordCommand('enqueue',{track,next:!!next});if(pop.open)pop.close()
+}
+function discordQueueIndex(i){return dc.session?.queue.findIndex((t,k)=>k>dc.session.currentIndex&&t.key===tracks[i]?.key)??-1}
+function discordMoveQueue(i,dir){
+ const from=discordQueueIndex(i);if(from<0)return
+ if(!dir)return discordCommand('remove',{index:from})
+ const to=from+dir;if(to<=dc.session.currentIndex||to>=dc.session.queue.length)return
+ discordCommand('move',{from,to})
+}
+function discordReorderQueue(from,to){
+ const a=discordQueueIndex(from),b=discordQueueIndex(to)
+ if(a>=0&&b>=0&&a!==b&&a!==dc.session?.currentIndex&&b>dc.session?.currentIndex)discordCommand('move',{from:a,to:b})
+}
+function discordClearQueue(){
+ if(!dc.session)return
+ const at=dc.session.currentIndex
+ // Server owns mutations and revisions; remove tail entries in reverse order.
+ ;(async()=>{for(let k=dc.session.queue.length-1;k>at;k--){if(!await discordCommand('remove',{index:k}))break}})()
+}
+function discordExternal(url){
+ try{const u=new URL(url);if(u.protocol!=='https:'||!['discord.com','discordapp.com'].includes(u.hostname))throw Error()
+  if(typeof isTelegramApp==='function'&&isTelegramApp()&&window.Telegram?.WebApp?.openLink)window.Telegram.WebApp.openLink(u.href)
+  else if(typeof isWebMode==='function'&&isWebMode())location.assign(u.href)
+  else window.open(u.href,'_blank','noopener')
+ }catch{notice('Некорректная ссылка Discord')}
+}
+async function discordLink(){
+ if(!dc.authenticated&&typeof isEsllIdReady==='function'&&!isEsllIdReady())return startEsllLogin()
+ if(dc.linkUrl&&typeof desktopMode!=='undefined'&&desktopMode){
+  try{const u=new URL(dc.linkUrl);if(u.protocol!=='https:'&&!(u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname)))throw Error();navigateEsllExternal(u.href);return}catch{notice('Некорректная ссылка веб-плеера');return}
+ }
+ try{const {authUrl,opened}=await discordApi('auth/start',{});if(opened){notice('Откройте настройки Discord в браузере');return}if(typeof desktopMode!=='undefined'&&desktopMode){const u=new URL(authUrl);if(u.protocol!=='https:'||u.username||u.password)throw Error('Некорректная ссылка веб-плеера');await fetch('/api/open-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u.href})});return}discordExternal(authUrl)}catch(e){notice(e.message)}
+}
+async function discordUnlink(){
+ if(!confirm('Отвязать Discord? Активная сессия может быть остановлена.'))return
+ try{const result=await discordApi('account',undefined,'DELETE');if(result.revoked===false)notice('Связь с ESLL удалена. Отзовите ESLL в Discord → Авторизованные приложения.');discordApply(null);dc.account=null;dc.loaded=false;dc.libraryLoaded=false;dc.library=[];dc.libraryChoice=null;dc.guilds=[];await discordRefreshStatus();discordRenderMenu();draw()}catch(e){notice(e.message)}
+}
+async function discordInvite(){try{const {url}=await discordApi('invite');discordExternal(url)}catch(e){notice(e.message)}}
+async function discordLoadGuilds(){
+ if(dc.loading)return;dc.loading=true;dc.problem='';discordRenderMenu()
+ try{const {guilds}=await discordApi('guilds');dc.guilds=Array.isArray(guilds)?guilds:[];for(const g of dc.guilds)if(g.id===dc.session?.guildId||g.currentChannelId)dc.opened.add(g.id);dc.loaded=true}catch(e){dc.problem=e.message}
+ finally{dc.loading=false;discordRenderMenu()}
+}
+function discordPick(g,c){
+ const guild=dc.guilds[g],channel=guild?.channels?.[c]
+ if(channel?.available!==false&&guild?.id&&channel?.id)discordConnectChannel(guild.id,channel.id)
+}
+function discordToggleGuild(g){const guild=dc.guilds[g];if(!guild)return;dc.opened.has(guild.id)?dc.opened.delete(guild.id):dc.opened.add(guild.id);discordRenderMenu()}
+function discordGuildHtml(){
+ if(dc.loading)return '<p role="status">Загружаем серверы…</p>'
+ if(!dc.guilds.length)return '<p>Нет доступных серверов. Пригласите бота или проверьте права.</p>'
+ let quick=''
+ const servers=dc.guilds.map((g,gi)=>{
+  const channels=Array.isArray(g.channels)?g.channels:[]
+  const current=channels.findIndex(c=>c.id===g.currentChannelId&&c.available!==false)
+  if(current>=0&&!quick)quick='<button class="deviceAction" onclick="discordPick('+gi+','+current+')">'+ic('radio')+'Подключиться к моему каналу</button>'
+  const open=dc.opened.has(g.id)
+  const img=typeof g.icon==='string'&&/^\d{17,22}$/.test(g.id)&&/^[a-zA-Z0-9_]+$/.test(g.icon)?'<img alt="" src="https://cdn.discordapp.com/icons/'+g.id+'/'+g.icon+'.png?size=64">':'<span class="dcGuildIcon">'+ic('server')+'</span>'
+  return '<div class="dcGuild"><button class="dcGuildRow" aria-expanded="'+open+'" onclick="discordToggleGuild('+gi+')">'+img+'<span>'+esc(g.name||'Сервер')+'</span>'+ic(open?'chevron-up':'chevron-down')+'</button>'+
+   (open?(channels.length?channels.map((c,ci)=>'<button class="dcChannel" '+(c.available===false?'disabled ':'')+'onclick="discordPick('+gi+','+ci+')">'+ic('volume-2')+'<span>'+esc(c.name||'Канал')+(c.reason?'<small>'+esc(c.reason)+'</small>':'')+'</span><small>'+Math.max(0,Number(c.memberCount)||0)+' чел.</small>'+(dc.session?.channelId===c.id?ic('check'):'')+'</button>').join(''):g.botPresent===false?'<p>Бот не добавлен на сервер.</p>':'<p>Нет доступных голосовых каналов.</p>'):'')+'</div>'
+ }).join('')
+ return quick+servers
+}
+function discordMenuHtml(){
+ const s=dc.session
+ const cannotTransfer=!!s&&s.permissions?.owner!==false&&!discordCanTransfer(s)
+ const local='<button class="dcDevice" '+(dc.transition||dc.unknown||cannotTransfer?'disabled ':'')+'onclick="'+(s?'discordTransferLocal()':'pop.close()')+'">'+ic('monitor')+'<span>'+(s?.permissions?.owner===false?'Покинуть Discord Jam':'Это устройство')+'</span>'+(!s&&!dc.unknown?ic('check'):'')+'</button>'+(cannotTransfer?'<p>Серверная медиатека доступна только в Discord. Чтобы вернуться к локальному плееру, отключите бота.</p>':'')
+ const trusted=typeof deviceList==='function'?deviceList():''
+ if(!dc.enabled&&!dc.unknown&&!s)return '<div class="deviceSetup">'+local+trusted+'<button class="nav" onclick="openConnect()">ESLL Connect</button><p>Discord Connect не настроен на сервере.</p></div>'
+ const heading=s?'<section class="dcSession"><b>'+esc(s.guildName||'Discord')+' · '+esc(s.channelName||'Канал')+'</b><small id="discordSessionStatus" role="status">'+esc(dc.problem||s.error||dcStatusLabels[s.status]||'Подключено')+'</small>'+
+  ((s.memberCount??s.listenerCount)!==undefined?'<small>Слушателей: '+Math.max(0,Number(s.memberCount??s.listenerCount)||0)+'</small>':'')+(s.djName?'<small>DJ: '+esc(s.djName)+'</small>':'')+
+  (s.permissions?.owner===false?'':'<button class="deviceAction disconnect" onclick="discordCommand(&quot;disconnect&quot;)">Отключить бота</button>')+'</section>':''
+ const content=!dc.account?'<p>Привяжите Discord через ESLL ID, чтобы выбрать голосовой канал.</p><button class="deviceAction" onclick="discordLink()">Подключить Discord</button>':discordLibraryHtml()+discordGuildHtml()+
+ '<button class="nav dcInvite" onclick="discordInvite()">'+ic('plus')+'Добавить бота на сервер</button><button class="nav" onclick="discordLoadGuilds()">'+ic('refresh-cw')+'Обновить серверы</button>'
+ return '<div class="deviceSetup dcMenu">'+local+trusted+'<button class="nav" onclick="openConnect()">Другие устройства · ESLL Connect</button><h3>Discord</h3>'+heading+(dc.account?discordJamHtml()+discordNowHtml():'')+
+  (dc.transition?'<p role="status">Подключение…</p>':'')+(dc.problem?'<p class="dcError" role="alert">'+esc(dc.problem)+'</p>':'')+content+'</div>'
+}
+function discordRenderMenu(){if(pop.open&&mode==='discordConnect')modal('Где воспроизводить?',discordMenuHtml(),'discordConnect')}
+async function openDiscordConnect(){
+ modal('Где воспроизводить?',discordMenuHtml(),'discordConnect')
+ await discordRefreshStatus();await discordRefresh();discordRenderMenu()
+ if(dc.account&&!dc.loaded&&!dc.loading)discordLoadGuilds();if(dc.account&&!dcJamsLoaded)discordLoadJams();if(dc.account&&!dc.libraryLoaded&&!dc.libraryLoading)discordLoadLibrary()
+}
+function discordSettingsPane(){
+ if(!dc.enabled)return '<p>Discord Connect не настроен на сервере ESLL Music.</p>'
+ const a=dc.account
+ return '<section class="discord"><h3>Discord Connect</h3><p>Воспроизведение в голосовых каналах, управляемое через ESLL Music.</p>'+
+ (a?'<div class="dcAccount">'+(typeof a.avatarUrl==='string'&&/^https:\/\/cdn\.discordapp\.com\/avatars\//.test(a.avatarUrl)?'<img alt="" width="36" height="36" style="border-radius:50%" src="'+esc(a.avatarUrl)+'">':'')+'<b>'+esc(a.globalName||a.username||a.name||a.id||'Discord')+'</b><button onclick="discordUnlink()">Отвязать</button></div>':'<button class="cta" onclick="discordLink()">Привязать Discord</button>')+
+ '<div class="chips"><button onclick="openDiscordConnect()">Устройства и сессии</button><button onclick="discordInvite()">Пригласить бота</button></div>'+
+ '<small>Громкость по умолчанию: '+Math.round((Number.isFinite(dc.settings.defaultVolume)?dc.settings.defaultVolume:.5)*100)+'% · выход из пустого канала: '+(Number(dc.settings.idleTimeout)||60)+' с.</small></section>'
+}
+
+// Discord Jam is an authenticated server session, never a command channel
+// attached to the legacy (display-name/capability-based) Jam relay.
+const dcJamModes=[['owner','Только создатель'],['djs','Создатель и DJ'],['members','Участники канала'],['vote','Через голосование']]
+let dcJams=[],dcJamsLoaded=false,dcNowPlaying=null,dcNowChannels=[]
+function discordJamHtml(){
+ const s=dc.session,j=s?.jam
+ if(!s)return '<h3>Discord Jam</h3>'+(dcJams.length?dcJams.map((x,k)=>'<button class="dcDevice" onclick="discordJoinJam('+k+')">'+ic('radio')+'<span>'+esc(x.guildName||'Discord')+' · '+esc(x.channelName||'Канал')+'</span></button>').join(''):'<p>Нет доступных совместных сессий в вашем голосовом канале.</p>')+'<button class="nav" onclick="discordLoadJams()">Обновить Jam</button>'
+ if(!j)return s.permissions?.owner?'<button class="deviceAction" onclick="discordCommand(&quot;jam:bind&quot;,{code:partyState?.isHost?partyState.code:&quot;&quot;})">Создать Discord Jam</button>':''
+ const owner=s.permissions?.owner===true
+ return '<section class="dcSession"><h3>Discord Jam'+(j.code?' · '+esc(j.code):'')+'</h3><div class="chips">'+dcJamModes.map(([key,label])=>'<button class="'+(j.mode===key?'selected':'')+'" '+(!owner?'disabled ':'')+'onclick="discordJamMode(\''+key+'\')">'+label+'</button>').join('')+'</div>'+
+ '<small>Участники и DJ</small>'+j.members.map((m,k)=>'<div class="dcJamMember"><span>'+esc(m.name)+' · '+esc(m.role==='owner'?'Создатель':m.role==='dj'?'DJ':'Участник')+'</span>'+(owner&&m.role!=='owner'?'<button onclick="discordJamDj('+k+')">'+(m.role==='dj'?'Снять DJ':'Назначить DJ')+'</button>':'')+'</div>').join('')+
+ '<small>Предложения</small>'+(j.suggestions.length?j.suggestions.map((v,k)=>'<div class="dcJamMember"><span>'+esc(v.track.name)+' · '+esc(v.name||'Участник')+' · '+Math.max(0,Number(v.votes)||0)+' голосов</span><button onclick="discordJamSuggestion('+k+',&quot;vote&quot;)">Голос</button>'+(owner?'<button onclick="discordJamSuggestion('+k+',&quot;accept&quot;)">Добавить</button><button onclick="discordJamSuggestion('+k+',&quot;reject&quot;)">Отклонить</button>':'')+'</div>').join(''):'<p>Предложите трек через меню трека.</p>')+
+ (j.mode==='vote'?'<button class="nav" onclick="discordCommand(&quot;jam:skip&quot;,{generation:dc.session.trackGeneration})">Голос за пропуск · '+Math.max(0,Number(j.skipVotes)||0)+'</button>':'')+
+ (j.history?.length?'<details><summary>История</summary>'+j.history.map(t=>'<p>'+esc(t.name)+' · '+esc(t.artist||'')+(t.name&&t.by?' · '+esc(t.by):'')+'</p>').join('')+'</details>':'')+
+ '<button class="nav" onclick="discordCommand(&quot;jam:leave&quot;,{})">Выйти из Discord Jam</button></section>'
+}
+async function discordLoadJams(){
+ if(!dc.account)return
+ try{const data=await discordApi('jams');dcJams=Array.isArray(data.jams)?data.jams:[];dcJamsLoaded=true;discordRenderMenu()}catch(e){if(e.status!==404)notice(e.message)}
+}
+async function discordJoinJam(k){
+ const j=dcJams[k];if(!j||dc.transition||dc.session)return
+ const local=discordLocalCapture()
+ dc.transition=true;dc.generation++;discordStopLocal()
+ try{
+  const {session}=await discordHandoffApi('command',{sessionId:j.sessionId,expectedRevision:j.revision,requestId:dcRequestId(),op:'jam:join',value:{}})
+  if(!session)throw Error('Сессия Jam не подтверждена')
+  dc.transition=false;discordApply(session)
+ }catch(e){dc.transition=false;if(dc.checking)await dc.checking;if(discordAmbiguous(e)){dc.unknown=true;dc.unknownUntil=Date.now()+45000;dc.rollbackLocal=local;discordRemember(true)}const known=await discordRefresh();if(known&&!dc.session&&!dc.unknown)discordRestoreLocal(local);else if(!dc.session){dc.unknown=true;dc.rollbackLocal=local;discordRemember(true)}notice(e.message)}
+ finally{discordRenderMenu()}
+}
+function discordJamMode(mode){return discordCommand('jam:mode',{mode})}
+function discordJamDj(k){const m=dc.session?.jam?.members[k];if(m)discordCommand('jam:dj',{userId:m.userId,enabled:m.role!=='dj'})}
+function discordJamSuggestion(k,action){const s=dc.session?.jam?.suggestions[k];if(s&&['vote','accept','reject'].includes(action))discordCommand('jam:'+action,{key:s.track.key})}
+function discordSuggest(i){
+ const track=discordMetadata(i)
+ if(!track)return notice('Этот источник недоступен в Discord')
+ discordCommand('jam:suggest',{track})
+ if(pop.open&&mode!=='discordConnect')pop.close()
+}
+function discordNowHtml(){
+ if(!dc.session?.permissions?.owner)return ''
+ return '<section class="dcSession"><h3>Now Playing в Discord</h3>'+
+ (!dcNowPlaying?'<button class="nav" onclick="discordLoadNow()">Выбрать текстовый канал</button>':
+ '<small>'+(dcNowPlaying.enabled?'Карточка включена':'Карточка выключена')+'</small><select id="dcNowChannel" aria-label="Текстовый канал Discord">'+dcNowChannels.map((c,k)=>'<option value="'+k+'" '+(c.id===dcNowPlaying.channelId?'selected ':'')+(c.available===false?'disabled ':'')+'>'+esc(c.name||'Канал')+'</option>').join('')+'</select>'+
+ '<button class="nav" onclick="discordConfigureNow()">Сохранить канал</button>'+(dcNowPlaying.enabled?'<button class="nav" onclick="discordConfigureNow(true)">Выключить карточку</button>':''))+'</section>'
+}
+async function discordLoadNow(){
+ try{const {channels,config}=await discordApi('now-playing/channels');dcNowChannels=Array.isArray(channels)?channels:[];dcNowPlaying=config||{enabled:false};discordRenderMenu()}catch(e){notice(e.message)}
+}
+async function discordConfigureNow(off=false){
+ const el=document.getElementById('dcNowChannel'),channel=dcNowChannels[Number(el?.value)]
+ if(!off&&!channel?.id)return notice('Выберите текстовый канал')
+ try{await discordApi('now-playing',off?{enabled:false}:{channelId:channel.id});await discordLoadNow()}catch(e){notice(e.message)}
+}
+
+// Operator-approved server media: metadata only. The server independently authorizes identifiers.
+async function discordLoadLibrary(){
+ if(dc.libraryLoading)return
+ dc.libraryLoading=true;discordRenderMenu()
+ try{
+  const {tracks:items}=await discordApi('library')
+  dc.library=(Array.isArray(items)?items:[]).slice(0,200).map(discordTrackMetadata).filter(Boolean)
+  dc.libraryLoaded=true
+  if(dc.libraryChoice&&!dc.library.some(t=>t.key===dc.libraryChoice.key))dc.libraryChoice=null
+ }catch(e){dc.library=[];dc.libraryChoice=null;if(e.status===404)dc.libraryLoaded=true;else notice(e.message)}
+ finally{dc.libraryLoading=false;discordRenderMenu()}
+}
+function discordLibraryPick(k){
+ const track=dc.library[k]
+ if(!track||dc.transition||dc.unknown)return
+ if(dc.session)return discordCommand('play',{queue:[track],currentIndex:0,position:0,playing:true})
+ dc.libraryChoice=track;discordRenderMenu();notice('Теперь выберите голосовой канал')
+}
+function discordLibraryHtml(){
+ if(dc.libraryLoading)return '<p role="status">Загружаем серверную медиатеку…</p>'
+ return '<h3>Серверная медиатека</h3><p>Разрешённые сервером записи. Воспроизведение только в Discord.</p>'+
+ (dc.library.length?dc.library.map((t,k)=>'<button class="dcDevice" '+(dc.transition||dc.unknown?'disabled ':'')+'onclick="discordLibraryPick('+k+')">'+ic('music-2')+'<span>'+esc(t.name)+(t.artist?' · '+esc(t.artist):'')+'</span>'+(dc.libraryChoice?.key===t.key?ic('check'):'')+'</button>').join(''):'<p>Нет доступных серверных записей.</p>')+
+ (dc.libraryChoice?'<p role="status">Выбрано: '+esc(dc.libraryChoice.name)+'. Укажите голосовой канал.</p><button class="nav" onclick="dc.libraryChoice=null;discordRenderMenu()">Отменить выбор</button>':'')+'<button class="nav" onclick="discordLoadLibrary()">Обновить серверную медиатеку</button>'
+}

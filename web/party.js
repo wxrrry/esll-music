@@ -130,6 +130,7 @@ async function leaveParty(){
  notice('Вы вышли из Jam-комнаты')
 }
 async function syncPartyHost(transfer){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive()){if(transfer)notice('Передайте управление Discord-сессией через её настройки');return}
  if(!partyState?.code||!partyState.isHost)return
  if(partySyncBusy){partyPending=true;return}
  partySyncBusy=true
@@ -157,6 +158,7 @@ async function syncPartyHost(transfer){
  }catch{relayState(true);if(partyState?.isHost){clearTimeout(partyEventTimer);partyEventTimer=setTimeout(syncPartyHost,5000)}}finally{partySyncBusy=false;if(partyPending){partyPending=false;syncPartyHost()}}
 }
 async function pollPartyListener(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!partyState?.code||partyState.isHost||listenerBusy||Date.now()<jamTiming.retryAt)return
  listenerBusy=true
  const code=partyState.code
@@ -251,6 +253,7 @@ async function copyPartyTgLink(){
  catch{notice(link)}
 }
 function openParty(){
+ if(typeof dc!=='undefined'&&dc.session?.jam)return openDiscordConnect()
  if(partyState?.code){
   const members=(partyState.members||[]).map(m=>'<span class="filterBadge">'+esc(m)+'</span>').join('')
   const html='<div class="partyBox">'
@@ -261,7 +264,7 @@ function openParty(){
    +'<div class="fxFooter" style="margin-top:16px"><button onclick="leaveParty()">Выйти</button><button class="cta" onclick="pop.close()">Готово</button></div>'
    +'</div>'
   watchJam()
-  modal('Jam-комната',html.replace('<div class="fxFooter"',jamPanel()+'<div class="fxFooter"'),'party')
+  modal('Jam-комната',html.replace('<div class="fxFooter"',(typeof dc!=='undefined'&&dc.enabled?'<button class="deviceAction" onclick="openDiscordConnect()">Discord Jam</button>':'')+jamPanel()+'<div class="fxFooter"'),'party')
   renderJamPanel()
   return
  }
@@ -270,7 +273,7 @@ function openParty(){
   +'<button class="cta" style="width:100%;margin:10px 0 18px" onclick="createParty()">'+ic('radio')+'Создать Jam-комнату</button>'
   +'<form class="accountForm" onsubmit="event.preventDefault();joinParty(this.code.value)"><input name="code" placeholder="Код комнаты (6 символов)" maxlength="6" required style="text-transform:uppercase"><button class="cta">Войти</button></form>'
   +'</div>'
- modal('Jam-комната',html,'party')
+ modal('Jam-комната',html+(typeof dc!=='undefined'&&dc.enabled?'<button class="deviceAction" onclick="openDiscordConnect()">Discord Jam</button>':''),'party')
 }
 window.addEventListener('load',()=>{
  try{

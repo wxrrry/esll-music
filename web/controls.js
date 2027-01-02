@@ -5,7 +5,7 @@ function studioPanel(){
  const remaining=sleepAt>Date.now()?Math.ceil((sleepAt-Date.now())/60000):0
  const timer=[0,15,30,45,60].map(n=>'<button type="button" aria-pressed="'+(n===(remaining?sleepChoice:0))+'" aria-label="'+(n?n+' минут':'Отключить таймер')+'" onclick="chooseSleep('+n+')">'+(n?n+' мин':'Выкл')+'</button>').join('')
  modal('Студия и устройства','<div class="studioMenu">'+
- row('smartphone','ESLL Connect','openConnect()')+
+ row('smartphone','ESLL Connect','openConnect()')+(typeof dc!=='undefined'&&dc.enabled?row('monitor','Discord Connect','openDiscordConnect()'):'')+
  (desktopMode?row('picture-in-picture-2','Мини-плеер','toggleMini()'):'')+
  row('palette','Оформление','customStudio()')+
  row('sliders-horizontal','Звук'+(bpm?' · '+bpm+' BPM':''),'openAudioFx()')+

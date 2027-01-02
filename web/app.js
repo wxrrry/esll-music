@@ -24,6 +24,7 @@ if(state.version!==2){
 let page='home',id=-1,offset=0,queue=[],shuffle=false,repeat='off',mode='',shown=[],mix=false,navHistory=['home'],navIndex=0,navigatingHistory=false,pendingResumeTime=0,lastResumeSave=0
 function repeatMode(){return repeat===true?'one':repeat===false?'off':(repeat||'off')}
 function cycleRepeat(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive()){const r=repeatMode();discordCommand('repeat',r==='off'?'all':r==='all'?'one':'off');return}
  const cur=repeatMode()
  repeat=cur==='off'?'all':cur==='all'?'one':'off'
  saveResume(true);draw()
@@ -87,16 +88,16 @@ async function removeLocalTrack(i){
 }
 function offlineEntry(t){return t?.key?offlineMap.get(t.key)||null:null}
 function saveResume(force=false){
- if(id<0||!tracks[id])return
+ if(id<0||!tracks[id]||tracks[id].discordOnly)return
  const now=Date.now()
  if(!force&&now-lastResumeSave<3000)return
  lastResumeSave=now
  const t=tracks[id]
- const pos=pendingResumeTime||((!t.source||usingAudio())&&Number.isFinite(audio.currentTime)?audio.currentTime:Number(seek.value)*(t.d||0)/1000)
+ const pos=typeof discordRemoteActive==='function'&&discordRemoteActive()&&dc.session?discordPosition():pendingResumeTime||((!t.source||usingAudio())&&Number.isFinite(audio.currentTime)?audio.currentTime:Number(seek.value)*(t.d||0)/1000)
  const data={
   track:(t.source||t.localSaved)?t:null,
   key:t.key||'',
-  queueTracks:queue.map(i=>tracks[i]).filter(t=>t?.key&&!t.removed&&(t.source||t.localSaved)).map(t=>{
+  queueTracks:queue.map(i=>tracks[i]).filter(t=>t?.key&&!t.removed&&!t.discordOnly&&(t.source||t.localSaved)).map(t=>{
    const {key,source,ref,name,artist,d,genre,bpm,cover,album,link,access,localSaved,url}=t
    return {key,source,ref,name,artist,d,genre,bpm,cover:cover?.startsWith?.('data:')?'':cover,album,link,access,localSaved,url:localSaved?url:undefined}
   }),
@@ -125,7 +126,7 @@ function restoreResume(){
      seek.style.setProperty('--v',seek.value/10+'%')
     }
    }
-   if(state.autoResume)setTimeout(()=>{if(id===idx&&!isPlaying())start(idx,queue,mix)},800)
+   if(state.autoResume)setTimeout(async()=>{if(typeof discordBeforeAutoResume==='function'&&!await discordBeforeAutoResume())return;if(id===idx&&!isPlaying())start(idx,queue,mix)},800)
   }
  }catch{}
 }
@@ -186,7 +187,7 @@ if(state.noClips)for(const t of tracks)if(t.match&&isFragment(t.match))delete t.
 function persistLibrary(){
  const useful=new Set([...state.fav,...state.recent,...state.lists.flatMap(l=>l.slice(1))])
  const remote=[],map=new Map()
- tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&useful.has(i))map.set(i,remote.push(t)-1)})
+ tracks.forEach((t,i)=>{if((t.source||t.localSaved)&&!t.removed&&!t.discordOnly&&useful.has(i))map.set(i,remote.push(t)-1)})
  const pack=ids=>ids.filter(i=>map.has(i)).map(i=>map.get(i))
  try{localStorage[libraryKey('esll1')]=JSON.stringify({...state,...globalSound(),remote,fav:pack(state.fav),recent:pack(state.recent),lists:state.lists.map(([name,...ids])=>[name,...pack(ids)])});return true}catch{healthEvent('storage');notice('Недостаточно места в браузере для сохранения');return false}
 }
@@ -298,6 +299,7 @@ function dislike(i){
 }
 function heart(i){return btn('heart',state.fav.includes(i)?'Убрать из избранного':'В избранное','like('+i+')',state.fav.includes(i)?'on':'')}
 function like(i){
+ if(tracks[i]?.discordOnly)return
  if(i<0)return
  const adding=!state.fav.includes(i)
  state.fav=adding?[i,...state.fav]:state.fav.filter(x=>x!==i)
@@ -412,7 +414,7 @@ if(mobileTabsEl){
  ].join('')
 }
 if(typeof syncTelegramBackButton==='function')syncTelegramBackButton()
-let all=tracks.map((_,i)=>i),playing=isPlaying()
+let all=tracks.map((_,i)=>i).filter(i=>!tracks[i].discordOnly),playing=isPlaying()
 if(page==='words')renderWords();else if(page==='artist')renderArtist();else if(page==='album')renderAlbum()
 else if(page==='home')renderHome()
 else if(page==='library')renderLibrary()
@@ -428,12 +430,12 @@ if(list&&listMetaOf(list[0]).rule)ids=smartTracks(listMetaOf(list[0]).rule)
 const plMeta=list?listMetaOf(list[0]):null
 const plHead=list?'<div class="plHeader">'+playlistArt(list[0],list[1])+'<div class="plHeadInfo"><small>ПЛЕЙЛИСТ · <span id="listCount">'+(ids.length)+'</span></small><h2>'+esc(list[0])+'</h2>'+(plMeta.desc?'<p>'+esc(plMeta.desc)+'</p>':'')+'</div>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>':'<div class="title"><h2>'+esc(pages[page][1])+'</h2>'+(ids.length?btn('play','Слушать','selectTrack(shown[0])','round'):'')+'</div>'
 view.innerHTML=plHead+(list||page==='fav'?listBar(list):'')+(list?manageList()+listTools(ids):page==='recent'&&ids.length?'<button class="clearRecent" onclick="state.recent=[];save();draw();scheduleWave()">Очистить историю</button>':page==='queue'&&queue.length?'<div class="chips"><button onclick="shuffleQueue()">Перемешать</button><button onclick="saveQueueAsPlaylist()">Сохранить в плейлист</button><button onclick="clearQueue()">Очистить</button></div>':'')+(page==='local'?offlineSectionHtml()+'<p>Аудио остаётся на устройстве — также можно перетащить файлы прямо в окно. Для поиска обложек используются название и исполнитель.</p><br><button class="cta" onclick="files.click()">Выбрать файлы</button><br><br>':'')+'<div id="trackResults">'+(list&&!ids.length&&!listTerm&&!plMeta.rule?'<p>Найдите песню и нажмите на три точки рядом с ней, чтобы добавить её в плейлист.</p>':rows(ids))+'</div>'}
-song.innerHTML=id<0?'<button class="pickSong" onclick="expand()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'</div>'+heart(id)+dislikeBtn(id)+(typeof isTelegramApp==='function'&&isTelegramApp()?btn('send','Отправить в чат Telegram','sendTrackToTelegram('+id+')'):'')+btn('share-2','Поделиться треком','shareTrack('+id+')')
+song.innerHTML=id<0?'<button class="pickSong" onclick="expand()">'+ic('music-2')+'Выбрать трек</button>':'<div class="songMeta"><button onclick="expand()">'+art(id)+info(id)+'</button>'+sourceCredit(id)+'<button id="discordDeviceTag" class="dcDeviceTag" hidden onclick="openDiscordConnect()"></button></div>'+(tracks[id].discordOnly?'':heart(id)+dislikeBtn(id)+(typeof isTelegramApp==='function'&&isTelegramApp()?btn('send','Отправить в чат Telegram','sendTrackToTelegram('+id+')'):'')+btn('share-2','Поделиться треком','shareTrack('+id+')'))
 const rm=repeatMode()
 buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',shuffle?'on':'')+btn('skip-back','Предыдущий','step(-1)')+btn(starting?'loader':playing?'pause':'play',starting?'Отменить загрузку':playing?'Пауза':'Играть','toggle()',starting?'round starting':'round')+btn('skip-forward','Следующий','step(1)')+btn(rm==='one'?'repeat-1':'repeat',rm==='one'?'Повтор трека':rm==='all'?'Повтор очереди':'Повтор выключен','cycleRepeat()',rm!=='off'?'on':'')
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
-refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot)}
+refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot);if(typeof discordPaint==='function')discordPaint()}
 function shiftCards(d){const n=dailyGroups().length;if(!n)return;offset=(offset+d+n)%n;draw()}
 let mobileAudioUnlocked=false
 function unlockMobileAudio(){
@@ -451,6 +453,8 @@ function unlockMobileAudio(){
 }
 function selectTrack(i){if(page==='queue')return start(i,queue,mix);start(i,shown)}
 function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive()){if(!retry&&!automatic)discordPlayTrack(i,ids,w);return}
+ if(tracks[i]?.discordOnly)return notice('Эта запись доступна только в Discord Connect')
  if(!retry&&typeof resetTrackWave==='function'&&(!w||ids!==queue||radioPending))resetTrackWave()
  if(i!==id){pendingResumeTime=0;lostPlayback=null}
  if(!retry)exactSelection=fromSearch?i:-1
@@ -504,8 +508,9 @@ function start(i,ids,w=false,retry=false,automatic=false,fromSearch=false){
  }
  loadedAudio=i;prepareAudioCors(tracks[i].url);audio.src=tracks[i].url;playAudio();draw()
 }
-function playAudio(){partyLaunch(()=>audio.play()).catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
+function playAudio(){if(typeof discordRemoteActive==='function'&&discordRemoteActive())return;partyLaunch(()=>audio.play()).catch(e=>{if(e.name!=='AbortError')modal('Ошибка','<p>Браузер не смог воспроизвести файл.</p>')})}
 function toggle(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordToggle()
  lostPlayback=null
  if(typeof radioPending!=='undefined'&&radioPending){resetTrackWave();draw();return}
  if(starting){
@@ -522,6 +527,7 @@ function toggle(){
  audio.paused?playAudio():audio.pause()
 }
 function step(d,automatic=false){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive()){if(!automatic)discordCommand(d>0?'next':'previous');return}
  if(automatic)autoSkipped=new Set([id])
  if(!queue.length)return wave()
  const k=queue.indexOf(id),n=queue.length
@@ -530,10 +536,10 @@ function step(d,automatic=false){
  start(queue[(k+d+n)%n],queue,mix,false,automatic)
 }
 function modal(title,html,m=''){hideFinder();mode=m;pop.innerHTML='<div class="title"><h2>'+title+'</h2>'+btn('x','Закрыть','pop.close()')+'</div>'+html;if(!pop.open)pop.showModal();syncTelegramBackButton();icons()}
-function expand(){if(typeof mini!=='undefined'&&mini)toggleMini();if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
+function expand(){if(tracks[id]?.discordOnly)return openDiscordConnect();if(typeof mini!=='undefined'&&mini)toggleMini();if(id<0)return findTracks();if(page==='words')go(previousPage);else lyrics(id)}
 function createList(i=-1){modal('Новый плейлист','<form onsubmit="event.preventDefault();make(this.nick.value,'+i+')"><input name="nick" required pattern=".*\\S.*" autofocus placeholder="Название" maxlength="50"><button class="cta">Создать</button></form>')}
 function make(n,i){n=n.trim();if(!n||Object.hasOwn(Object.prototype,n)||state.lists.some(l=>l[0]===n))return notice('Выберите другое название');state.lists.push(i<0?[n]:[n,i]);save();go(state.lists.length-1)}
-function options(i){menuQueue=!results.hidden?[...resultIds]:[...shown];if(!menuQueue.includes(i))menuQueue=[i];modal('Трек',trackTools(i)+'<p>Добавить в плейлист</p>'+state.lists.map(([n,...ids],k)=>'<button class="nav" onclick="editList('+k+','+i+')">'+ic(ids.includes(i)?'minus-circle':'plus-circle')+esc(n)+'</button>').join('')+'<button class="nav" onclick="createList('+i+')">'+ic('plus')+'Новый плейлист</button><button class="nav" onclick="enqueue('+i+')">'+ic('list-plus')+'Играть следующим</button><button class="nav" onclick="enqueueLast('+i+')">'+ic('list-end')+'Добавить в конец очереди</button>')}
+function options(i){if(tracks[i]?.discordOnly)return openDiscordConnect();menuQueue=!results.hidden?[...resultIds]:[...shown];if(!menuQueue.includes(i))menuQueue=[i];modal('Трек',trackTools(i)+'<p>Добавить в плейлист</p>'+state.lists.map(([n,...ids],k)=>'<button class="nav" onclick="editList('+k+','+i+')">'+ic(ids.includes(i)?'minus-circle':'plus-circle')+esc(n)+'</button>').join('')+'<button class="nav" onclick="createList('+i+')">'+ic('plus')+'Новый плейлист</button><button class="nav" onclick="enqueue('+i+')">'+ic('list-plus')+'Играть следующим</button><button class="nav" onclick="enqueueLast('+i+')">'+ic('list-end')+'Добавить в конец очереди</button>')}
 function enqueue(i){if(typeof enqueueNext==='function')return enqueueNext(i);if(i!==id){queue=queue.filter(x=>x!==i);queue.splice(queue.indexOf(id)+1,0,i)}pop.close();go('queue')}
 function editList(k,i){let l=state.lists[k];if(listMetaOf(l[0]).rule)return notice('Состав задаётся правилами');recordList(l);if(l.includes(i))l.splice(l.indexOf(i),1);else l.push(i);save();pop.close();draw()}
 files.onchange=()=>{importFiles(Array.from(files.files));files.value=''}
@@ -542,6 +548,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('aside,#menu'))side.c
 document.onkeydown=shortcuts
 monitorStream()
 audio.onplaying=()=>{
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive()){audio.pause();return}
  clearTimeout(stalledTimer)
  if(loadedAudio!==id||!tracks[id]||tracks[id].source&&!usingAudio())return
  if(pendingResumeTime>0&&audio.duration&&pendingResumeTime<audio.duration-2){
@@ -553,8 +560,9 @@ audio.onplaying=()=>{
 }
 audio.addEventListener('seeked',()=>partyChanged(true))
 audio.addEventListener('ratechange',()=>partyChanged())
-audio.onpause=()=>{partyChanged();saveResume(true);draw()};audio.onended=()=>repeatMode()==='one'?playAudio():advanceQueue()
+audio.onpause=()=>{if(typeof discordRemoteActive==='function'&&discordRemoteActive())return;partyChanged();saveResume(true);draw()};audio.onended=()=>{if(typeof discordRemoteActive==='function'&&discordRemoteActive())return;repeatMode()==='one'?playAudio():advanceQueue()}
 audio.ontimeupdate=()=>{
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!tracks[id]||tracks[id].source&&!usingAudio())return
  if(loadedAudio===id&&!audio.paused&&audio.currentTime>0.2){
   clearTimeout(clockTimer);clearTimeout(stalledTimer)
@@ -562,9 +570,9 @@ audio.ontimeupdate=()=>{
  }
  syncWords(audio.currentTime);pos.textContent=time(audio.currentTime);seek.value=1000*audio.currentTime/(audio.duration||1);seek.style.setProperty('--v',seek.value/10+'%');saveResume(false)
 }
-seek.oninput=()=>{if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
-vol.oninput=()=>{audio.muted=false;audio.volume=vol.value/100}
-audio.onvolumechange=()=>{if(typeof overlap!=='undefined'&&overlap)overlap.muted=audio.muted;if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
+seek.oninput=()=>{if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordSeek((dc.session?.duration||dc.session?.track?.d||0)*seek.value/1000);if(!tracks[id])return;if(tracks[id].source&&!usingAudio())remoteSeek();else if(audio.duration)audio.currentTime=audio.duration*seek.value/1000;partyChanged(true);saveResume(true);if(typeof refreshIntegration==='function')refreshIntegration(true)}
+vol.oninput=()=>{if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordSetVolume(vol.value/100);audio.muted=false;audio.volume=vol.value/100}
+audio.onvolumechange=()=>{if(typeof discordPaint==='function'&&discordRemoteActive()){discordPaint();return}if(typeof overlap!=='undefined'&&overlap)overlap.muted=audio.muted;if(!(typeof isCrossfading==='function'&&isCrossfading()))localStorage.volume=audio.volume;syncVolume();mute.innerHTML=ic(audio.muted||!audio.volume?'volume-x':'volume-2');vol.style.setProperty('--v',audio.muted?'0%':vol.value+'%');icons()}
 window.addEventListener('pagehide',()=>saveResume(true))
 if(desktopMode)window.addEventListener('beforeunload',()=>saveResume(true))
 else bindWebPlayback(audio)
@@ -585,7 +593,7 @@ document.addEventListener('drop',e=>{
  if(audioFiles.length)importFiles(audioFiles)
  else notice('Поддерживаются только аудиофайлы')
 })
-audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initTelegramApp==='function')Promise.resolve(initTelegramApp()).finally(()=>{if(typeof initEsllId==='function')initEsllId()});else if(typeof initEsllId==='function')initEsllId()
+audio.volume=Number(localStorage.volume??.7);vol.value=audio.volume*100;save();restoreResume();initFeatures();draw();loadWave();loadOfflineList();if(typeof loadReleases==='function')loadReleases();if(typeof initTelegramApp==='function')Promise.resolve(initTelegramApp()).finally(()=>{if(typeof initEsllId==='function')Promise.resolve(initEsllId()).finally(()=>{if(typeof discordInit==='function')discordInit()})});else if(typeof initEsllId==='function')Promise.resolve(initEsllId()).finally(()=>{if(typeof discordInit==='function')discordInit()})
 
 installStudio()
 installPlayerTools()

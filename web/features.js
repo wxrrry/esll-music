@@ -16,7 +16,7 @@ function shortcuts(e){
  if(e.key==='ArrowRight')step(1)
  if(e.key==='ArrowLeft')step(-1)
  if(id>=0&&e.code==='KeyL')like(id)
- if(e.code==='KeyM')audio.muted=!audio.muted
+ if(e.code==='KeyM'){if(typeof discordMute==='function')discordMute();else audio.muted=!audio.muted}
  if(e.code==='KeyQ')toggleQueueDrawer()
 }
 let pendingQueue=[]
@@ -171,6 +171,7 @@ function buildQueue(i,ids,continuation){
  return shuffle?[i,...randomizeTail(list.filter(n=>n!==i),0)]:list
 }
 function toggleQueueShuffle(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordCommand('shuffle',!shuffle)
  shuffle=!shuffle
  const pos=queue.indexOf(id)+1
  if(shuffle){
@@ -186,6 +187,7 @@ function toggleQueueShuffle(){
 }
 function checkpointQueue(){queueUndo={id,queue:queue.slice(),wave:typeof mix!=='undefined'&&mix,anchor:typeof waveAnchor==='undefined'?-1:waveAnchor}}
 function undoQueue(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return notice('Удалённая очередь управляется сервером')
  if(queueUndo?.id!==id)return
  queue=queueUndo.queue
  if(typeof mix!=='undefined')mix=queueUndo.wave
@@ -205,6 +207,7 @@ function syncQueueState(){
  if(typeof draw==='function'&&page==='queue')draw()
 }
 function enqueueNext(i){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordEnqueue(i,true)
  if(!tracks[i])return
  if(i===id)return notice('Этот трек уже играет')
  checkpointQueue()
@@ -220,6 +223,7 @@ function enqueueNext(i){
  if(typeof notice==='function')notice('Играет следующим: '+tracks[i].name)
 }
 function enqueueLast(i){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordEnqueue(i,false)
  if(!tracks[i])return
  if(i===id)return notice('Этот трек уже играет')
  checkpointQueue()
@@ -234,6 +238,7 @@ function enqueueLast(i){
  if(typeof notice==='function')notice('Добавлено в очередь: '+tracks[i].name)
 }
 function moveQueueTrack(i,dir){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordMoveQueue(i,dir)
  const curIdx=id>=0?queue.indexOf(id):-1
  const minPos=curIdx>=0?curIdx+1:0
  const k=queue.indexOf(i,minPos)
@@ -249,6 +254,7 @@ function moveQueueTrack(i,dir){
  syncQueueState()
 }
 function reorderQueueTrack(from,to){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordReorderQueue(from,to)
  if(from===to||from===id||to===id)return
  const curIdx=id>=0?queue.indexOf(id):-1
  const minPos=curIdx>=0?curIdx+1:0
@@ -261,6 +267,7 @@ function reorderQueueTrack(from,to){
  syncQueueState()
 }
 function shuffleQueue(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordCommand('shuffle',true)
  const curIdx=id>=0?queue.indexOf(id):-1
  const startAt=curIdx>=0?curIdx+1:0
  const rest=queue.slice(startAt)
@@ -271,6 +278,7 @@ function shuffleQueue(){
  if(typeof notice==='function')notice('Очередь перемешана')
 }
 function clearQueue(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordClearQueue()
  checkpointQueue()
  if(typeof resetTrackWave==='function')resetTrackWave()
  if(typeof waitingWave!=='undefined')waitingWave=false
@@ -280,6 +288,7 @@ function clearQueue(){
  if(typeof notice==='function')notice('Очередь очищена')
 }
 function saveQueueAsPlaylist(){
+ if(queue.some(i=>tracks[i]?.discordOnly))return notice('Серверные записи нельзя сохранять в локальный плейлист')
  const items=[...(tracks[id]?[id]:[]),...upcomingQueue()]
  if(!items.length)return
  const now=new Date()
@@ -619,6 +628,7 @@ function adjustLyrics(delta){
  syncWords(lyricClock())
 }
 function lyricClock(){
+ if(typeof discordRemoteActive==='function'&&dc.session)return discordPosition()
  return usingAudio()&&Number.isFinite(audio.currentTime)?audio.currentTime:(Number(seek.value)||0)*(tracks[id]?.d||0)/1000
 }
 function lyricToolbar(){
@@ -633,7 +643,7 @@ function renderWords(){
  const t=tracks[id]
  if(!t)return
  const ver=resolved(id)
- const audioSource=activeFile?.ytDirect?'YouTube':activeFile?.offline?'Офлайн':activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
+ const audioSource=typeof dc!=='undefined'&&dc.session?'Discord':activeFile?.ytDirect?'YouTube':activeFile?.offline?'Офлайн':activeFile||!t.source?'Мои файлы':ver?provider(ver):sourceLabel(id)
  const empty=!lines.length&&(!wordsHtml.includes('class="lyrics"')||/Текст не найден|Инструментальная композиция/.test(wordsHtml))
  const visual=state.playerView||'lyrics'
  const stamp=wordJob+'-'+visual+'-'+id+'-'+(empty?'empty':lines.length?'synced':'plain')
@@ -664,6 +674,7 @@ function renderWords(){
  }
 }
 function jump(t){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return discordSeek(t)
  if(!tracks[id])return;if(!tracks[id].source||usingAudio())audio.currentTime=t
  else if(remote&&tracks[id].d){remote.seekTo(t*1000,true);updateTime(t,tracks[id].d)}
  if(typeof partyChanged==='function')partyChanged(true)
@@ -699,6 +710,7 @@ function syncWords(seconds,fromRaf=false){
  if(!fromRaf&&!wordRaf&&isPlaying())wordRaf=requestAnimationFrame(tickWordLoop)
 }
 async function lyrics(i){
+ if(tracks[i]?.discordOnly)return notice('У серверной записи нет локального текста')
  if(i!==id){pop.close();await start(i,menuQueue.length?menuQueue:[i]);if(id!==i)return}
  const token=++wordJob,t=tracks[id];wordId=id;lines=[];wordSource='Ищем текст';directGenius=false
  const params={artist:t.artist,q:t.name,video:+!!t.video,d:t.d||0}

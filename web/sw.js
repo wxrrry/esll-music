@@ -1,4 +1,4 @@
-const CACHE_NAME = 'esll-shell-v3.1.12'
+const CACHE_NAME = 'esll-shell-v3.1.12-discord-connect'
 
 self.addEventListener('install', () => {
   self.skipWaiting()

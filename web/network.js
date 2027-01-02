@@ -57,10 +57,11 @@ function qrImage(text){
 function networkTrackTools(i){
  return (typeof feedbackHtml==='function'?feedbackHtml(i):'')+(netTrack(i)?'<button class="nav" onclick="pinTrack('+i+')">'+ic('bookmark')+'Закрепить в профиле</button>':'')+'<button class="nav" onclick="whyTrack('+i+')">'+ic('sparkles')+'Почему этот трек?</button>'+
  '<button class="nav" onclick="sendToFriend('+i+')">'+ic('send')+'Отправить другу</button>'+
- (partyState?'<button class="nav" onclick="jamAdd('+i+')">'+ic('list-plus')+'В очередь Jam</button>':'')+
+ (typeof dc!=='undefined'&&dc.session?.jam?'<button class="nav" onclick="discordSuggest('+i+')">'+ic('list-plus')+'Предложить в Discord Jam</button>':partyState?'<button class="nav" onclick="jamAdd('+i+')">'+ic('list-plus')+'В очередь Jam</button>':'')+
  (sharedList?'<button class="nav" onclick="listAdd('+i+')">'+ic('users')+'В совместный плейлист</button>':'')
 }
 function currentPosition(){
+ if(typeof discordRemoteActive==='function'&&dc.session)return discordPosition()
  return usingAudio()?Number(audio.currentTime)||0:Number(seek.value)*(tracks[id]?.d||0)/1000
 }
 const pairSize=8
@@ -85,7 +86,7 @@ function pairState(page=0){
 }
 function openConnect(){
  if(!connect){
-  modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+deviceList()+'<h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, сетевой очереди и настройкам звука. Пару можно запомнить на доверенных устройствах. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
+  modal('ESLL Connect',studioBack()+'<div class="deviceSetup">'+(typeof dc!=='undefined'&&dc.enabled?'<button class="deviceAction" onclick="openDiscordConnect()">Discord Connect</button>':'')+deviceList()+'<h3>Управлять этим устройством</h3><p>Создайте ключ и введите его на втором устройстве.</p><button class="deviceAction" type="button" onclick="beginConnect()">'+ic('key-round')+'Создать ключ</button><h3>Подключиться к другому устройству</h3><form class="pairForm" onsubmit="event.preventDefault();beginConnect(this.pair.value)"><input required name="pair" aria-label="Ключ устройства" placeholder="Ключ устройства" maxlength="32" autocomplete="off"><button type="submit" class="deviceAction">Подключить</button></form><p>Ключ даёт доступ к управлению, текущему треку, сетевой очереди и настройкам звука. Пару можно запомнить на доверенных устройствах. Локальные файлы остаются на устройстве.</p></div>','connectSetup')
   return
  }
  const code=connect.key.slice(5)
@@ -135,6 +136,7 @@ function pairPosition(s){
  return Math.max(0,(+s.position||0)+(s.playing?Math.max(0,Date.now()-s.at)/1000*(+s.rate||1):0))
 }
 function broadcastPair(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!connect?.host||!connect.peer)return
  connect.last=Date.now()
  emitEvent(connect.key,'snapshot',pairState(connect.page))
@@ -171,6 +173,7 @@ function remoteCommand(op,value){
  return emitEvent(connect.key,'command',{op,value,current:connect.snapshot.current?.key,rev:connect.snapshot.rev})
 }
 function receivePair(e){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  const c=connect,d=e.data
  if(!c||e.sender===clientKey||e.at<c.since-15000||Date.now()-e.at>90000||c.peer&&c.peer!==e.sender)return
  if(e.at>Date.now()+15000)return
@@ -234,6 +237,7 @@ function copyPairSound(){
  Object.assign(state,sound);applySpeed();applyEq();save();notice('Звук синхронизирован')
 }
 async function takePlayback(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return notice('Сначала завершите перенос через Discord Connect')
  const s=connect?.snapshot
  if(!s?.current)return notice('Нет сетевого трека для переноса')
  if(Date.now()-s.at>65000)return notice('Данные устарели. Переподключите устройство.')
@@ -281,6 +285,7 @@ function changeSource(host){
  if(pop.open&&mode==='connect')openConnect()
 }
 function networkPlaying(){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(handOff){
   const h=handOff;handOff=null
   if(tracks[id]?.key===h.key&&Date.now()<h.until){
@@ -473,6 +478,7 @@ function watchJam(){
  if(key)watchChannel(key,onJamEvent,1050)
 }
 function onJamEvent(e){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!partyState||Date.now()-e.at>7200000||e.at>Date.now()+60000)return
  const d=e.data,name=String(e.name||'Участник').slice(0,32)
  const current=partyState.track?.key||tracks[id]?.key
@@ -561,6 +567,8 @@ async function jamQuickSearch(raw){
  finally{jamSearchBusy=false;renderJamSearchResults()}
 }
 async function jamAddItem(item,closePop=false){
+ if(typeof dc!=='undefined'&&dc.session?.jam){const track=safeTrack(item);return track?discordCommand('jam:suggest',{track}):false}
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return false
  const clean=safeTrack(item)
  if(!clean||!jamChannel)return false
  if(jamQueue.some(x=>x.item.key===clean.key)){notice('Трек уже в очереди Jam');return false}
@@ -599,6 +607,7 @@ function jamAdd(i){
  jamAddItem(item,mode!=='party')
 }
 function jamRemove(key){
+ if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
  if(!partyState?.isHost||!jamChannel||!key)return
  if(!jamQueue.some(x=>x.item.key===key))return
  jamQueue=jamQueue.filter(x=>x.item.key!==key)
@@ -640,6 +649,7 @@ function restoreDevice(){
 }
 function installNetwork(){
  setInterval(()=>{
+  if(typeof discordRemoteActive==='function'&&discordRemoteActive())return
   watchJam()
   const timing=document.getElementById('jamTiming')
   if(timing&&partyState)timing.textContent=jamTimingLabel()

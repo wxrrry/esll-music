@@ -2263,7 +2263,7 @@ test('prepareNext pre-warms upcoming YouTube tracks in web mode and skips in eco
 
 test('Service worker caches versioned shell assets and bypasses audio, range and API',()=>{
  const sw=readFileSync('web/sw.js','utf8')
- assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.12'/)
+ assert.match(sw,/const CACHE_NAME = 'esll-shell-v3\.1\.12-discord-connect'/)
  assert.match(sw,/req\.headers\.has\('range'\)/)
  assert.match(sw,/\['audio','video'\]\.includes\(req\.destination\)/)
  assert.match(sw,/url\.pathname\.startsWith\('\/api\/'\)/)
