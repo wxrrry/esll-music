@@ -1,0 +1,62 @@
+name: Discord Connect checks
+on:
+  pull_request:
+  push:
+    branches: ['feature/discord-connect']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      DISCORD_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install ffmpeg -y --no-progress
+      - run: npm ci
+      - run: npm test
+      - run: ffmpeg -version
+      - run: npm run build:web
+      - run: npm run build
+      - name: Check packaged application with no Discord credentials
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          mkdir stage
+          unzip -q artifacts/esll-web.zip -d stage
+          cd stage
+          umask 077
+          printf 'PUBLIC_URL=https://localhost\nSESSION_SECRET=%s\nDISCORD_ENABLED=false\n' "$(openssl rand -hex 32)" > .env
+          sudo install -d -o 1000 -g 1000 -m 700 data
+          trap 'docker compose --profile https logs --tail 35; docker compose --profile https down' EXIT
+          docker compose --profile https up --build --wait --wait-timeout 180
+          docker compose exec -T esll-music-web ffmpeg -version
+          curl --retry 5 --retry-all-errors -fsS http://127.0.0.1:8080/healthz | grep '"ok":true'
+          curl -fsS http://127.0.0.1:8080/ -o /tmp/esll-discord-ci.html
+          grep -q 'data-web' /tmp/esll-discord-ci.html
+          curl -fsS http://127.0.0.1:8080/api/discord/status | grep '"enabled":false'
+      - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'Windows'
+        with:
+          workspaces: desktop
+      - name: Verify Desktop Rust tests
+        if: runner.os == 'Windows'
+        run: cargo test --locked --manifest-path desktop/Cargo.toml
+      - name: Compile Desktop application (no packaging or release)
+        if: runner.os == 'Windows'
+        run: cargo build --locked --manifest-path desktop/Cargo.toml
