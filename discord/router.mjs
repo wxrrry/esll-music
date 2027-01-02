@@ -6,8 +6,10 @@ const json = (res, data, status=200) => {
   res.end(JSON.stringify(data))
 }
 const validId = id => typeof id === 'string' && /^\d{17,20}$/.test(id)
+const validFlow = id => typeof id === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(id)
+const detachedPage=(res,ok)=>{res.writeHead(ok?200:400,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><title>ESLL Discord Connect</title><h1>'+ (ok?'Discord: вернитесь в ESLL Music':'Не удалось завершить привязку Discord') + '</h1><p>'+ (ok?'Подтвердите выбранный аккаунт в приложении ESLL Music. Обновлять эту страницу не нужно.':'Вернитесь в приложение и начните привязку заново.')+'</p></html>')}
 const mutation = new Set(['POST','DELETE'])
-const routes = new Set(['status','me','auth/start','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','settings'])
+const routes = new Set(['status','me','auth/start','auth/pending','auth/confirm','auth/cancel','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','settings'])
 const allowed = path => routes.has(path) || /^guilds\/\d{17,20}\/channels$/.test(path)
 
 export function createDiscordRouter({enabled=false,config={},identity,initialize,initializeAuth,library,now=Date.now}={}) {
@@ -51,6 +53,20 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
         if (req.headers['x-esll-discord']!=='1' || !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')) throw fail(403,'Недопустимый запрос')
         if (!bearer && (!config.origin || req.headers.origin!==config.origin)) throw fail(403,'Недопустимый источник запроса')
       }
+      // Detached callback can be opened in an unauthenticated external browser.
+      // Its only authority is the single-use OAuth state/PKCE: it STAGES an
+      // encrypted grant for the authenticated desktop initiator, never links.
+      if(path==='callback'&&method==='GET'&&!bearer){
+        rate('discord-callback:'+String(req.socket?.remoteAddress||'unknown'),true)
+        const state=url.searchParams.get('state')
+        const auth=await authService()
+        if(auth.callbackMode?.(state)==='detached'){
+          try{
+            const outcome=await auth.callback({mode:'detached',state,code:url.searchParams.get('code'),...(url.searchParams.has('error')?{error:url.searchParams.get('error')}:{})})
+            return detachedPage(res,outcome?.status==='ready')
+          }catch{return detachedPage(res,false)}
+        }
+      }
       const user = await identity(req)
       if (!user?.userId) {
         if (path==='status' && method==='GET') return json(res,{enabled:true,account:null,authenticated:false})
@@ -63,15 +79,30 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
       if (path==='status' && method==='GET') return json(res,{enabled:true,authenticated:true,account:await auth.me(user.userId),settings:settingsFor()})
       if (path==='me' && method==='GET') return json(res,{enabled:true,account:await auth.me(user.userId)})
       if (path==='auth/start' && method==='POST') {
-        if (bearer || !user.sid) throw fail(403,'Привяжите Discord через веб-плеер')
+        if(!bearer&&!user.sid)throw fail(403,'Нет исходной веб-сессии')
         if(await auth.me(user.userId))throw fail(409,'Сначала отвяжите текущий Discord')
-        return json(res,await auth.start(user))
+        return json(res,await auth.start(bearer?{userId:user.userId,sid:'',mode:'detached',restart:true}:user))
       }
       if (path==='callback' && method==='GET') {
         if (bearer || !user.sid) throw fail(403,'Нет исходной веб-сессии')
         if(await auth.me(user.userId))throw fail(409,'Discord уже привязан')
         await auth.callback({...user,code:url.searchParams.get('code'),state:url.searchParams.get('state')})
         res.writeHead(302,{Location:'/', 'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});return res.end()
+      }
+      if(path==='auth/pending'&&method==='GET'){
+        if(!bearer)throw fail(403,'Требуется исходное устройство')
+        const flowId=url.searchParams.get('flowId')
+        if(!validFlow(flowId))throw fail(400,'Некорректная попытка привязки')
+        return json(res,await auth.pending(user.userId,flowId))
+      }
+      if((path==='auth/confirm'||path==='auth/cancel')&&method==='POST'){
+        if(!bearer)throw fail(403,'Требуется исходное устройство')
+        const body=await readBody(req)
+        if(!validFlow(body.flowId))throw fail(400,'Некорректная попытка привязки')
+        if(path==='auth/cancel')return json(res,await auth.cancel(user.userId,body.flowId))
+        if(!validId(body.discordId))throw fail(400,'Некорректный Discord аккаунт')
+        if(await auth.me(user.userId))throw fail(409,'Discord уже привязан')
+        return json(res,{account:await auth.confirm(user.userId,body.flowId,body.discordId)})
       }
       const account = await auth.me(user.userId)
       if (!account) throw fail(409,'Сначала привяжите Discord')

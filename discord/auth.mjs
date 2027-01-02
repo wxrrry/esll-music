@@ -10,6 +10,9 @@ const STATE_TTL = 10 * 60 * 1000
 const ID_RE = /^\d{17,20}$/
 const FLOW_RE = /^[a-zA-Z0-9_-]{43}$/
 const MAX_FLOWS = 10000
+const MAX_DETACHED_FLOWS = 1000
+const MAX_SWEEP_REVOKES = 8
+const MAX_GRANT_OPS = 32
 const MAX_GUILD_PAGES = 10
 const INVITE_PERMISSIONS = String((1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 16n) | (1n << 20n) | (1n << 21n))
 const error = (status, message) => Object.assign(new Error(message), { status })
@@ -150,6 +153,18 @@ export function createDiscordAuth({
     );
     CREATE INDEX IF NOT EXISTS discord_flow_expiration ON discord_oauth_flows(expires_at);
     CREATE INDEX IF NOT EXISTS discord_flow_owner ON discord_oauth_flows(user_id, sid);
+    CREATE TABLE IF NOT EXISTS discord_detached_flows (
+      flow_hash TEXT PRIMARY KEY,
+      state_hash TEXT UNIQUE,
+      user_id TEXT NOT NULL UNIQUE,
+      phase TEXT NOT NULL CHECK (phase IN ('authorizing', 'exchanging', 'ready')),
+      encrypted_verifier TEXT,
+      discord_id TEXT UNIQUE,
+      encrypted_grant TEXT,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS discord_detached_expiration ON discord_detached_flows(expires_at);
+
     CREATE TABLE IF NOT EXISTS discord_preferences (
       user_id TEXT PRIMARY KEY,
       default_volume REAL CHECK (default_volume BETWEEN 0.0 AND 1.0),
@@ -183,7 +198,47 @@ export function createDiscordAuth({
   const addFlow = db.prepare('INSERT INTO discord_oauth_flows VALUES (?, ?, ?, ?, ?)')
   const takeFlow = db.prepare('DELETE FROM discord_oauth_flows WHERE state_hash = ? AND user_id = ? AND sid = ? AND expires_at > ? RETURNING encrypted_verifier')
   const countFlows = db.prepare('SELECT count(*) AS n FROM discord_oauth_flows')
+  const webFlowMode = db.prepare('SELECT 1 FROM discord_oauth_flows WHERE state_hash = ? AND expires_at > ?')
+  const detachedFlowMode = db.prepare("SELECT 1 FROM discord_detached_flows WHERE state_hash = ? AND phase = 'authorizing' AND expires_at > ?")
+  const detachedForUser = db.prepare('SELECT * FROM discord_detached_flows WHERE user_id = ?')
+  const detachedByDiscord = db.prepare('SELECT flow_hash FROM discord_detached_flows WHERE discord_id = ?')
+  const detachedGet = db.prepare('SELECT * FROM discord_detached_flows WHERE flow_hash = ? AND user_id = ?')
+  const detachedCount = db.prepare('SELECT count(*) AS n FROM discord_detached_flows')
+  const detachedAdd = db.prepare(`
+    INSERT INTO discord_detached_flows (flow_hash, state_hash, user_id, phase, encrypted_verifier, expires_at)
+    VALUES (?, ?, ?, 'authorizing', ?, ?)
+  `)
+  const detachedClaim = db.prepare(`
+    UPDATE discord_detached_flows SET phase = 'exchanging', state_hash = NULL
+    WHERE state_hash = ? AND phase = 'authorizing' AND expires_at > ?
+    RETURNING *
+  `)
+  const detachedStage = db.prepare(`
+    UPDATE discord_detached_flows SET phase = 'ready', encrypted_verifier = NULL, discord_id = ?, encrypted_grant = ?
+    WHERE flow_hash = ? AND user_id = ? AND phase = 'exchanging' AND expires_at > ?
+  `)
+  const detachedTake = db.prepare('DELETE FROM discord_detached_flows WHERE flow_hash = ? AND user_id = ? RETURNING *')
+  const detachedTakeUser = db.prepare('DELETE FROM discord_detached_flows WHERE user_id = ? RETURNING *')
+  const detachedExpireUnstaged = db.prepare("DELETE FROM discord_detached_flows WHERE expires_at <= ? AND phase <> 'ready'")
+  const detachedExpiredReady = db.prepare("SELECT flow_hash FROM discord_detached_flows WHERE expires_at <= ? AND phase = 'ready' ORDER BY expires_at LIMIT ?")
+  const detachedTakeExpired = db.prepare("DELETE FROM discord_detached_flows WHERE flow_hash = ? AND expires_at <= ? AND phase = 'ready' RETURNING *")
+  const insertLink = db.prepare('INSERT INTO discord_links (user_id, discord_id, profile_json, encrypted_tokens, updated_at) VALUES (?, ?, ?, ?, ?)')
+  const detachedAad = (row) => JSON.stringify(['detached-v1', row.user_id, row.flow_hash])
+  let sweepRevokes = 0
+
   const locks = new Map()
+  // Identity is unknown before a code exchange. Serialize grant issuance and
+  // revocation, with a bounded queue, to ensure a delayed revoke cannot invalidate
+  // a subsequently issued authorization for the same Discord user/app.
+  let grantTail = Promise.resolve(), grantCount = 0
+  function grantOperation(fn) {
+    if (grantCount >= MAX_GRANT_OPS) return Promise.reject(error(429, 'Слишком много попыток авторизации'))
+    grantCount++
+    const task = grantTail.then(fn)
+    grantTail = task.catch(() => {})
+    return task.finally(() => { grantCount-- })
+  }
+
 
   function locked(userId, fn) {
     const prev = locks.get(userId) || Promise.resolve()
@@ -235,30 +290,226 @@ export function createDiscordAuth({
     try { return await response.json() } catch { throw error(502, 'Некорректный ответ Discord') }
   }
 
-  function start({ userId, sid }) {
-    requireString(userId, 'userId')
-    requireString(sid, 'sid')
-    deleteExpired.run(now())
-    deleteSessionFlows.run(userId, sid)
-    if (countFlows.get().n >= MAX_FLOWS) throw error(429, 'Слишком много попыток авторизации')
-    const state = randomBytes(32).toString('base64url')
-    const verifier = randomBytes(32).toString('base64url')
-    addFlow.run(stateDigest(state), userId, sid, seal(key, userId, { verifier }), now() + STATE_TTL)
+  function authorizeUrl(state, verifier) {
     const params = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirect.href,
       code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       scope: SCOPES.join(' '), state, prompt: 'consent',
     })
-    return { authUrl: OAUTH + '?' + params }
+    return OAUTH + '?' + params
   }
 
-  async function callback({ code, state, userId, sid }) {
+  async function revokeToken(refreshToken) {
+    if (typeof refreshToken !== 'string' || !refreshToken) return false
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64')
+    try {
+      await request(API + '/oauth2/token/revoke', {
+        method: 'POST',
+        headers: { Authorization: 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: refreshToken, token_type_hint: 'refresh_token' }),
+      })
+      return true
+    } catch { return false }
+  }
+
+  async function revokeStaged(row) {
+    if (!row?.encrypted_grant || row.phase !== 'ready') return true
+    try {
+      const { identity, token } = open(key, detachedAad(row), row.encrypted_grant)
+      // A newer attempt may be underway on the original ESLL subject. Check
+      // again inside the grant queue, and never revoke an extant linked/staged grant.
+      return await grantOperation(async () => {
+        if (detachedForUser.get(row.user_id) || byDiscordId.get(identity.id) || detachedByDiscord.get(identity.id)) return false
+        return revokeToken(token.refreshToken)
+      })
+    } catch { return false }
+  }
+
+  function sweepDetached() {
+    detachedExpireUnstaged.run(now())
+    const capacity = MAX_SWEEP_REVOKES - sweepRevokes
+    if (capacity <= 0) return
+    for (const { flow_hash } of detachedExpiredReady.all(now(), capacity)) {
+      const row = detachedTakeExpired.get(flow_hash, now())
+      if (!row) continue
+      sweepRevokes++
+      // Never retain an expired grant indefinitely or trigger an unbounded
+      // request burst. Best-effort remote revocation, with no logging of tokens.
+      void revokeStaged(row).finally(() => { sweepRevokes-- }).catch(() => {})
+    }
+  }
+
+  function startDetached(userId) {
+    if (getLink.get(userId)) throw error(409, 'Сначала отключите прежний аккаунт Discord')
+    sweepDetached()
+    if (detachedForUser.get(userId)) throw error(409, 'Завершите или отмените предыдущую привязку Discord')
+    if (detachedCount.get().n >= MAX_DETACHED_FLOWS) throw error(429, 'Слишком много попыток авторизации')
+    const state = randomBytes(32).toString('base64url')
+    const verifier = randomBytes(32).toString('base64url')
+    const flowId = randomBytes(32).toString('base64url')
+    const row = { flow_hash: stateDigest(flowId), user_id: userId }
+    try {
+      detachedAdd.run(row.flow_hash, stateDigest(state), userId, seal(key, detachedAad(row), { verifier }), now() + STATE_TTL)
+    } catch (e) {
+      if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw error(409, 'Завершите или отмените предыдущую привязку Discord')
+      throw e
+    }
+    return { authUrl: authorizeUrl(state, verifier), flowId }
+  }
+
+  function start({ userId, sid, mode = 'web', restart = false }) {
+    requireString(userId, 'userId')
+    if (mode === 'detached') {
+      if (sid !== undefined && sid !== null && sid !== '' || typeof restart !== 'boolean') {
+        throw error(400, 'Недопустимый способ авторизации Discord')
+      }
+      if (!restart) return startDetached(userId)
+      // Explicit native retry after process restart/lost handle, never from poll.
+      // Supersede only this verified subject's transaction. A late old callback
+      // still cannot write to the new random handle and will discard its grant.
+      return locked(userId, async () => {
+        if (getLink.get(userId)) throw error(409, 'Сначала отключите прежний аккаунт Discord')
+        const previous = detachedTakeUser.get(userId)
+        await revokeStaged(previous)
+        return startDetached(userId)
+      })
+    }
+    const state = randomBytes(32).toString('base64url')
+    const verifier = randomBytes(32).toString('base64url')
+    if (mode !== 'web') throw error(400, 'Недопустимый способ авторизации Discord')
+    requireString(sid, 'sid')
+    deleteExpired.run(now())
+    deleteSessionFlows.run(userId, sid)
+    if (countFlows.get().n >= MAX_FLOWS) throw error(429, 'Слишком много попыток авторизации')
+    addFlow.run(stateDigest(state), userId, sid, seal(key, userId, { verifier }), now() + STATE_TTL)
+    return { authUrl: authorizeUrl(state, verifier) }
+  }
+
+  // Server-only dispatcher: a detached callback is not granted an ESLL identity.
+  // It can stage a grant; only the separately authenticated local app can link it.
+  function callbackMode(state) {
+    if (typeof state !== 'string' || !FLOW_RE.test(state)) return null
+    const hash = stateDigest(state)
+    if (detachedFlowMode.get(hash, now())) return 'detached'
+    if (webFlowMode.get(hash, now())) return 'web'
+    return null
+  }
+
+  async function detachedCallback({ code, state, userId, sid, error: oauthError }) {
+    if (userId || sid) throw error(400, 'Недопустимый способ авторизации Discord')
+    if (typeof state !== 'string' || !FLOW_RE.test(state)) throw error(400, 'Сессия авторизации Discord недействительна')
+    if (!oauthError) requireString(code, 'code', 2048)
+    // Claim exactly once, independently of browser cookies or caller-controlled ESLL identity.
+    const flow = detachedClaim.get(stateDigest(state), now())
+    if (!flow) throw error(400, 'Сессия авторизации Discord истекла или не совпадает')
+    if (oauthError) {
+      detachedTake.get(flow.flow_hash, flow.user_id)
+      return { status: 'expired' }
+    }
+    try {
+      return await grantOperation(async () => {
+        let token, identity
+        try {
+          const active = detachedGet.get(flow.flow_hash, flow.user_id)
+          if (!active || active.phase !== 'exchanging' || active.expires_at <= now()) {
+            throw error(400, 'Сессия авторизации Discord истекла или была отменена')
+          }
+          const { verifier } = open(key, detachedAad(flow), flow.encrypted_verifier)
+          token = normalizeToken(await tokenRequest({
+            grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect.href,
+          }))
+          identity = profile(await apiGet('/users/@me', token.accessToken))
+          if (getLink.get(flow.user_id) || byDiscordId.get(identity.id) || detachedByDiscord.get(identity.id)) {
+            throw error(409, 'Привязка Discord уже существует')
+          }
+          const grant = seal(key, detachedAad(flow), { identity, token })
+          let changed
+          try {
+            changed = detachedStage.run(identity.id, grant, flow.flow_hash, flow.user_id, now()).changes
+          } catch (e) {
+            if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw error(409, 'Привязка Discord уже существует')
+            throw e
+          }
+          if (!changed) throw error(400, 'Сессия авторизации Discord истекла или была отменена')
+          return { status: 'ready' }
+        } catch (e) {
+          detachedTake.get(flow.flow_hash, flow.user_id)
+          // If the app already restarted, discard this stale grant locally
+          // instead of revoking the user's new authorization. Also never revoke
+          // another user's linked or staged grant for the same Discord account.
+          if (token && identity && !detachedForUser.get(flow.user_id) &&
+              !byDiscordId.get(identity.id) && !detachedByDiscord.get(identity.id)) {
+            await revokeToken(token.refreshToken)
+          }
+          throw e
+        }
+      })
+    } catch (e) {
+      // If the bounded grant queue rejected admission, the state is still spent.
+      detachedTake.get(flow.flow_hash, flow.user_id)
+      throw e
+    }
+  }
+
+  function pending(userId, flowId) {
+    requireString(userId, 'userId')
+    if (typeof flowId !== 'string' || !FLOW_RE.test(flowId)) throw error(400, 'Некорректная сессия Discord')
+    const row = detachedGet.get(stateDigest(flowId), userId)
+    if (!row || row.expires_at <= now()) {
+      if (row) sweepDetached()
+      return { status: 'expired' }
+    }
+    if (row.phase !== 'ready') return { status: 'authorizing' }
+    const { identity } = open(key, detachedAad(row), row.encrypted_grant)
+    // Only the authenticated initiating ESLL subject can see candidate identity.
+    return { status: 'ready', account: identity }
+  }
+
+  async function confirm(userId, flowId, discordId) {
+    requireString(userId, 'userId')
+    if (typeof flowId !== 'string' || !FLOW_RE.test(flowId) || typeof discordId !== 'string' || !ID_RE.test(discordId)) {
+      throw error(400, 'Некорректная сессия или аккаунт Discord')
+    }
+    return locked(userId, () => {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const row = detachedGet.get(stateDigest(flowId), userId)
+        if (!row || row.phase !== 'ready' || row.expires_at <= now()) throw error(409, 'Привязка Discord не готова или истекла')
+        const { identity, token } = open(key, detachedAad(row), row.encrypted_grant)
+        if (identity.id !== discordId || row.discord_id !== discordId) throw error(400, 'Не совпадает подтверждаемый аккаунт Discord')
+        if (getLink.get(userId) || byDiscordId.get(discordId)) throw error(409, 'Привязка Discord уже существует')
+        insertLink.run(userId, discordId, JSON.stringify(identity), seal(key, userId, token), now())
+        detachedTake.get(row.flow_hash, userId)
+        db.exec('COMMIT')
+        return identity
+      } catch (e) {
+        db.exec('ROLLBACK')
+        if (e.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint/.test(e.message)) throw error(409, 'Привязка Discord уже существует')
+        throw e
+      }
+    })
+  }
+
+  async function cancel(userId, flowId) {
+    requireString(userId, 'userId')
+    if (typeof flowId !== 'string' || !FLOW_RE.test(flowId)) throw error(400, 'Некорректная сессия Discord')
+    return locked(userId, async () => {
+      const row = detachedTake.get(stateDigest(flowId), userId)
+      if (!row) return { ok: true, revoked: true } // no staged grant belonging to this user
+      return { ok: true, revoked: await revokeStaged(row) }
+    })
+  }
+
+  async function callback(args) {
+    const { code, state, userId, sid, mode = 'web' } = args
+    if (mode === 'detached') return detachedCallback(args)
+    if (mode !== 'web') throw error(400, 'Недопустимый способ авторизации Discord')
     requireString(userId, 'userId')
     requireString(sid, 'sid')
     requireString(code, 'code', 2048)
     if (typeof state !== 'string' || !FLOW_RE.test(state)) throw error(400, 'Сессия авторизации Discord недействительна')
-    return locked(userId, async () => {
+    return locked(userId, () => grantOperation(async () => {
       // Atomic, one-time consumption. Invalid session attempts cannot burn the valid flow.
       const flow = takeFlow.get(stateDigest(state), userId, sid, now())
       if (!flow) throw error(400, 'Сессия авторизации Discord истекла или не совпадает')
@@ -280,7 +531,7 @@ export function createDiscordAuth({
         throw e
       }
       return identity
-    })
+    }))
   }
 
   function me(userId) {
@@ -341,24 +592,16 @@ export function createDiscordAuth({
     requireString(userId, 'userId')
     return locked(userId, async () => {
       deleteOwnerFlows.run(userId)
+      const pendingFlow = detachedTakeUser.get(userId)
       const row = getLink.get(userId)
-      if (!row) return { ok: true, revoked: true }
+      if (!row) return { ok: true, revoked: await revokeStaged(pendingFlow) }
       const t = open(key, userId, row.encrypted_tokens)
-      const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64')
-      let revoked = false
-      try {
-        await request(API + '/oauth2/token/revoke', {
-          method: 'POST',
-          headers: { Authorization: 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ token: t.refreshToken, token_type_hint: 'refresh_token' }),
-        })
-        revoked = true
-      } catch (e) {
-        // Explicit local disconnection remains possible if Discord is offline. The
-        // caller should tell the user to revoke consent in Discord when revoked=false.
-      }
+      // Explicit local disconnection remains possible if Discord is offline.
+      const revoked = await grantOperation(() => revokeToken(t.refreshToken)).catch(() => false)
+      // If staged identity is the linked account, the linked grant was just revoked.
+      const stagedRevoked = pendingFlow?.discord_id === row.discord_id ? true : await revokeStaged(pendingFlow)
       removeLink.run(userId)
-      return { ok: true, revoked }
+      return { ok: true, revoked: revoked && stagedRevoked }
     })
   }
 
@@ -397,5 +640,10 @@ export function createDiscordAuth({
     })
   }
 
-  return { start, callback, me, guilds, unlink, invite, ownerForDiscordId, getSettings, setSettings, close: () => db.close() }
+  const cleanup = setInterval(() => { try { sweepDetached() } catch {} }, 30000)
+  cleanup.unref?.()
+  // Also expire persisted transactions after restart, in bounded batches.
+  sweepDetached()
+  return { start, callback, callbackMode, pending, confirm, cancel, me, guilds, unlink, invite, ownerForDiscordId, getSettings, setSettings,
+    close: () => { clearInterval(cleanup); db.close() } }
 }

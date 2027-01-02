@@ -265,3 +265,314 @@ test('invalid configured preference defaults fail before data storage creation',
   assert.throws(()=>createDiscordAuth({...opts,defaults:{idleTimeout:5}}),{status:400})
   assert.throws(()=>createDiscordAuth({...opts,defaults:{defaultVolume:.8,unexpected:true}}),{status:400})
 })
+
+function detachedStart(auth,userId=USER){
+  const flow=auth.start({userId,sid:'',mode:'detached'})
+  return {...flow,state:new URL(flow.authUrl).searchParams.get('state')}
+}
+function detachedFinish(auth,flow){
+  return auth.callback({code:'fake-detached-code',state:flow.state,mode:'detached'})
+}
+
+test('detached OAuth callback stages encrypted grant only; native owner explicitly confirms exact displayed identity',async t=>{
+  const a=setup(t)
+  const flow=detachedStart(a.auth)
+  assert.match(flow.flowId,/^[a-zA-Z0-9_-]{43}$/)
+  assert.notEqual(flow.flowId,flow.state)
+  assert.ok(!flow.authUrl.includes(flow.flowId))
+  assert.equal(a.auth.callbackMode(flow.state),'detached')
+  assert.deepEqual(a.auth.pending(USER,flow.flowId),{status:'authorizing'})
+  assert.deepEqual(a.auth.pending('other',flow.flowId),{status:'expired'})
+  assert.throws(()=>detachedStart(a.auth),{status:409})
+  const bytes=readFileSync(join(a.dir,'discord-auth.sqlite'))
+  assert.ok(!bytes.includes(Buffer.from(flow.flowId)))
+  assert.ok(!bytes.includes(Buffer.from(flow.state)))
+  const result=await detachedFinish(a.auth,flow)
+  assert.deepEqual(result,{status:'ready'})
+  assert.equal(a.auth.callbackMode(flow.state),null)
+  assert.equal(a.auth.me(USER),null)
+  assert.equal(a.auth.ownerForDiscordId(DISCORD_ID),null)
+  const tokenReq=a.calls[0].init
+  const verifier=tokenReq.body.get('code_verifier')
+  assert.equal(createHash('sha256').update(verifier).digest('base64url'),new URL(flow.authUrl).searchParams.get('code_challenge'))
+  const stagedDb=readFileSync(join(a.dir,'discord-auth.sqlite'))
+  assert.ok(!stagedDb.includes(Buffer.from(TOKEN)))
+  assert.ok(!stagedDb.includes(Buffer.from(REFRESH)))
+  assert.ok(!stagedDb.includes(Buffer.from(verifier)))
+  assert.ok(!stagedDb.includes(Buffer.from(account.username)))
+  const ready=a.auth.pending(USER,flow.flowId)
+  assert.equal(ready.status,'ready')
+  assert.equal(ready.account.id,DISCORD_ID)
+  assert.equal(ready.account.username,account.username)
+  assert.ok(!JSON.stringify(ready).includes(TOKEN))
+  assert.deepEqual(a.auth.pending('other',flow.flowId),{status:'expired'})
+  await assert.rejects(()=>a.auth.confirm('other',flow.flowId,DISCORD_ID),{status:409})
+  await assert.rejects(()=>a.auth.confirm(USER,flow.flowId,'555555555555555555'),{status:400})
+  assert.equal(a.auth.me(USER),null)
+  const linked=await a.auth.confirm(USER,flow.flowId,ready.account.id)
+  assert.deepEqual(linked,ready.account)
+  assert.deepEqual(a.auth.me(USER),ready.account)
+  assert.equal(a.auth.ownerForDiscordId(DISCORD_ID),USER)
+  assert.deepEqual(a.auth.pending(USER,flow.flowId),{status:'expired'})
+  await assert.rejects(()=>a.auth.confirm(USER,flow.flowId,DISCORD_ID),{status:409})
+  await assert.rejects(()=>detachedFinish(a.auth,flow),{status:400})
+  assert.throws(()=>detachedStart(a.auth),{status:409})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token')).length,1)
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+})
+
+test('web and detached callback modes cannot consume each other or accept caller identity',async t=>{
+  const a=setup(t)
+  assert.throws(()=>a.auth.start({userId:USER,sid:SID,mode:'detached'}),{status:400})
+  assert.throws(()=>a.auth.start({userId:USER,sid:SID,mode:'bogus'}),{status:400})
+  const web=authStart(a.auth)
+  const f=detachedStart(a.auth)
+  assert.equal(a.auth.callbackMode(web.searchParams.get('state')),'web')
+  assert.equal(a.auth.callbackMode(f.state),'detached')
+  await assert.rejects(()=>a.auth.callback({mode:'detached',state:web.searchParams.get('state'),code:'fake-code'}),{status:400})
+  await assert.rejects(()=>a.auth.callback({mode:'detached',state:f.state,code:'fake-code',userId:USER,sid:SID}),{status:400})
+  await assert.rejects(()=>a.auth.callback({state:f.state,code:'fake-code',userId:USER,sid:SID}),{status:400})
+  assert.equal(a.calls.length,0)
+  assert.equal(a.auth.callbackMode(web.searchParams.get('state')),'web')
+  assert.equal(a.auth.callbackMode(f.state),'detached')
+  await finish(a.auth,web)
+  assert.equal(a.auth.me(USER).id,DISCORD_ID)
+  await assert.rejects(()=>detachedFinish(a.auth,f),{status:409})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+})
+
+test('detached cancel is owner-scoped, removes staged grant and attempts remote revocation only once',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  await detachedFinish(a.auth,f)
+  await a.auth.cancel('other',f.flowId)
+  assert.equal(a.auth.pending(USER,f.flowId).status,'ready')
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+  assert.deepEqual(await a.auth.cancel(USER,f.flowId),{ok:true,revoked:true})
+  const revoke=a.calls.find(c=>c.url.endsWith('/oauth2/token/revoke'))
+  assert.equal(revoke.init.body.get('token'),REFRESH)
+  assert.equal(a.auth.pending(USER,f.flowId).status,'expired')
+  assert.equal(a.auth.me(USER),null)
+  await assert.rejects(()=>a.auth.confirm(USER,f.flowId,DISCORD_ID),{status:409})
+  assert.deepEqual(await a.auth.cancel(USER,f.flowId),{ok:true,revoked:true})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,1)
+  const g=detachedStart(a.auth)
+  assert.deepEqual(await a.auth.cancel(USER,g.flowId),{ok:true,revoked:true})
+  await assert.rejects(()=>detachedFinish(a.auth,g),{status:400})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token')).length,1)
+})
+
+test('detached expiry invalidates authorizing and ready flows, with best-effort revoke for staged grant',async t=>{
+  const a=setup(t)
+  const stale=detachedStart(a.auth)
+  a.advance(10*60*1000)
+  assert.equal(a.auth.pending(USER,stale.flowId).status,'expired')
+  assert.equal(a.auth.callbackMode(stale.state),null)
+  await assert.rejects(()=>detachedFinish(a.auth,stale),{status:400})
+  assert.equal(a.calls.length,0)
+  const staged=detachedStart(a.auth)
+  await detachedFinish(a.auth,staged)
+  a.advance(10*60*1000)
+  assert.equal(a.auth.pending(USER,staged.flowId).status,'expired')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,1)
+  await assert.rejects(()=>a.auth.confirm(USER,staged.flowId,DISCORD_ID),{status:409})
+  assert.equal(a.auth.me(USER),null)
+  assert.deepEqual(a.auth.pending(USER,staged.flowId),{status:'expired'})
+})
+
+test('detached grant can be staged before restart and confirmed by authenticated initiating ESLL subject after restart',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  a.restart()
+  assert.equal(a.auth.callbackMode(f.state),'detached')
+  await detachedFinish(a.auth,f)
+  a.restart()
+  const ready=a.auth.pending(USER,f.flowId)
+  assert.equal(ready.status,'ready')
+  assert.equal(a.auth.me(USER),null)
+  assert.deepEqual(await a.auth.confirm(USER,f.flowId,ready.account.id),ready.account)
+})
+
+test('cancel during exchange never links and revokes late candidate grant',async t=>{
+  let enter,release
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token')){enter();await waiting}
+    return null
+  }})
+  const f=detachedStart(a.auth)
+  const completing=detachedFinish(a.auth,f)
+  await entered
+  assert.equal(a.auth.pending(USER,f.flowId).status,'authorizing')
+  assert.equal(a.auth.callbackMode(f.state),null)
+  assert.deepEqual(await a.auth.cancel(USER,f.flowId),{ok:true,revoked:true})
+  release()
+  await assert.rejects(()=>completing,{status:400})
+  assert.equal(a.auth.pending(USER,f.flowId).status,'expired')
+  assert.equal(a.auth.me(USER),null)
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,1)
+})
+
+test('SQL confirmation is one-time even under simultaneous native confirmations; Discord identity reserves across users',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  const g=detachedStart(a.auth,'other')
+  await detachedFinish(a.auth,f)
+  await assert.rejects(()=>detachedFinish(a.auth,g),{status:409})
+  assert.equal(a.auth.pending('other',g.flowId).status,'expired')
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+  const outcomes=await Promise.allSettled([
+    a.auth.confirm(USER,f.flowId,DISCORD_ID),a.auth.confirm(USER,f.flowId,DISCORD_ID)
+  ])
+  assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1)
+  const denied=outcomes.find(x=>x.status==='rejected')
+  assert.equal(denied.reason.status,409)
+  assert.equal(a.auth.ownerForDiscordId(DISCORD_ID),USER)
+  assert.equal(a.auth.me('other'),null)
+})
+
+test('new existing web link prevents pending detached confirmation; cancel does not revoke existing linked grant',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  await detachedFinish(a.auth,f)
+  await finish(a.auth,authStart(a.auth))
+  await assert.rejects(()=>a.auth.confirm(USER,f.flowId,DISCORD_ID),{status:409})
+  assert.deepEqual(await a.auth.cancel(USER,f.flowId),{ok:true,revoked:false})
+  assert.equal(a.auth.me(USER).id,DISCORD_ID)
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+})
+
+test('detached browser denial consumes state without exchanging code or linking account',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  assert.deepEqual(await a.auth.callback({mode:'detached',state:f.state,error:'access_denied'}),{status:'expired'})
+  assert.equal(a.auth.pending(USER,f.flowId).status,'expired')
+  await assert.rejects(()=>detachedFinish(a.auth,f),{status:400})
+  assert.equal(a.calls.length,0)
+})
+
+test('wrong encryption key on staged detached flow fails closed and never creates link',async t=>{
+  const a=setup(t)
+  const f=detachedStart(a.auth)
+  await detachedFinish(a.auth,f)
+  a.restart(Buffer.alloc(32,8))
+  assert.throws(()=>a.auth.pending(USER,f.flowId),{status:503})
+  await assert.rejects(()=>a.auth.confirm(USER,f.flowId,DISCORD_ID),{status:503})
+  assert.equal(a.auth.me(USER),null)
+  a.restart()
+  assert.equal(a.auth.pending(USER,f.flowId).account.id,DISCORD_ID)
+})
+
+test('explicit native retry after lost handle supersedes only same subject and revokes old staged grant before new flow',async t=>{
+  const a=setup(t)
+  const old=detachedStart(a.auth)
+  const other=detachedStart(a.auth,'other')
+  await detachedFinish(a.auth,old)
+  const fresh=await a.auth.start({userId:USER,sid:'',mode:'detached',restart:true})
+  const state=new URL(fresh.authUrl).searchParams.get('state')
+  assert.notEqual(fresh.flowId,old.flowId)
+  assert.notEqual(state,old.state)
+  assert.deepEqual(a.auth.pending(USER,old.flowId),{status:'expired'})
+  assert.deepEqual(a.auth.pending(USER,fresh.flowId),{status:'authorizing'})
+  assert.deepEqual(a.auth.pending('other',other.flowId),{status:'authorizing'})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,1)
+  await assert.rejects(()=>a.auth.confirm(USER,old.flowId,DISCORD_ID),{status:409})
+  await detachedFinish(a.auth,{...fresh,state})
+  await a.auth.confirm(USER,fresh.flowId,DISCORD_ID)
+  await assert.rejects(()=>a.auth.start({userId:USER,sid:'',mode:'detached',restart:true}),{status:409})
+  assert.equal(a.auth.me(USER).id,DISCORD_ID)
+})
+
+test('explicit native retry invalidates an old exchanging callback; late grant cannot attach to new flow',async t=>{
+  let enter,release,exchanges=0
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token')&&++exchanges===1){enter();await waiting}
+    return null
+  }})
+  const old=detachedStart(a.auth)
+  const completing=detachedFinish(a.auth,old)
+  await entered
+  const fresh=await a.auth.start({userId:USER,sid:'',mode:'detached',restart:true})
+  release()
+  await assert.rejects(()=>completing,{status:400})
+  assert.equal(a.auth.me(USER),null)
+  assert.deepEqual(a.auth.pending(USER,old.flowId),{status:'expired'})
+  assert.deepEqual(a.auth.pending(USER,fresh.flowId),{status:'authorizing'})
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,0)
+  await detachedFinish(a.auth,{...fresh,state:new URL(fresh.authUrl).searchParams.get('state')})
+  assert.equal((await a.auth.confirm(USER,fresh.flowId,DISCORD_ID)).id,DISCORD_ID)
+})
+
+test('staged grant revocation and another ESLL user code exchange cannot overlap or revoke newly linked grant',async t=>{
+  let enter,release,exchanges=0
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token'))exchanges++
+    if(url.endsWith('/oauth2/token/revoke')){enter();await waiting}
+    return null
+  }})
+  const old=detachedStart(a.auth)
+  await detachedFinish(a.auth,old)
+  const cancelling=a.auth.cancel(USER,old.flowId)
+  await entered
+  const newFlow=detachedStart(a.auth,'other')
+  const finishing=detachedFinish(a.auth,newFlow)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(exchanges,1)
+  assert.equal(a.auth.pending('other',newFlow.flowId).status,'authorizing')
+  assert.equal(a.auth.me('other'),null)
+  release()
+  assert.deepEqual(await cancelling,{ok:true,revoked:true})
+  await finishing
+  assert.equal(exchanges,2)
+  assert.equal((await a.auth.confirm('other',newFlow.flowId,DISCORD_ID)).id,DISCORD_ID)
+  assert.equal(a.auth.ownerForDiscordId(DISCORD_ID),'other')
+  assert.equal(a.calls.filter(c=>c.url.endsWith('/oauth2/token/revoke')).length,1)
+})
+
+test('expiry sweeper cannot race newer same-user detached grant issuance',async t=>{
+  let enter,release,exchanges=0
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token'))exchanges++
+    if(url.endsWith('/oauth2/token/revoke')){enter();await waiting}
+    return null
+  }})
+  const old=detachedStart(a.auth)
+  await detachedFinish(a.auth,old)
+  a.advance(10*60*1000)
+  assert.equal(a.auth.pending(USER,old.flowId).status,'expired')
+  await entered
+  const fresh=await a.auth.start({userId:USER,mode:'detached',sid:'',restart:true})
+  const finishing=detachedFinish(a.auth,{...fresh,state:new URL(fresh.authUrl).searchParams.get('state')})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(exchanges,1)
+  assert.equal(a.auth.pending(USER,fresh.flowId).status,'authorizing')
+  release()
+  await finishing
+  assert.equal(exchanges,2)
+  assert.equal((await a.auth.confirm(USER,fresh.flowId,DISCORD_ID)).id,DISCORD_ID)
+})
+
+test('grant operation queue is bounded and overloaded callbacks never stage or authenticate',async t=>{
+  let enter,release,exchanges=0
+  const entered=new Promise(r=>{enter=r}), waiting=new Promise(r=>{release=r})
+  const a=setup(t,{fetchImpl:async(url)=>{
+    if(url.endsWith('/oauth2/token')&&++exchanges===1){enter();await waiting}
+    return null
+  }})
+  const flows=Array.from({length:33},(_,i)=>detachedStart(a.auth,'queue-user-'+i))
+  const work=flows.slice(0,32).map(f=>detachedFinish(a.auth,f))
+  const settled=Promise.allSettled(work)
+  await entered
+  await assert.rejects(()=>detachedFinish(a.auth,flows[32]),{status:429})
+  assert.equal(a.auth.pending('queue-user-32',flows[32].flowId).status,'expired')
+  assert.equal(exchanges,1)
+  release()
+  const results=await settled
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1)
+  assert.equal(exchanges,32)
+  assert.equal(a.auth.me('queue-user-32'),null)
+})

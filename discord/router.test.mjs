@@ -71,7 +71,7 @@ async function request(h,path, { method='GET', headers={cookie:'auth=yes'}, body
     end(data=''){this.raw+=data;return this}
   }
   await h.router.handle(req,res,new URL(ORIGIN+'/api/discord/'+path))
-  const data=res.raw?JSON.parse(res.raw):null
+  const data=res.raw?(String(res.headers['Content-Type']||'').includes('text/html')?res.raw:JSON.parse(res.raw)):null
   return {status:res.status,headers:res.headers,data}
 }
 const post = (h,path,body={},headers={cookie:'auth=yes',...CONTENT})=>request(h,path,{method:'POST',headers,body})
@@ -209,7 +209,7 @@ test('trusted server-to-server bearer retains required header, identity is never
   assert.equal((await post(h,'connect',payload,headers)).status,200)
   assert.equal(h.calls.at(-1)[1],USER)
   assert.equal(h.calls.at(-1)[2],DISCORD_USER)
-  assert.equal((await post(h,'auth/start',{},headers)).status,403)
+  assert.equal((await post(h,'auth/start',{},headers)).status,409)
 })
 
 test('OAuth callback uses verified web SID/user and not URL-supplied identity', async () => {
@@ -422,4 +422,46 @@ test('linked preferences stay scoped to the ESLL principal and update an active 
   assert.deepEqual(h.calls.at(-1),['idle',USER,DISCORD_USER,{...defaults,autoLeave:true,idleTimeout:120}])
   const hUnlinked=harness({account:null,separateAuth:true})
   assert.equal((await post(hUnlinked,'settings',{autoLeave:false})).status,409)
+})
+
+test('desktop OAuth dispatch confines unauthenticated callback to detached staging and requires bearer for confirmation',async()=>{
+  const h=harness({account:null,separateAuth:true})
+  const flowId='flow_123456789012345678901234567890123456'
+  const headers={authorization:'Bearer test-authorization','content-type':'application/json','x-esll-discord':'1'}
+  let staged=false,confirmed=false
+  h.service.auth.start=async user=>{
+    assert.deepEqual(user,{userId:USER,sid:'',mode:'detached',restart:true})
+    return {authUrl:'https://discord.com/oauth2/authorize?state=detached-state',flowId}
+  }
+  h.service.auth.callbackMode=state=>state==='detached-state'?'detached':'web'
+  h.service.auth.callback=async input=>{
+    assert.deepEqual(input,{mode:'detached',state:'detached-state',code:'discord-authorization-code'})
+    staged=true;return {status:'ready',accessToken:'must-not-expose'}
+  }
+  h.service.auth.pending=async(uid,id)=>{
+    assert.equal(uid,USER);assert.equal(id,flowId)
+    return staged?{status:'ready',account:ACCOUNT}:{status:'authorizing'}
+  }
+  h.service.auth.confirm=async(uid,id,discordId)=>{
+    assert.equal(uid,USER);assert.equal(id,flowId);assert.equal(discordId,DISCORD_USER);confirmed=true
+    return ACCOUNT
+  }
+  h.service.auth.cancel=async(uid,id)=>{assert.equal(uid,USER);assert.equal(id,flowId);return {ok:true,revoked:true}}
+  const begin=await post(h,'auth/start',{userId:'attacker',mode:'detached'},headers)
+  assert.equal(begin.status,200);assert.equal(begin.data.flowId,flowId)
+  assert.equal((await request(h,'callback?state=wrong&code=x',{headers:{}})).status,401)
+  const cb=await request(h,'callback?state=detached-state&code=discord-authorization-code&userId=attacker&sid=fake',{headers:{}})
+  assert.equal(cb.status,200);assert.match(cb.headers['Content-Type'],/text\/html/)
+  assert.match(cb.data,/вернитесь в ESLL Music/i);assert.doesNotMatch(cb.data,/must-not-expose|discord-authorization-code|attacker/)
+  assert.equal(confirmed,false,'browser callback can only stage')
+  assert.equal((await request(h,'auth/pending?flowId='+flowId,{headers:{cookie:'auth=yes'}})).status,403)
+  assert.equal((await request(h,'auth/pending?flowId=short',{headers})).status,400)
+  const pending=await request(h,'auth/pending?flowId='+flowId,{headers})
+  assert.deepEqual(pending.data,{status:'ready',account:ACCOUNT})
+  assert.equal((await post(h,'auth/confirm',{flowId,discordId:DISCORD_USER})).status,403)
+  assert.equal((await post(h,'auth/confirm',{flowId,discordId:'invalid'},headers)).status,400)
+  const confirm=await post(h,'auth/confirm',{flowId,discordId:DISCORD_USER,userId:'attacker'},headers)
+  assert.deepEqual(confirm.data,{account:ACCOUNT});assert.equal(confirmed,true)
+  assert.equal((await post(h,'auth/cancel',{flowId},headers)).status,200)
+  assert.equal(h.initialized,0,'OAuth linking must not require bot gateway initialization')
 })
