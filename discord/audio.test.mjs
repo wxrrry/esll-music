@@ -336,10 +336,12 @@ test('alternative matching verifies actual duration and reports Audius source', 
   await promisify(execFile)('ffmpeg',['-v','error','-y','-f','lavfi','-i','sine=frequency=440:duration=35',mp3])
   const bytes=await readFile(mp3), track={key:'yt:abc',name:'Tone',artist:'Synthetic',d:35}
   let selected
-  const searchAudius=async()=>({items:[{key:'au:example',name:'Tone',artist:'Synthetic',d:35}]})
+  const searchAudius=async()=>({items:[{key:'au:example',name:'Synthetic - Tone',artist:'Synthetic',d:35}]})
   const audio=createAudioEngine({...config,searchAudius,downloadAudiusTrack:async(t,{path})=>{selected=t.key;await writeFile(path,bytes)}})
   const descriptor=await audio.copyToCache(track,{root:cacheRoot,path:join(cacheRoot,'1'),maxBytes:1e7})
   assert.equal(selected,'au:example');assert.equal(descriptor.key,track.key);assert.equal(descriptor.sourceLabel,'Audius · подобранная версия')
+  const unknown=await audio.copyToCache({...track,d:0},{root:cacheRoot,path:join(cacheRoot,'unknown'),maxBytes:1e7})
+  assert.ok(unknown.duration>34 && unknown.duration<36)
   const short=join(config.base,'short.mp3')
   await promisify(execFile)('ffmpeg',['-v','error','-y','-i',join(config.mediaRoot,'tone.wav'),short])
   const wrong=createAudioEngine({...config,searchAudius,downloadAudiusTrack:async(_,{path})=>{await writeFile(path,await readFile(short))}})

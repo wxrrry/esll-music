@@ -4,7 +4,7 @@ import { constants } from 'node:fs'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { downloadAudius } from './audius-source.mjs'
-import { matchAudius } from './audius-match.mjs'
+import { matchAudius, durationMatches } from './audius-match.mjs'
 
 const exec = promisify(execFile)
 const formats = new Map([['.wav', 'wav'], ['.mp3', 'mp3'], ['.flac', 'flac'], ['.ogg', 'ogg'], ['.opus', 'ogg'], ['.aac', 'aac']])
@@ -111,7 +111,7 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
 
   // Adapters resolve a track to a server-approved descriptor; the cache owns
   // the destination. Never accept URLs or local paths from queue metadata.
-  function canFetch(track) { return enableAudius && (/^au:[A-Za-z0-9_-]{1,80}$/.test(track?.key || '') || (matchAlternatives && !!track?.name && !!track?.artist && Number.isFinite(track?.d) && track.d >= 30)) }
+  function canFetch(track) { return enableAudius && (/^au:[A-Za-z0-9_-]{1,80}$/.test(track?.key || '') || (matchAlternatives && !!track?.name && !!track?.artist && Number.isFinite(track?.d) && track.d >= 0)) }
   async function copyToCache(track, { root, path, signal, maxBytes, onProgress = () => {} }) {
     let source
     try { source = await prepare(track, 0) } catch (e) {
@@ -132,7 +132,7 @@ export function createAudioEngine({ mediaRoot, manifestPath, ffmpegPath = 'ffmpe
         const {stdout}=await exec(ffprobePath,[...probeArgs,'-f','mp3','-select_streams','a:0','-show_entries','stream=codec_type:format=duration','-of','json',target],{timeout:5000,killSignal:'SIGKILL',maxBuffer:128*1024,windowsHide:true})
         const info=JSON.parse(stdout), duration=Number(info?.format?.duration)
         if (!info.streams?.some(s=>s.codec_type==='audio') || !Number.isFinite(duration) || duration<=0 || duration>MAX_DURATION) throw unavailable()
-        if (sourceTrack.key!==track.key && Math.abs(duration-track.d)>3) throw new DiscordAudioError('SOURCE_UNAVAILABLE','Найденная запись отличается по длительности.')
+        if (sourceTrack.key!==track.key && (!durationMatches(track.d,duration) || !durationMatches(sourceTrack.d,duration))) throw new DiscordAudioError('SOURCE_UNAVAILABLE','Найденная запись отличается по длительности.')
         const result=Object.freeze({key:track.key,path:target,duration,format:'mp3',sourceLabel:sourceTrack.key===track.key?'Audius':'Audius · подобранная версия'})
         prepared.set(result,{root:cacheRoot,dev:file.dev,ino:file.ino,size:file.size,mtimeMs:file.mtimeMs})
         return result
