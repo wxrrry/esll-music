@@ -11,12 +11,58 @@ function discordCanControl(){return dc.session?.jam?dc.session.jam.canControl===
 function discordRemember(active){try{if(active)localStorage[libraryKey('discordRemote')]='1';else localStorage.removeItem(libraryKey('discordRemote'))}catch{}}
 function discordSeen(){try{return localStorage[libraryKey('discordRemote')]==='1'}catch{return false}}
 dc.unknown=discordSeen()
-async function discordApi(path,body,method=body===undefined?'GET':'POST'){
- const r=await fetch('/api/discord/'+path,{method,credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(path==='status'?15000:method==='GET'?6000:30000),
+async function discordApi(path,body,method=body===undefined?'GET':'POST',signal){
+ const deadline=AbortSignal.timeout(path==='status'?15000:method==='GET'?6000:30000)
+ const requestSignal=signal&&typeof AbortSignal.any==='function'?AbortSignal.any([signal,deadline]):deadline
+ signal?.throwIfAborted()
+ const r=await fetch('/api/discord/'+path,{method,credentials:'same-origin',cache:'no-store',signal:requestSignal,
   ...(method==='GET'?{}:{headers:{'Content-Type':'application/json','X-ESLL-Discord':'1'},body:JSON.stringify(body??{})})})
  const data=await r.json().catch(()=>({}))
  if(!r.ok||data.error){const e=new Error(data.message||data.error||('Ошибка Discord ('+r.status+')'));e.status=r.status;e.configured=data.configured===true;throw e}
  return data
+}
+// Eligibility is metadata-only: an exact authorized library entry or a native Audius candidate.
+// This does not start playback, fetch audio, or claim a voice connection will succeed.
+async function discordFilterTrackIds(ids,{signal}={}){
+ signal?.throwIfAborted()
+ const keyed=[]
+ for(const i of ids){
+  const t=tracks[i]
+  if(t?.source&&!t.removed&&typeof t.key==='string'&&/^[A-Za-z0-9_-]{1,24}:[^\s<>"\\\x00-\x1f]{1,160}$/u.test(t.key))keyed.push([i,t.key])
+ }
+ const keys=[...new Set(keyed.map(([,key])=>key))],accepted=new Set()
+ let batch=new URLSearchParams(),count=0
+ async function verify(){
+  if(!count)return
+  const requested=batch.getAll('key'),data=await discordApi('eligibility?'+batch.toString(),undefined,'GET',signal)
+  signal?.throwIfAborted()
+  if(!Array.isArray(data.tracks)||data.tracks.length!==requested.length)throw Error('Не удалось проверить доступность треков в Discord')
+  const expected=new Set(requested)
+  for(const entry of data.tracks){
+   if(!expected.delete(entry?.key)||!['manifest','candidate','unavailable'].includes(entry.status))throw Error('Не удалось проверить доступность треков в Discord')
+   if(entry.status==='manifest'||entry.status==='candidate')accepted.add(entry.key)
+  }
+  batch=new URLSearchParams();count=0
+ }
+ for(const key of keys){
+  const size=new URLSearchParams([['key',key]]).toString().length
+  if(count&&(count>=25||batch.toString().length+size>5500))await verify()
+  batch.append('key',key);count++
+ }
+ await verify()
+ signal?.throwIfAborted()
+ return keyed.filter(([i,key])=>tracks[i]?.key===key&&!tracks[i].removed&&accepted.has(key)).map(([i])=>i)
+}
+function discordRefreshFilterViews(reload=true){
+ // Eligibility belongs to the current linked account. Recheck a saved Wave
+ // preference after initial login rather than leaving the startup 401 cached.
+ if(typeof searchDiscordOnly!=='undefined'&&searchDiscordOnly&&typeof clearSearchEligibility==='function'){
+  clearSearchEligibility();renderResults()
+ }
+ if(typeof waveDiscordOnly==='function'&&waveDiscordOnly()&&typeof waveInvalidateDiscordFilter==='function'){
+  waveInvalidateDiscordFilter()
+  if(reload&&dc.enabled&&dc.account&&!discordRemoteActive())void loadWave(true).catch(()=>{})
+ }
 }
 const discordAmbiguous=e=>!Number.isInteger(e.status)||e.status>=500||e.status===429
 async function discordHandoffApi(path,payload){
@@ -153,6 +199,7 @@ function discordRefreshStatus(){
    dc.linkUrl=typeof data.linkUrl==='string'?data.linkUrl:''
    if(dc.authenticated)dc.signedOut=false
    if((data.enabled===false||data.authenticated===true&&!dc.account)&&!dc.transition&&!dc.mutating)discordApply(null)
+   if(previousAccount!==dc.account?.id||(!wasAuthenticated&&dc.authenticated&&dc.account))discordRefreshFilterViews()
    refreshUI();return true
   }catch(e){
    if(!current())return false
@@ -203,7 +250,7 @@ function discordInit(){
 function discordAfterLogout(){
  discordAccountVersion++;discordAuthReset()
  // Closing or logging out of an ESLL client is not a request to stop the server.
- dc.generation++;dc.signedOut=true;dc.account=null;dc.library=[];dc.libraryChoice=null;dc.libraryLoaded=false;dc.session=null;dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem='';dc.guilds=[];dc.loaded=false;dc.enabled=false;dc.configured=false;dc.statusChecked=false;dc.statusUnavailable=false;discordPaint()
+ dc.generation++;dc.signedOut=true;dc.account=null;dc.library=[];dc.libraryChoice=null;dc.libraryLoaded=false;dc.session=null;dc.unknown=false;dc.unknownUntil=0;dc.rollbackLocal=null;dc.problem='';dc.guilds=[];dc.loaded=false;dc.enabled=false;dc.configured=false;dc.statusChecked=false;dc.statusUnavailable=false;discordPaint();discordRefreshFilterViews(false)
 }
 async function discordPoll(now=Date.now()){
  if(dc.signedOut||dc.statusChecked&&!discordVisible()&&!discordSeen())return
@@ -436,7 +483,7 @@ async function discordAuthConfirm(){
   const account=discordAuthCandidate(raw)
   if(!account||account.id!==candidate.id)throw Error('Сервер не подтвердил выбранный аккаунт')
   discordAccountVersion++;dc.account=account;dc.authenticated=true;dc.enabled=true;dc.configured=true;dc.statusUnavailable=false;dc.statusChecked=true;dc.loaded=false;dc.libraryLoaded=false;dcJamsLoaded=false
-  discordAuthReset();discordAuthRefreshUI();notice('Discord привязан')
+  discordAuthReset();discordAuthRefreshUI();notice('Discord привязан');discordRefreshFilterViews()
   if(pop.open&&mode==='discordConnect'){discordLoadGuilds();discordLoadJams();discordLoadLibrary()}
  }catch(e){
   if(dcAuthFlow!==flow)return
@@ -527,7 +574,7 @@ async function discordLink(){
 }
 async function discordUnlink(){
  if(!confirm('Отвязать Discord? Активная сессия может быть остановлена.'))return
- try{const result=await discordApi('account',undefined,'DELETE');if(result.revoked===false)notice('Связь с ESLL удалена. Отзовите ESLL в Discord → Авторизованные приложения.');discordApply(null);discordAccountVersion++;dc.account=null;dc.loaded=false;dc.libraryLoaded=false;dc.library=[];dc.libraryChoice=null;dc.guilds=[];await discordRefreshStatus();discordRenderMenu();draw()}catch(e){notice(e.message)}
+ try{const result=await discordApi('account',undefined,'DELETE');if(result.revoked===false)notice('Связь с ESLL удалена. Отзовите ESLL в Discord → Авторизованные приложения.');discordApply(null);discordAccountVersion++;dc.account=null;dc.loaded=false;dc.libraryLoaded=false;dc.library=[];dc.libraryChoice=null;dc.guilds=[];discordRefreshFilterViews(false);await discordRefreshStatus();discordRenderMenu();draw()}catch(e){notice(e.message)}
 }
 function discordInviteUrl(value){
  const invalid=()=>Error('Некорректная ссылка приглашения Discord')

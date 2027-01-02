@@ -523,7 +523,7 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   if(!configured)return {data:{enabled:false,account:null},status:path==='/api/discord/status'?200:503}
   const {base,proofKey}=configured
   const authMethod=DISCORD_AUTH_ROUTES.get(path)
-  if(!authMethod&&!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+  if(!authMethod&&!/^\/api\/discord\/(?:status|me|guilds(?:\/\d{17,20}\/channels)?|current-channel|invite|connect|session|command|transfer|account|jams|library|eligibility|settings|now-playing(?:\/channels)?)$/.test(path))throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
   const method=opts.method||'GET'
   let body=opts.body, flowId
   if(authMethod){
@@ -546,6 +546,12 @@ export function createEsllIdClient({dataDir='private-data',issuer=null,openBrows
   const target=new URL(path,base.origin)
   if(path==='/api/discord/session'&&opts.sessionId){if(!/^[a-f0-9-]{36}$/i.test(opts.sessionId))throw Object.assign(Error('Некорректная сессия'),{status:400});target.searchParams.set('sessionId',opts.sessionId)}
   if(path==='/api/discord/auth/pending')target.searchParams.set('flowId',flowId)
+  if(path==='/api/discord/eligibility'){
+   if(method!=='GET'||body!==undefined)throw Object.assign(Error('Метод не поддерживается'),{status:405})
+   if(!Array.isArray(opts.keys)||!opts.keys.length||opts.keys.length>100||opts.keys.some(k=>typeof k!=='string'||!k.length||k.length>300))throw Object.assign(Error('Некорректный список треков'),{status:400})
+   for(const key of opts.keys)target.searchParams.append('key',key)
+   if(target.search.length>8192)throw Object.assign(Error('Некорректный список треков'),{status:400})
+  }
   const request=async(access)=>{
    const init={method,redirect:'error',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json','X-ESLL-Discord':'1'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(path==='/api/discord/status'?10000:45000)}
    return DISCORD_LOCAL_PORTS.has(base.origin)?requestDiscordLoopback(target,init,proofKey):fetch(target.href,init)

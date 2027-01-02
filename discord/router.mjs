@@ -17,7 +17,7 @@ const detachedPage=(res,ok,failure)=>{
   res.end('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ESLL Discord Connect</title><style>'+callbackStyle+'</style><main class="card"><div class="brand">esll // music</div><span class="badge">'+(ok?'DISCORD CONNECT':'ОШИБКА ПРИВЯЗКИ')+'</span><h1>'+ (ok?'Discord: вернитесь в ESLL Music':'Не удалось завершить привязку Discord') + '</h1><p>'+htmlEscape(detail)+'</p><small>'+ (ok?'Можете закрыть эту вкладку.':'Вернитесь в приложение и начните привязку заново.')+'</small></main></html>')
 }
 const mutation = new Set(['POST','DELETE'])
-const routes = new Set(['status','me','auth/start','auth/pending','auth/confirm','auth/cancel','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','settings'])
+const routes = new Set(['status','me','auth/start','auth/pending','auth/confirm','auth/cancel','callback','account','guilds','current-channel','invite','connect','session','command','transfer','events','jams','now-playing','now-playing/channels','library','eligibility','settings'])
 const allowed = path => routes.has(path) || /^guilds\/\d{17,20}\/channels$/.test(path)
 
 export function createDiscordRouter({enabled=false,config={},identity,initialize,initializeAuth,library,now=Date.now}={}) {
@@ -120,6 +120,13 @@ export function createDiscordRouter({enabled=false,config={},identity,initialize
         const active=await servicesPromise?.catch(()=>null)
         await active?.sessions.updateIdlePolicy?.(user.userId,discordUserId,settings)
         return json(res,{settings})
+      }
+      if(path==='eligibility'){
+        if(method!=='GET')throw fail(405,'Метод не поддерживается')
+        const keys=url.searchParams.getAll('key')
+        if(url.search.length>8192||keys.length>100||!keys.length||keys.some(k=>!k.length||k.length>300)||[...url.searchParams.keys()].some(k=>k!=='key'))throw fail(400,'Некорректный список треков')
+        if(!library?.eligibility)throw fail(503,'Discord Connect временно недоступен')
+        return json(res,{tracks:await library.eligibility(keys)})
       }
       if(path==='library'&&method==='GET')return json(res,{tracks:await library?.list()||[]})
       if (path==='invite' && method==='GET') return json(res,{url:auth.invite()})

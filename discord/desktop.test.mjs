@@ -203,6 +203,10 @@ async function startLocal(t,configured,{maliciousStart=false,buildOrigin,localMa
         return Response.json(${statusCode}===200?{enabled:true,authenticated:true,account:null}:{error:'Legacy backend failure'},{status:${statusCode}})
       }
       const target=new URL(String(url))
+      if(target.origin===${JSON.stringify(ORIGIN)}&&target.pathname==='/api/discord/eligibility'){
+        appendFileSync('effects.log',JSON.stringify({route:target.pathname,query:target.search,method:init.method,bearer:init.headers.Authorization===${JSON.stringify('Bearer '+ACCESS)},redirect:init.redirect})+'\\n')
+        return Response.json({tracks:target.searchParams.getAll('key').map(key=>({key,status:'manifest'}))})
+      }
       if(target.origin===${JSON.stringify(ORIGIN)}&&target.pathname.startsWith('/api/discord/auth/')){
         appendFileSync('effects.log',JSON.stringify({route:target.pathname,query:target.search,method:init.method,body:init.body?JSON.parse(init.body):null,bearer:init.headers.Authorization===${JSON.stringify('Bearer '+ACCESS)},redirect:init.redirect})+'\\n')
         if(target.pathname.endsWith('/start'))return Response.json({authUrl:${JSON.stringify(maliciousStart?'https://evil.test.example/authorize':oauthUrl())},flowId:${JSON.stringify(FLOW)},accessToken:'do-not-return'})
@@ -624,4 +628,18 @@ for(const status of [500,502,404])test('configured desktop status preserves lega
   const data=await r.json()
   assert.equal(data.configured,status>=500?true:undefined)
   assert.equal(data.error,'Legacy backend failure')
+})
+
+
+test('local HTTP eligibility proxies repeated keys only to trusted origin, no voice or network outside fixture',async t=>{
+  const o=await startLocal(t,true)
+  const keys=['sc:/artist/track','au:sample']
+  const query=new URLSearchParams(keys.map(key=>['key',key])).toString()
+  for(const route of ['eligibility','eligibility?key=','eligibility?key=ok&next=evil','eligibility?'+Array.from({length:101},(_,i)=>'key='+i).join('&')])assert.equal((await localFetch(o,route)).status,400)
+  assert.equal(o.effects(),'')
+  const r=await localFetch(o,'eligibility?'+query)
+  assert.equal(r.status,200)
+  assert.deepEqual(await r.json(),{tracks:keys.map(key=>({key,status:'manifest'}))})
+  const effects=o.effects().trim().split('\n').map(JSON.parse)
+  assert.deepEqual(effects,[{route:'/api/discord/eligibility',query:'?'+query,method:'GET',bearer:true,redirect:'error'}])
 })

@@ -81,11 +81,15 @@ createServer(async(req,res)=>{
     if(authRoute&&url.pathname!=='/api/discord/auth/pending'&&url.search)throw Object.assign(Error('Некорректный запрос Discord'),{status:400})
     if(url.pathname==='/api/discord/auth/pending'&&(url.searchParams.getAll('flowId').length!==1||[...url.searchParams.keys()].some(k=>k!=='flowId')))
      throw Object.assign(Error('Некорректная попытка привязки Discord'),{status:400})
+    const eligibility=url.pathname==='/api/discord/eligibility'
+    const keys=eligibility?url.searchParams.getAll('key'):undefined
+    if(eligibility&&(req.method!=='GET'||url.search.length>8192||!keys.length||keys.length>100||keys.some(k=>!k.length||k.length>300)||[...url.searchParams.keys()].some(k=>k!=='key')))
+     throw Object.assign(Error('Некорректный список треков'),{status:req.method!=='GET'?405:400})
     let body
     if(req.method!=='GET'){
      try{body=await readJson(req,128*1024)}catch(e){if(e instanceof SyntaxError)throw Object.assign(Error('Некорректный JSON'),{status:400});throw e}
     }
-    const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined,flowId:url.searchParams.get('flowId')||undefined})
+    const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined,flowId:url.searchParams.get('flowId')||undefined,keys})
     // discordCall has verified the exact Discord authorize origin, path, OAuth
     // arguments, registered callback and opaque flow before any OS browser open.
     const response=url.pathname==='/api/discord/auth/start'&&status>=200&&status<300

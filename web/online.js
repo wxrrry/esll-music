@@ -57,11 +57,43 @@ function addHistory(q,i){
  storeHistory()
 }
 function removeHistory(k){if(k===undefined)historyItems=[];else historyItems.splice(k,1);storeHistory();renderResults()}
+let searchDiscordOnly=false,searchEligibility=null,searchEligibilityAbort=null
+function clearSearchEligibility(){
+ searchEligibilityAbort?.abort();searchEligibilityAbort=null;searchEligibility=null
+}
+function setSearchDiscordOnly(enabled){
+ const next=enabled===true
+ if(next===searchDiscordOnly)return
+ searchDiscordOnly=next;focusIndex=-1;clearSearchEligibility();renderResults()
+}
+function searchFilterHtml(){
+ const selected=searchDiscordOnly
+ return '<div class="searchDiscordFilters" role="group" aria-label="Фильтр песен"><button type="button" aria-pressed="'+(!selected)+'" onclick="setSearchDiscordOnly(false)">Все треки</button><button type="button" aria-pressed="'+selected+'" onclick="setSearchDiscordOnly(true)">Доступно в Discord</button></div>'
+}
+function searchDiscordCandidates(ids,q){
+ const key=JSON.stringify([q,...ids.map(i=>[i,tracks[i]?.key])])
+ if(searchEligibility?.key!==key){
+  clearSearchEligibility()
+  const check=searchEligibility={key,ids:[],pending:true,error:false}
+  const controller=searchEligibilityAbort=new AbortController()
+  Promise.resolve().then(()=>discordFilterTrackIds(ids,{signal:controller.signal})).then(eligible=>{
+   if(controller.signal.aborted||searchEligibility!==check||!searchDiscordOnly||results.hidden)return
+   const approved=new Set(eligible)
+   check.ids=ids.filter(i=>approved.has(i));check.pending=false
+   focusIndex=-1;renderResults()
+  }).catch(()=>{
+   if(controller.signal.aborted||searchEligibility!==check||!searchDiscordOnly||results.hidden)return
+   check.pending=false;check.error=true;check.ids=[];focusIndex=-1;renderResults()
+  })
+ }
+ return searchEligibility
+}
 let activeSearch
 function cancelSearch(){
  clearTimeout(debounce)
  activeSearch?.abort()
  activeSearch=null
+ clearSearchEligibility()
  searchSeq++
 
 }
@@ -87,6 +119,7 @@ function typeSearch(){
 async function runSearch(explicit=true){
  clearTimeout(debounce)
  const q=query.value.trim()
+ if(searchDiscordOnly&&/^https?:|^esllmusic:\/\//.test(q)){renderResults();return}
  const esllPartyMatch=q.match(/^esllmusic:\/\/party\/([A-Za-z0-9]{6})/)||q.match(/[?&]party=([A-Za-z0-9]{6})/)
  if(esllPartyMatch&&typeof joinParty==='function'){hideFinder();return joinParty(esllPartyMatch[1].toUpperCase())}
  const esllTrackMatch=q.match(/^esllmusic:\/\/track\/([A-Za-z0-9_-]+)/)||q.match(/[?&]track=([A-Za-z0-9_-]+)/)
@@ -105,7 +138,7 @@ async function runSearch(explicit=true){
   if(signal.aborted)return
   const before=foundArtists.length
   foundArtists=res?.artists||[]
-  if(focusIndex>=before)focusIndex+=foundArtists.length-before
+  if(!searchDiscordOnly&&focusIndex>=before)focusIndex+=foundArtists.length-before
   renderResults()
  }).catch(()=>{})
  const fetchSource=src=>{
@@ -125,12 +158,13 @@ async function runSearch(explicit=true){
    regionBlock=part.region
    yaMissing=failed.includes('ya')
    if(!part.items.length){if(spotifySetup)renderResults();return}
-   const focused=resultIds[focusIndex-foundArtists.length]
+   const artistCount=searchDiscordOnly?0:foundArtists.length
+   const focused=resultIds[focusIndex-artistCount]
    found=part.items.map(remember)
-   if(focusIndex>=foundArtists.length)focusIndex=-1
+   if(focusIndex>=artistCount)focusIndex=-1
    searchStatus=''
    renderResults()
-   if(focused!==undefined&&resultIds.includes(focused)){focusIndex=foundArtists.length+resultIds.indexOf(focused);highlightSearch()}
+   if(focused!==undefined&&resultIds.includes(focused)){focusIndex=artistCount+resultIds.indexOf(focused);highlightSearch()}
   })
   if(signal.aborted)return
   if(!found.length){
@@ -143,7 +177,7 @@ async function runSearch(explicit=true){
   }
   if(found.length){
    searchStatus=''
-   prepare(found.slice(0,3),true)
+   if(!searchDiscordOnly)prepare(found.slice(0,3),true)
   }else searchStatus=(failed.includes('sc')?'SoundCloud не ответил.':'В SoundCloud точных совпадений нет.')+(failed.includes('sp')?' Spotify не ответил.':'')+' Попробуйте другое название.'
  }catch(e){if(!signal.aborted)searchStatus='Не удалось выполнить поиск. Нажмите Enter для повтора.'}
  if(!signal.aborted)renderResults()
@@ -155,8 +189,9 @@ function restoreHistory(k){
  const i=historyId(h);addHistory(h.q,i);hideFinder();start(i,[i],false,false,false,true)
 }
 function playFound(i){
+ if(searchDiscordOnly&&!resultIds.includes(i))return
  const q=query.value.trim();addHistory(q);addHistory(q,i);hideFinder();query.value='';found=[];searchStatus='';yaMissing=false
- const playable=resultIds.filter(n=>n===i||!tracks[n].source||resolved(n))
+ const playable=searchDiscordOnly?resultIds.slice():resultIds.filter(n=>n===i||!tracks[n].source||resolved(n))
  start(i,playable,false,false,false,true)
 }
 function resultRow(i,k){
@@ -171,7 +206,26 @@ function searchLinks(term){
 function renderResults(){
  if(results.hidden)return
  const q=query.value.trim().toLowerCase()
- if(!q){
+ if(searchDiscordOnly){
+  resultIds=[]
+  const hint='<p class="searchDiscordHint">Треки Audius и разрешённые записи сервера. Доступность может измениться при воспроизведении.</p>'
+  let body=''
+  if(!q)body='<p>Введите название или исполнителя для поиска.</p>'
+  else if(/^https?:|^esllmusic:\/\//.test(q))body='<p>Для открытия ссылок переключитесь на «Все треки».</p>'
+  else{
+   const local=tracks.map((_,i)=>i).filter(i=>!tracks[i].source&&(tracks[i].name+' '+tracks[i].artist).toLowerCase().includes(q))
+   const ids=[...new Set([...local,...found])].filter(i=>tracks[i]&&!tracks[i].removed)
+   if(ids.length){
+    const checked=searchDiscordCandidates(ids,q)
+    resultIds=checked.ids
+    body=checked.pending?'<p role="status">Проверяем доступность в Discord…</p>':checked.error?'<p role="status">Не удалось проверить доступность. Подключите Discord и повторите поиск.</p>':resultIds.length?resultIds.map(i=>resultRow(i)).join(''):'<p>В этой подборке доступных в Discord треков не найдено.</p>'
+   }else{
+    clearSearchEligibility()
+    body='<p>'+esc(searchStatus||'Введите название или исполнителя для поиска.')+'</p>'
+   }
+  }
+  results.innerHTML=searchFilterHtml()+hint+body
+ }else if(!q){
   resultIds=[]
   results.innerHTML='<div class="historyTop"><b>Недавние поиски</b>'+(historyItems.length?'<button onclick="removeHistory()">Очистить</button>':'')+'</div>'+(historyItems.length?historyItems.map((h,k)=>h.t?resultRow(historyId(h),k):'<div class="hit saved"><button class="hitMain" onclick="restoreHistory('+k+')">'+ic('search')+'<b>'+esc(h.q)+'</b></button>'+btn('x','Убрать из истории','removeHistory('+k+')')+'</div>').join(''):'<p>Здесь появятся ваши запросы и выбранные треки.</p>')
  }else if(/^https?:|^esllmusic:\/\//.test(q)){
@@ -182,6 +236,7 @@ function renderResults(){
   const artistHtml=foundArtists.length?'<div class="artistStripHead"><b>Исполнители</b></div><div class="artistStrip">'+foundArtists.map((a,k)=>'<button class="artistChip" onclick="pickFoundArtist('+k+')">'+(a.image?'<img loading="lazy" referrerpolicy="no-referrer" src="'+esc(a.image)+'" alt="">':'<span class="artistFallback">'+ic('user-round')+'</span>')+'<span class="cut"><b>'+esc(a.name)+'</b><small>'+(a.source==='sp'?'Spotify':'Исполнитель')+(a.fans?' · '+formatFans(a.fans):'')+'</small></span></button>').join('')+'</div>':''
   results.innerHTML=artistHtml+(searchStatus&&(!foundArtists.length||found.length)?'<p>'+esc(searchStatus)+'</p>':'')+resultIds.map(i=>resultRow(i)).join('')+searchLinks(query.value.trim())+(yaMissing&&!found.length?'<p>'+(regionBlock?'Яндекс Музыка недоступна в регионе сервера.':'Яндекс Музыка не ответила.')+' <a target="_blank" rel="noopener noreferrer" href="https://music.yandex.ru/search?text='+encodeURIComponent(query.value.trim())+'">Искать на сайте</a></p>':'')
  }
+ if(!searchDiscordOnly)results.innerHTML=searchFilterHtml()+results.innerHTML
  if(focusIndex>=0)highlightSearch()
  icons()
 }

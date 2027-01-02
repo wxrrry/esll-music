@@ -48,6 +48,7 @@ function harness(options = {}) {
   let identityRequests = 0
   const router = createDiscordRouter({
     enabled: options.enabled ?? true,
+    library:options.library,
     config:{origin:ORIGIN,defaultVolume:50,idleTimeout:60}, now: options.now,
     identity: async req => { identityRequests++; return identity(req) },
     initialize: async auth => { initialized++; if(options.separateAuth)assert.equal(auth,service.auth); return options.initialize ? options.initialize(service) : service },
@@ -522,4 +523,24 @@ test('cookie refresh outages use safe identity errors, never return credential m
   assert.deepEqual(result.data,{error:'Нет связи с ESLL ID',configured:true})
   const disabled=harness({enabled:false,identity,separateAuth:true})
   assert.deepEqual((await request(disabled,'status')).data,{enabled:false,account:null})
+})
+
+
+test('authenticated eligibility checks bounded repeated keys without voice initialization',async()=>{
+  let received
+  const library={eligibility:async keys=>{received=keys;return [{key:keys[0],status:'manifest'}]}}
+  const h=harness({separateAuth:true,library})
+  const route='eligibility?key=sc%3A%2Fartist%2Ftrack&key=au%3Acandidate'
+  assert.equal((await request(h,route,{headers:{}})).status,401)
+  assert.equal((await request(harness({account:null,separateAuth:true,library}),route)).status,409)
+  assert.equal((await request(harness({enabled:false,separateAuth:true,library}),route)).status,503)
+  assert.equal((await post(h,route,{})).status,405)
+  for(const path of ['eligibility','eligibility?key=','eligibility?key='+('x'.repeat(301)),'eligibility?key=ok&next=https%3A%2F%2Fexample.invalid','eligibility?'+Array.from({length:101},(_,i)=>'key='+i).join('&')])assert.equal((await request(h,path)).status,400)
+  assert.equal(received,undefined)
+  const response=await request(h,route)
+  assert.equal(response.status,200)
+  assert.deepEqual(received,['sc:/artist/track','au:candidate'])
+  assert.deepEqual(response.data,{tracks:[{key:'sc:/artist/track',status:'manifest'}]})
+  assert.equal(response.headers['Cache-Control'],'no-store')
+  assert.equal(h.initialized,0)
 })

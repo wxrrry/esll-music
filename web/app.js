@@ -436,7 +436,7 @@ buttons.innerHTML=btn('shuffle','Перемешать','toggleQueueShuffle()',sh
 end.textContent=isClip()&&audio.duration?time(audio.duration):tracks[id]?.d?time(tracks[id].d):'—'
 refreshIntegration();refreshMedia();if(pop.open&&mode==='big')expand()
 refreshRibbon();icons();if(typeof refreshStudio==='function')refreshStudio();if(typeof renderQueueDrawer==='function')renderQueueDrawer();if(typeof syncVideoSlot==='function')requestAnimationFrame(syncVideoSlot);if(typeof discordPaint==='function')discordPaint()}
-function shiftCards(d){const n=dailyGroups().length;if(!n)return;offset=(offset+d+n)%n;draw()}
+function shiftCards(d){const n=dailyGroups().filter(g=>!waveDiscordOnly()||g.ids.some(i=>waveDiscordEligible.has(i))).length;if(!n)return;offset=(offset+d+n)%n;draw()}
 let mobileAudioUnlocked=false
 function unlockMobileAudio(){
  if(mobileAudioUnlocked||typeof audio==='undefined')return

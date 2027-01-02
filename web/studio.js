@@ -225,24 +225,31 @@ function privateStudioKey(key){
  return key+'.'+(user?.id||user?.sub||'local')
 }
 async function discoverDaily(retry=true){
- const today=dayKey(new Date()),last=studioRead(privateStudioKey('discover'),null)
+ const strict=typeof waveDiscordOnly==='function'&&waveDiscordOnly(),epoch=strict?waveDiscordEpoch:null
+ const current=()=>!strict||epoch===waveDiscordEpoch
+ const today=dayKey(new Date()),cacheKey=privateStudioKey(strict?'discover-discord':'discover'),last=studioRead(cacheKey,null)
  let ids
  if(last?.day===today&&Array.isArray(last.items)&&last.items.length)ids=friendTrackIds(last.items)
- else{
+ if(!ids?.length||strict){
   const known=new Set([...state.fav,...state.recent].filter(i=>tracks[i]).map(waveKey))
   if(!state.noPlays)for(const e of journal)known.add(songFingerprint(e))
-  ids=usableCollection(waveIds).filter(i=>!known.has(waveKey(i))&&netTrack(i)).slice(0,20)
-  if(ids.length)studioStore(privateStudioKey('discover'),{day:today,items:ids.map(netTrack)})
+  const pool=usableCollection(waveIds).filter(i=>!known.has(waveKey(i))&&netTrack(i)).slice(0,20)
+  if(strict){
+   try{ids=(await waveEligible([...new Set([...(ids||[]),...pool])])).slice(0,20)}
+   catch(e){if(current())notice(e.message);return}
+   if(!current())return
+  }else ids=pool
+  if(ids.length)studioStore(cacheKey,{day:today,items:ids.map(netTrack)})
  }
  if(!ids.length&&retry){
   modal('Discover','<p id="dailyPending">Подбираем новые треки…</p>','collection')
   const pending=document.getElementById('dailyPending')
   if(!waveLoading)await loadWave(true)
   else for(let j=0;waveLoading&&pop.open&&pending.isConnected&&j<120;j++)await new Promise(r=>setTimeout(r,150))
-  if(pop.open&&pending.isConnected)return discoverDaily(false)
+  if(current()&&pop.open&&pending.isConnected)return discoverDaily(false)
   return
  }
- showCollection('Discover · '+today,ids,ids.length?'Подборка на сегодня из незнакомых треков Волны.':'Попробуйте позже или добавьте ещё любимых треков.')
+ if(current())showCollection('Discover · '+today,ids,ids.length?'Подборка на сегодня из незнакомых треков Волны.':'Попробуйте позже или добавьте ещё любимых треков.')
 }
 function friendBlend(){
  const f=activeFriend

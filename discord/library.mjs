@@ -1,9 +1,11 @@
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
-import { posix, win32 } from 'node:path'
+import { open, realpath, stat } from 'node:fs/promises'
+import { posix, win32, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 const MAX_TRACKS = 500
+const MAX_AUDIO_BYTES = 256 * 1024 * 1024
+const AUDIO_EXTENSIONS = new Set(['.wav','.mp3','.flac','.ogg','.opus','.aac'])
 const KEY = /^[A-Za-z0-9_-]{1,24}:[^\s<>"\\\x00-\x1f]{1,160}$/u
 const SCHEME = /^(?:https?|file|ftp|data|blob|javascript|smb):/i
 const unavailable = () => Object.assign(Error('Реестр разрешённых записей недоступен'), { status: 503, code: 'LIBRARY_UNAVAILABLE' })
@@ -27,6 +29,17 @@ function validEntry(entry) {
   return typeof file === 'string' && !!file.trim() && file.length <= 2048 &&
     !/[\0\r\n]/.test(file) && !posix.isAbsolute(file) && !win32.isAbsolute(file) &&
     !SCHEME.test(file) && !file.split(/[\\/]/).includes('..')
+}
+// Only stat metadata for a statically approved path; no audio is read.
+async function permittedFile(root, entry) {
+  if (!root || !validEntry(entry)) return false
+  try {
+    const path = await realpath(resolve(root, entry.file))
+    const rel = relative(root, path)
+    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep) || !AUDIO_EXTENSIONS.has(extname(path).toLowerCase())) return false
+    const info = await stat(path)
+    return info.isFile() && info.size > 0 && info.size <= MAX_AUDIO_BYTES
+  } catch { return false }
 }
 async function readManifest(path) {
   let handle
@@ -58,10 +71,27 @@ async function readManifest(path) {
  * The actual audio engine still validates the selected entry and file at play
  * time. This module never lists a directory, opens any audio, or fetches URLs.
  */
-export function createAuthorizedLibrary({ manifestPath, limit = 200 } = {}) {
+export function createAuthorizedLibrary({ manifestPath, mediaRoot, limit = 200, enableAudius = false } = {}) {
   if (typeof manifestPath !== 'string' || !manifestPath) throw unavailable()
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_TRACKS) throw new RangeError('Invalid authorized library limit')
   return {
+    // Classify only explicit registry entries and native Audius identifiers.
+    // Exact local files also need a safe path and basic stat checks, but this
+    // is not a codec probe, independent rights verification or live guarantee.
+    async eligibility(keys) {
+      const entries = await readManifest(manifestPath)
+      const root = mediaRoot ? await realpath(mediaRoot).catch(()=>null) : null
+      const result = []
+      for (const key of new Set(keys)) {
+        let status = 'unavailable'
+        if (validKey(key)) {
+          if (Object.hasOwn(entries, key) && await permittedFile(root, entries[key])) status = 'manifest'
+          else if (enableAudius && /^au:[A-Za-z0-9_-]{1,80}$/.test(key)) status = 'candidate'
+        }
+        result.push({key,status})
+      }
+      return result
+    },
     async list() {
       const entries = await readManifest(manifestPath)
       const result = []

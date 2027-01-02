@@ -1,4 +1,39 @@
 let waveIds=[],waveLoading=false,waveError='',waveSeq=0,waveTimer,waveRequest,waveSalt=0,lastCounted=-1,badTracks=new Set(),waitingWave=false,releasesData=null,releasesTab='albums',releasesLoading=false
+// The default is unchanged. Strict mode is only for new Wave selections.
+const waveDiscordEligible=new Set(),waveDiscordChecks=new Map()
+let waveDiscordEpoch=0,waveDiscordCheckSeq=0
+function waveDiscordOnly(){return state.waveDiscord==='only'}
+async function waveEligible(ids){
+ if(!waveDiscordOnly())return ids
+ const epoch=waveDiscordEpoch,check=++waveDiscordCheckSeq,unique=[...new Set(ids)]
+ for(const i of unique)waveDiscordChecks.set(i,check)
+ const current=i=>epoch===waveDiscordEpoch&&waveDiscordChecks.get(i)===check
+ let result
+ try{result=unique.length?await discordFilterTrackIds(unique):[]}
+ catch{
+  if(epoch===waveDiscordEpoch){for(const i of unique)if(current(i))waveDiscordEligible.delete(i);waveIds=waveIds.filter(i=>waveDiscordEligible.has(i));waveTrimQueue()}
+  throw Object.assign(new Error('Не удалось проверить доступность треков в Discord.'),{discordEligibility:true})
+ }
+ if(epoch!==waveDiscordEpoch)throw Object.assign(new Error('Настройки Волны изменились.'),{discordEligibility:true})
+ const eligible=new Set(result)
+ for(const i of unique)if(current(i)){waveDiscordEligible.delete(i);if(eligible.has(i))waveDiscordEligible.add(i)}
+ waveIds=waveIds.filter(i=>waveDiscordEligible.has(i));waveTrimQueue()
+ return unique.filter(i=>current(i)&&eligible.has(i))
+}
+function waveTrimQueue(){
+ if(!waveDiscordOnly()||!mix||(typeof discordRemoteActive==='function'&&discordRemoteActive()))return
+ // Only the already playing track may survive without an eligibility check.
+ const next=queue.filter(i=>i===id||waveDiscordEligible.has(i))
+ if(next.length===queue.length)return
+ queue=next
+ if(typeof originalOrder!=='undefined')originalOrder=next.slice()
+ if(typeof queueUndo!=='undefined')queueUndo=null
+ saveResume(true)
+}
+function waveInvalidateDiscordFilter(){
+ waveDiscordEpoch++;waveDiscordEligible.clear();waveDiscordChecks.clear();waveIds=[];waveSeq++;waveLoading=false
+ waveTrimQueue()
+}
 async function loadReleases(){
  if(releasesLoading)return
  releasesLoading=true
@@ -64,15 +99,21 @@ function lessLike(i){
  save();pop.close();scheduleWave()
  notice(less.has(a)?'Будем реже предлагать этого артиста':'Ограничение снято')
 }
-function weekMix(){
+async function weekMix(){
+ const epoch=waveDiscordEpoch
  const now=new Date()
  now.setDate(now.getDate()-(now.getDay()+6)%7)
  const week=dayKey(now),stored=studioRead('weekly',{})
  if(!state.noPlays&&stored.week===week&&stored.items?.length){
-  const ids=stored.items.map(remember).filter(i=>!isDisliked(i)&&!tracks[i].removed)
+  let ids=stored.items.map(remember).filter(i=>!isDisliked(i)&&!tracks[i].removed)
+  if(waveDiscordOnly())try{ids=await waveEligible(ids)}catch(e){if(epoch===waveDiscordEpoch)notice(e.message);return}
+  if(epoch!==waveDiscordEpoch)return
   if(ids.length)return start(ids[0],ids)
  }
- const ids=rateWave([...waveIds,...state.fav,...(state.noPlays?[]:state.recent)],new Set(waveIds)).slice(0,30)
+ let pool=[...waveIds,...state.fav,...(state.noPlays?[]:state.recent)]
+ if(waveDiscordOnly())try{pool=await waveEligible(pool)}catch(e){if(epoch===waveDiscordEpoch)notice(e.message);return}
+ if(epoch!==waveDiscordEpoch)return
+ const ids=rateWave(pool,new Set(waveIds)).slice(0,30)
  if(!ids.length)return notice('Сначала дождитесь загрузки Волны')
  const items=ids.map(i=>{const {key,artist,name,d,source,ref,genre,bpm,cover,access,link}=tracks[i];return {key,artist,name,d,source,ref,genre,bpm,cover,access,link}})
  if(!state.noPlays)studioStore('weekly',{week,items})
@@ -340,6 +381,8 @@ function rateWave(ids,related=new Set()){
 }
 async function loadWave(refresh=false){
  const token=++waveSeq
+ const strict=waveDiscordOnly()
+ waveTrimQueue()
  if(refresh)waveSalt++
  const profile=seeds(),anchor=tracks[waveAnchor]
  if(!anchor&&state.waveMode==='friends'){
@@ -391,7 +434,7 @@ async function loadWave(refresh=false){
  waveLoading=true;waveError=''
  if(radioPending||page==='home'||page==='wave')draw()
 
- let fresh=[]
+ let fresh=[],eligibilityFailed=false
  const related=new Set()
  for(let pass=0;pass<3;pass++){
   if(pass)setSeeds(pass)
@@ -408,24 +451,48 @@ async function loadWave(refresh=false){
    })
    const nostalgia=!anchor&&state.waveMode==='nostalgia'?profile.rank:
      !anchor&&(!state.waveMode||state.waveMode==='balance')&&ids.length?profile.rank.filter(i=>state.fav.includes(i)).slice(0,25):[]
-   fresh=rateWave(freshWave([...fresh,...ids,...nostalgia].filter(i=>tracks[i]&&!['SNIP','BLOCK'].includes(tracks[i].access))),related).slice(0,24)
-   if(fresh.length>=16||fresh.length>=6&&(waitingWave||pass>0))break
-  }catch{
+   let pool=[...fresh,...ids,...nostalgia].filter(i=>tracks[i]&&!['SNIP','BLOCK'].includes(tracks[i].access))
+   if(strict)pool=await waveEligible(pool)
    if(token!==waveSeq)return
+   fresh=rateWave(freshWave(pool),related).slice(0,24)
+   if(fresh.length>=16||fresh.length>=6&&(waitingWave||pass>0))break
+  }catch(e){
+   if(token!==waveSeq)return
+   if(strict&&e.discordEligibility){fresh=[];eligibilityFailed=true;waveError=e.message;break}
    if(typeof healthEvent==='function')healthEvent('wave')
    if(!fresh.length)waveError='Каталог временно недоступен. Попробуйте обновить волну.'
    break
   }
  }
  if(token!==waveSeq)return
- waveLoading=false
- if(!fresh.length&&anchor){
-  // Use playable songs already known to the client if the catalog is unavailable.
-  const pool=tracks.flatMap((t,i)=>t?.source&&t.ref?[i]:[]).slice(-300)
+ // The ordinary Wave catalogue can return before consulting Audius. Probe
+ // its existing metadata search once on a relevant seed if strict results
+ // are scarce. This never retrieves audio and still uses the eligibility gate.
+ if(strict&&fresh.length<6&&!eligibilityFailed){
+  const q=(anchor?[anchor.artist,genre].filter(Boolean).join(' '):[...authors][0]||moodTerms||genre||'').trim().slice(0,180)
+  if(q.length>=2)try{
+   const result=await callApi('search',{q,src:'au'})
+   if(token!==waveSeq)return
+   const ids=(result.items||[]).map(remember)
+   for(const i of ids)related.add(i)
+   const pool=await waveEligible([...fresh,...ids].filter(i=>tracks[i]&&!['SNIP','BLOCK'].includes(tracks[i].access)))
+   if(token!==waveSeq)return
+   fresh=rateWave(freshWave(pool),related).slice(0,24)
+  }catch(e){
+   if(token!==waveSeq)return
+   if(e.discordEligibility){fresh=[];eligibilityFailed=true;waveError=e.message}
+  }
+ }
+ if(!fresh.length&&anchor&&!eligibilityFailed){
+  // Fallback must meet the same Discord eligibility gate.
+  let pool=tracks.flatMap((t,i)=>t?.source&&t.ref?[i]:[]).slice(-300)
+  if(strict)try{pool=await waveEligible(pool)}catch(e){pool=[];waveError=e.message}
+  if(token!==waveSeq)return
   fresh=freshWave(rateWave(pool)).slice(0,20)
  }
+ waveLoading=false
  if(!anchor){waveIds=fresh;offset=0}
- if(fresh.length&&typeof prepare==='function')prepare(fresh.slice(0,3),true)
+ if(!strict&&fresh.length&&typeof prepare==='function')prepare(fresh.slice(0,3),true)
  if(radioPending){
   radioPending=false;waitingWave=false
   if(radioAuto&&(state.noAutoplay||!canStartRadio()||id!==waveAnchor||queue.length!==1||repeatMode()!=='off')){
@@ -447,8 +514,9 @@ async function loadWave(refresh=false){
   return
  }
  if(fresh.length)waveError=''
- else waveError||='Свежих треков пока нет. Измените настройки волны или обновите подборку.'
+ else waveError||=strict?'В подборке нет доступных для Discord треков. Измените настройки или обновите Волну.':'Свежих треков пока нет. Измените настройки волны или обновите подборку.'
  if(id<0&&!queue.length&&fresh.length){id=fresh[0];queue=[...fresh]}
+ waveTrimQueue()
  if(mix&&fresh.length&&(waitingWave||queue.length-queue.indexOf(id)<=6)){
   if(typeof queueUndo!=='undefined')queueUndo=null
   queue=[...queue.slice(-60),...fresh]
@@ -470,6 +538,7 @@ function wave(){
  if(waitingWave){resetTrackWave();draw();return}
  if(waveAnchor>=0){resetTrackWave();mix=false}
  else if(mix&&id>=0&&(starting||remote||loadedAudio===id))return toggle()
+ if(waveDiscordOnly())waveIds=waveIds.filter(i=>waveDiscordEligible.has(i))
  waveIds=freshWave(waveIds)
  if(!waveIds.length){waitingWave=!waitingWave;if(!waveLoading)loadWave(true);else draw();return}
  start(waveIds[0],waveIds,true)
@@ -478,6 +547,7 @@ function advanceQueue(){
  if(state.noAutoplay||!canStartRadio())return onlineState(false)
  const rm=typeof repeatMode==='function'?repeatMode():(repeat?'one':'off')
  if(radioPending)return
+ waveTrimQueue()
  if(singleTrackRadio())return trackWave(id,true)
  if(queue.length&&queue.at(-1)===id&&rm==='off'&&!mix)return onlineState(false)
  if(mix&&queue.at(-1)===id)return continueWave()
@@ -542,15 +612,20 @@ function waveFilterChips(){
  if(state.waveActivity&&state.waveActivity!=='any'){
   const m=WAVE_ACTIVITIES.find(x=>x[0]===state.waveActivity);if(m)chips.push(m[1])
  }
+ if(waveDiscordOnly())chips.push('Доступно в Discord')
  if(!chips.length)return ''
  return '<div class="waveActiveFilters">'+chips.map(c=>'<span class="filterBadge">'+esc(c)+'</span>').join('')+'<button onclick="resetWaveFilters()">Сбросить</button></div>'
 }
 function resetWaveFilters(){
+ if(waveDiscordOnly()){state.waveDiscord='all';waveInvalidateDiscordFilter()}
  state.waveHours=48;state.discovery=50;state.dayWave=true;state.tempoWave=false;state.waveMode='balance';state.waveMood='any';state.waveLang='any';state.waveActivity='any'
  save();loadWave(true)
 }
 function setWaveFilter(key,val){
- state[key]=val;save()
+ const previous=waveDiscordOnly()
+ state[key]=val
+ if(previous!==waveDiscordOnly())waveInvalidateDiscordFilter()
+ save()
  if(pop.open)tune()
 }
 function tune(){
@@ -563,21 +638,29 @@ function tune(){
   +group('Настроение','waveMood',WAVE_MOODS,state.waveMood||'any')
   +group('Язык / Формат','waveLang',WAVE_LANGS,state.waveLang||'any')
   +group('Занятие','waveActivity',WAVE_ACTIVITIES,state.waveActivity||'any')
+  +group('Воспроизведение','waveDiscord',[['all','Все треки'],['only','Только доступные в Discord']],waveDiscordOnly()?'only':'all')
+  +(waveDiscordOnly()?'<p class="warn">Audius и разрешённые записи сервера; фактическое воспроизведение зависит от доступности.</p>':'')
   +'<div class="fxFooter" style="margin-top:14px"><button type="button" onclick="pop.close();resetWaveFilters()">Сбросить</button><button type="button" class="cta" onclick="pop.close();loadWave(true)">Применить</button></div>'
   +'</div>'
  modal('Настройка Моей волны',html,'wave')
 }
 function setWaveMode(key){state.waveMode=key;save();pop.close();loadWave(true)}
 async function playMood(key){
+ const epoch=waveDiscordEpoch
  const mood=MOOD_PLAYLISTS.find(m=>m.key===key)
  if(!mood)return
  notice('Собираем «'+mood.title+'»…')
  try{
-  const {items}=await callApi('search',{q:mood.query,src:'sc'})
-  const ids=(items||[]).map(remember).filter(i=>tracks[i]?.access!=='BLOCK'&&tracks[i]?.access!=='SNIP')
+  const sources=waveDiscordOnly()?['sc','au']:['sc']
+  const responses=await Promise.allSettled(sources.map(src=>callApi('search',{q:mood.query,src})))
+  if(responses.every(r=>r.status==='rejected'))throw new Error('Каталог временно недоступен')
+  const items=responses.flatMap(r=>r.status==='fulfilled'?r.value.items||[]:[])
+  let ids=items.map(remember).filter(i=>tracks[i]?.access!=='BLOCK'&&tracks[i]?.access!=='SNIP')
+  if(waveDiscordOnly())ids=await waveEligible(ids)
+  if(epoch!==waveDiscordEpoch)return
   if(!ids.length)return notice('Не удалось подобрать треки для «'+mood.title+'»')
   start(ids[0],ids,true)
- }catch{notice('Каталог временно недоступен')}
+ }catch(e){if(epoch===waveDiscordEpoch)notice(e.discordEligibility?e.message:'Каталог временно недоступен')}
 }
 const MIX_PALETTES=[
  ['#1f2247','#5e6bff','#c5c8ff'],
@@ -587,15 +670,21 @@ const MIX_PALETTES=[
  ['#102b35','#32b5cc','#c6f5ff']
 ]
 function mixSlice(k){
- if(typeof dailyMix==='function')return dailyMix(k).ids
- const pool=[...new Set([...waveIds,...state.recent,...state.fav])]
+ if(typeof dailyMix==='function'){
+  const ids=dailyMix(k).ids
+  return waveDiscordOnly()?ids.filter(i=>waveDiscordEligible.has(i)):ids
+ }
+ const pool=[...new Set([...waveIds,...state.recent,...state.fav])].filter(i=>!waveDiscordOnly()||waveDiscordEligible.has(i))
  if(!pool.length)return []
  const step=Math.max(1,Math.ceil(pool.length/5))
  const slice=pool.filter((_,idx)=>idx%5===k)
  return slice.length?slice:pool.slice(k*step,(k+1)*step)
 }
-function playMix(k){
- const list=mixSlice(k)
+async function playMix(k){
+ const epoch=waveDiscordEpoch
+ let list=mixSlice(k)
+ if(waveDiscordOnly())try{list=await waveEligible(list)}catch(e){if(epoch===waveDiscordEpoch)notice(e.message);return}
+ if(epoch!==waveDiscordEpoch)return
  if(!list.length){waitingWave=true;loadWave(true);return}
  start(list[0],list,true)
 }
@@ -626,10 +715,11 @@ function renderMixCover(k,list=[]){
  return '<div class="mixCover" style="background:radial-gradient(circle at 60% 35%,'+mid+'44,transparent 72%),'+bg+'">'+backdrop+'<div class="mixDots '+(coverSrc?'subtleDots':'')+'">'+cells.join('')+'</div><span class="mixMark">//</span><div class="mixTitle"><strong>МИ<br>КС</strong><b>'+(k+1)+'</b></div></div>'
 }
 function renderHome(){
- const cards=waveIds.length?Array.from({length:Math.min(6,waveIds.length)},(_,k)=>waveIds[k]):[]
- const groups=dailyGroups()
+ const cardPool=waveDiscordOnly()?waveIds.filter(i=>waveDiscordEligible.has(i)):waveIds
+ const cards=cardPool.slice(0,6)
+ const groups=dailyGroups().map((g,k)=>({...g,k,ids:waveDiscordOnly()?g.ids.filter(i=>waveDiscordEligible.has(i)):g.ids})).filter(g=>!waveDiscordOnly()||g.ids.length)
  const mixCards=Array.from({length:Math.min(5,groups.length)},(_,j)=>{
-  const k=(offset+j)%groups.length,daily=groups[k]
+  const daily=groups[(offset+j)%groups.length],k=daily.k
   const list=daily.ids
   const artists=Array.from(new Set(list.map(i=>tracks[i]?.artist).filter(Boolean))).slice(0,3)
   const sub=artists.length?artists.join(', '):'Персональная подборка'
