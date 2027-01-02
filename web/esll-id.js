@@ -509,6 +509,7 @@ function startEsllPoll(){
     esllIdPollTimer=null
     renderEsllAuthGate()
     await pullEsllSync()
+    if(typeof discordInit==='function')discordInit()
     if(typeof notice==='function')notice('Вход выполнен · профиль загружен из ESLL ID')
    }else if(st.error){
     renderEsllAuthGate('',false)
@@ -520,7 +521,8 @@ function startEsllPoll(){
 async function logoutEsllId(){
  if(typeof endConnect==='function')endConnect(true)
  if(typeof partyState!=='undefined'&&partyState)await leaveParty()
- if(typeof isPlaying==='function'&&isPlaying())toggle()
+ if(typeof isPlaying==='function'&&isPlaying()&&!(typeof discordRemoteActive==='function'&&discordRemoteActive()))toggle()
+ if(typeof discordAfterLogout==='function')discordAfterLogout()
  if(typeof pop!=='undefined'&&pop.open)pop.close()
  try{
   if(isEsllIdReady())await pushEsllSync()
@@ -552,6 +554,7 @@ async function initEsllId(){
   if(esllIdStatus.authenticated){
    renderEsllAuthGate()
    await pullEsllSync()
+   if(typeof discordInit==='function')discordInit()
   }else{
    renderEsllAuthGate()
    if(esllIdStatus.pending)startEsllPoll()

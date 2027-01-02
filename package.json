@@ -3,10 +3,16 @@
   "scripts": {
     "start": "node local.mjs",
     "start:web": "node server.mjs",
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs discord/*.test.mjs",
     "build:web": "node scripts/telegram-build.mjs",
     "build:telegram": "node scripts/telegram-build.mjs",
     "build": "node build.mjs"
   },
-  "version": "3.1.12"
+  "version": "3.1.12",
+  "dependencies": {
+    "@discordjs/voice": "0.19.2",
+    "@noble/ciphers": "2.1.1",
+    "discord.js": "14.29.0",
+    "opusscript": "0.0.8"
+  }
 }

@@ -1,0 +1,156 @@
+/* Same dialog, accent and controls as existing ESLL Connect. Discord only lends its accent. */
+#discordDeviceBtn[hidden],#discordMobileBtn[hidden],.dcDeviceTag[hidden]{display:none!important}
+#discordDeviceBtn.discord-active,#discordMobileBtn.discord-active,.dcDeviceTag{color:#8991ff}
+#discordMobileBtn{display:none}
+#song .songMeta{min-width:0}
+#song .dcDeviceTag{display:block;color:#a8aeff;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;margin-top:2px;text-align:left}
+.dcMenu .dcDevice,.dcChannel,.dcGuildRow{display:flex;align-items:center;text-align:left;gap:12px;width:100%;min-height:44px;padding:8px 10px;border-radius:12px;color:inherit;background:#ffffff09}
+.dcDevice:hover,.dcChannel:not(:disabled):hover,.dcGuildRow:hover{background:#ffffff13}
+.dcDevice>span,.dcChannel>span,.dcGuildRow>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.dcMenu>h3{margin-top:18px;color:#a8aeff}
+.dcGuild{margin-block:8px}
+.dcGuildRow img,.dcGuildIcon{width:32px;height:32px;border-radius:10px;object-fit:cover;flex:none}
+.dcGuildIcon{display:grid;place-items:center;background:#5865f21a;color:#a8aeff}
+.dcChannel{margin-block:4px;padding-left:22px}
+.dcChannel small{display:block;color:var(--sub,#aaa);font-size:11px}
+.dcChannel:disabled{opacity:.55;cursor:not-allowed}
+.dcMenu .dcInvite{color:#a8aeff;margin-top:8px}
+.dcMenu .dcError{color:#ff8793}
+.dcSession{padding:12px;background:#5865f218;border:1px solid #5865f244;border-radius:14px;display:grid;gap:10px;margin-bottom:12px}
+.dcSession>small{color:#bfc3ff}
+.dcAccount{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0}
+@media (max-width:820px),(hover:none) and (pointer:coarse){
+ #discordMobileBtn:not([hidden]){display:grid;place-items:center;flex:none;min-width:32px;width:32px;height:38px;border-radius:10px;padding:0}
+ #discordMobileBtn svg{width:19px;height:19px}
+ #song .dcDeviceTag{font-size:10px;max-width:min(38vw,180px)}
+}
+.dcJamMember{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+.dcJamMember>span{min-width:100px;flex:1;overflow-wrap:anywhere}
+.dcJamMember button{background:#ffffff12;border-radius:8px;padding:8px 10px}
+.dcSession select{max-width:100%;padding:8px;border:1px solid #ffffff20;background:#18181c;color:inherit;border-radius:8px}
+.dcPrefs{display:grid!important;grid-template-columns:1fr;gap:12px!important;margin-top:18px}
+.dcPrefs h3{margin:0 0 2px}
+.dcPrefs label{height:auto;min-height:36px;width:100%;margin:0;padding:4px 0;gap:10px;background:transparent;border:0;border-radius:0;color:inherit;align-items:center;font-size:13px}
+.dcPrefs .dcPrefRange,.dcPrefs .dcPrefNumber{justify-content:space-between}
+.dcPrefs input[type=range]{width:100%;max-width:none;padding:0}
+.dcPrefs input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--red,#ff3549)}
+.dcPrefs input[type=number]{min-width:0;width:95px;max-width:45%;background:#ffffff09;color:inherit;border:1px solid #ffffff20;border-radius:10px;padding:8px}
+.dcPrefActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dcPrefStatus{font-size:12px;color:var(--sub,#aaa);overflow-wrap:anywhere}
+.dcPrefs small{color:var(--sub,#aaa);font-size:12px;line-height:1.5}
+.dcGuildRow>.dcGuildIcon{flex:0 0 32px;width:32px}
+.dcAuth{display:grid;gap:10px;padding:12px 0;margin:6px 0;border:0;border-radius:0;background:transparent}
+.dcAuthActions{display:flex;align-items:center;justify-content:flex-start;gap:8px;flex-wrap:wrap;margin:10px 0 14px}
+.dcAuth .dcAuthActions{margin:2px 0 0}
+.dcAuthSecondary{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;min-height:40px;padding:0 16px;border-radius:10px;background:#ffffff0b;color:#eee;font-size:13px;font-weight:600}
+.dcAuthSecondary:not(:disabled):hover{background:#ffffff18;color:#fff}
+.dcSettings .dcAuthActions>.dcConnectCta{flex:0 1 auto}
+.dcSettings .dcAuthActions>button:focus-visible{outline:2px solid #ff8190;outline-offset:3px}
+.dcSettings .dcAuth .dcError{margin:0}
+.dcAuth h3,.dcAuth p,.dcAuth .dcAccount{margin:0}
+.dcAuth .dcAccount{justify-content:flex-start}
+.dcAuth .dcAccount img{flex:none;border-radius:50%}
+.dcAuth .dcAccount small{display:block;color:var(--sub,#aaa);overflow-wrap:anywhere}
+.dcAuth .dcError{color:#ff8793}
+
+/* Device picker: the global button:hover rule uses the theme accent as text.
+   On an accent-filled control that makes the label disappear. Keep each
+   foreground explicit in every interactive state, scoped to this dialog. */
+#pop:has(.dcMenu),#pop:has(.dcConnectCta),#pop:has(.dcPairSession){
+ --dc-cta-base:#bf263d;
+ --dc-cta-hover:#cb2a42;
+ --dc-cta-active:#a91f35;
+}
+@supports (color:color-mix(in srgb,red 50%,#151517)){
+ #pop:has(.dcMenu),#pop:has(.dcConnectCta),#pop:has(.dcPairSession){
+  --dc-cta-base:color-mix(in srgb,var(--red,#ff3549) 50%,#151517);
+  --dc-cta-hover:color-mix(in srgb,var(--red,#ff3549) 52%,#151517);
+  --dc-cta-active:color-mix(in srgb,var(--red,#ff3549) 46%,#151517);
+ }
+}
+/* Keep the chosen accent hue; cap lightness for white text, especially mint
+   and light blue. Older engines use the contrasting sRGB mixes above. */
+@supports (color:oklch(from red min(l,.52) c h)){
+ #pop:has(.dcMenu),#pop:has(.dcConnectCta),#pop:has(.dcPairSession){
+  --dc-cta-base:oklch(from var(--red,#ff3549) min(l,.52) c h);
+  --dc-cta-hover:oklch(from var(--red,#ff3549) min(l,.54) c h);
+  --dc-cta-active:oklch(from var(--red,#ff3549) min(l,.48) c h);
+ }
+}
+#pop:has(.dcMenu) button,
+#pop .dcPairSession button{
+ color:#f4f4f7;
+}
+#pop:has(.dcMenu) button:not(:disabled):is(:hover,:focus-visible,:active),
+#pop .dcPairSession button:not(:disabled):is(:hover,:focus-visible,:active){
+ color:#fff;
+}
+#pop:has(.dcMenu) :is(.dcInvite,.dcGuildIcon){
+ color:#bfc3ff;
+}
+#pop:has(.dcMenu) .chips button.selected{
+ background:#ff35492d;background:color-mix(in srgb,var(--red,#ff3549) 18%,transparent);color:#fafafa;
+}
+#pop:has(.dcMenu) .chips button.selected:not(:disabled):is(:hover,:focus-visible,:active){
+ background:#ff35493d;background:color-mix(in srgb,var(--red,#ff3549) 24%,transparent);color:#fff;
+}
+#pop:has(.dcMenu) button:not(:disabled):focus-visible,
+#pop .dcPairSession button:not(:disabled):focus-visible,
+#pop .dcConnectCta:not(:disabled):focus-visible{
+ outline:2px solid #bfc3ff;outline-offset:3px;
+}
+#pop:has(.dcMenu) :is(.deviceAction:not(.disconnect),.cta),
+#pop .dcPairSession :is(.deviceAction:not(.disconnect),.remoteKeys button:nth-child(2)),
+#pop .dcConnectCta{
+ background:var(--dc-cta-base);color:#fff;
+}
+#pop:has(.dcMenu) :is(.deviceAction:not(.disconnect),.cta):not(:disabled):is(:hover,:focus-visible),
+#pop .dcPairSession :is(.deviceAction:not(.disconnect),.remoteKeys button:nth-child(2)):not(:disabled):is(:hover,:focus-visible),
+#pop .dcConnectCta:not(:disabled):is(:hover,:focus-visible){
+ background:var(--dc-cta-hover);color:#fff;filter:none;
+}
+#pop:has(.dcMenu) :is(.deviceAction:not(.disconnect),.cta):not(:disabled):active,
+#pop .dcPairSession :is(.deviceAction:not(.disconnect),.remoteKeys button:nth-child(2)):not(:disabled):active,
+#pop .dcConnectCta:not(:disabled):active{
+ background:var(--dc-cta-active);color:#fff;filter:none;
+}
+#pop:has(.dcMenu) .deviceAction.disconnect,
+#pop .dcPairSession .deviceAction.disconnect{
+ background:#ff354918;color:#ff9aa6;
+}
+#pop:has(.dcMenu) .deviceAction.disconnect:not(:disabled):is(:hover,:focus-visible,:active),
+#pop .dcPairSession .deviceAction.disconnect:not(:disabled):is(:hover,:focus-visible,:active){
+ background:#ff35492c;color:#ffe1e5;filter:none;
+}
+#pop:has(.dcMenu) button:disabled,
+#pop .dcPairSession button:disabled{
+ color:#c6c6d1;opacity:.72;cursor:not-allowed;filter:none;transform:none;
+}
+/* Compact primary controls in the original ESLL Connect device setup use
+   the same 40px geometry, icon/label and accent glow as the My Wave CTA. */
+#pop .dcConnectCta,
+#pop .dcAuthActions>.dcConnectCta,
+.dcSettings .dcAuthActions>.dcConnectCta{
+ display:inline-flex;align-items:center;justify-content:center;flex:0 1 auto;width:auto;min-width:0;max-width:100%;
+ background:var(--red);color:#fff;border:0;
+ min-height:40px;height:40px;padding:0 26px;border-radius:10px;
+ font-size:14px;font-weight:650;gap:8px;
+ box-shadow:0 6px 24px color-mix(in srgb,var(--red,#ff3549) 32%,transparent);
+}
+#pop .dcConnectCta svg,.dcSettings .dcConnectCta svg{
+ width:18px;height:18px;color:currentColor;
+}
+#pop .dcConnectCta:not(:disabled):is(:hover,:focus-visible),
+#pop .dcAuthActions>.dcConnectCta:not(:disabled):is(:hover,:focus-visible),
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):is(:hover,:focus-visible){
+ background:#ff5465;color:#fff;filter:none;
+}
+#pop .dcConnectCta:not(:disabled):hover,
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):hover{
+ transform:translateY(-1px);
+}
+#pop .dcConnectCta:not(:disabled):active,
+#pop .dcAuthActions>.dcConnectCta:not(:disabled):active,
+.dcSettings .dcAuthActions>.dcConnectCta:not(:disabled):active{
+ background:var(--red);color:#fff;filter:none;transform:translateY(0);
+}

@@ -891,7 +891,7 @@ export function recordPriority(x){
  return x.rank+bonus+studio
 }
 
-async function audius(q){
+export async function audius(q){
  const r=await fetch('https://api.audius.co/v1/tracks/search?'+new URLSearchParams({query:q,limit:'12',app_name:'esll-music'}),{signal:AbortSignal.timeout(4200)})
  if(!r.ok)throw Error('Audius недоступен')
  const list=(await r.json()).data||[]

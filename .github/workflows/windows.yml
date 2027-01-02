@@ -13,12 +13,24 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
-      - run: node --test test.mjs
+      - name: Install FFmpeg for automated tests
+        shell: pwsh
+        run: choco install ffmpeg -y --no-progress
+      - run: npm ci
+      - run: npm test
+        env:
+          DISCORD_ENABLED: 'false'
+      # The local host and desktop tests both use fixed loopback port 8080.
+      - run: node --test scripts/local-discord-host.test.mjs
       - run: cargo test --locked --manifest-path desktop/Cargo.toml
       - run: cargo build --release --locked --manifest-path desktop/Cargo.toml
+        env:
+          # Public, maintainer-configured deployment metadata only; never credentials.
+          ESLL_DISCORD_SERVER_URL: ${{ vars.ESLL_DISCORD_SERVER_URL }}
       - name: Create portable ZIP and setup
         shell: pwsh
         run: |

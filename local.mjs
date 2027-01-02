@@ -7,7 +7,10 @@ import {listOffline,saveOffline,saveLocalUpload,updateOfflineCover,removeOffline
 import {createRoomRelay,joinRoomRelay,syncRoomRelay,getRoomRelay,leaveRoomRelay} from './party.mjs'
 import {resolveYoutubeAudio,streamYoutubeAudio} from './ytstream.mjs'
 import {createEsllIdClient,openExternalUrl} from './esll-id.mjs'
-const esllId=createEsllIdClient()
+// Keep the owned host's ephemeral proof out of unrelated spawned processes.
+const desktopProofKey=process.env.ESLL_LOCAL_HOST_PROOF_KEY
+delete process.env.ESLL_LOCAL_HOST_PROOF_KEY
+const esllId=createEsllIdClient({desktopProofKey})
 let externalJoinCode='',externalTrackToken=''
 function consumeExternalJoin(){const c=externalJoinCode;externalJoinCode='';return c}
 function consumeExternalTrack(){const t=externalTrackToken;externalTrackToken='';return t}
@@ -58,7 +61,7 @@ async function readJson(req,limit=8000){
 }
 createServer(async(req,res)=>{
  try{
- if(req.headers.host!==host||!['GET','POST'].includes(req.method)||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
+ if(req.headers.host!==host||(!['GET','POST'].includes(req.method)&&!(req.method==='DELETE'&&req.url.startsWith('/api/discord/')))||!req.url.startsWith('/')||req.url.startsWith('//')){res.writeHead(400);return res.end()}
  const url=new URL(req.url,'http://'+host)
  if(url.pathname==='/auth/callback'&&req.method==='GET'){
   const html=await esllId.handleCallback(url,port)
@@ -67,7 +70,36 @@ createServer(async(req,res)=>{
  }
  if(url.pathname.startsWith('/api/')){
   let result
-  if(url.pathname==='/api/channel'){
+  if(url.pathname.startsWith('/api/discord/')){
+   if(req.method!=='GET'&&(req.headers.origin!=='http://'+host||req.headers['x-esll-discord']!=='1'||!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))){res.writeHead(403);return res.end()}
+   try{
+    const authRoute=url.pathname.startsWith('/api/discord/auth/')
+    const authMethod=url.pathname==='/api/discord/auth/pending'?'GET':
+      ['/api/discord/auth/start','/api/discord/auth/confirm','/api/discord/auth/cancel'].includes(url.pathname)?'POST':''
+    if(authRoute&&!authMethod)throw Object.assign(Error('Недопустимый Discord маршрут'),{status:404})
+    if(authMethod&&req.method!==authMethod)throw Object.assign(Error('Метод не поддерживается'),{status:405})
+    if(authRoute&&url.pathname!=='/api/discord/auth/pending'&&url.search)throw Object.assign(Error('Некорректный запрос Discord'),{status:400})
+    if(url.pathname==='/api/discord/auth/pending'&&(url.searchParams.getAll('flowId').length!==1||[...url.searchParams.keys()].some(k=>k!=='flowId')))
+     throw Object.assign(Error('Некорректная попытка привязки Discord'),{status:400})
+    const eligibility=url.pathname==='/api/discord/eligibility'
+    const keys=eligibility?url.searchParams.getAll('key'):undefined
+    if(eligibility&&(req.method!=='GET'||url.search.length>8192||!keys.length||keys.length>100||keys.some(k=>!k.length||k.length>300)||[...url.searchParams.keys()].some(k=>k!=='key')))
+     throw Object.assign(Error('Некорректный список треков'),{status:req.method!=='GET'?405:400})
+    let body
+    if(req.method!=='GET'){
+     try{body=await readJson(req,128*1024)}catch(e){if(e instanceof SyntaxError)throw Object.assign(Error('Некорректный JSON'),{status:400});throw e}
+    }
+    const {data,status}=await esllId.discordCall(url.pathname,{method:req.method,body,sessionId:url.searchParams.get('sessionId')||undefined,flowId:url.searchParams.get('flowId')||undefined,keys})
+    // discordCall has verified the exact Discord authorize origin, path, OAuth
+    // arguments, registered callback and opaque flow before any OS browser open.
+    const response=url.pathname==='/api/discord/auth/start'&&status>=200&&status<300
+      ?{authUrl:data.authUrl,flowId:data.flowId,opened:openExternalUrl(data.authUrl)}:data
+    // A configured legacy backend may answer 500 without the new status
+    // hint. Keep Discord visible and retryable; an ordinary 404 stays legacy.
+    const unavailable=url.pathname==='/api/discord/status'&&status>=500&&status<600&&esllId.discordConfigured()
+    result=Response.json(unavailable?{...response,configured:true}:response,{status})
+   }catch(e){result=Response.json({error:e.status>=400&&e.status<500?e.message:'Discord Connect недоступен',...(url.pathname==='/api/discord/status'&&esllId.discordConfigured()?{configured:true}:{})},{status:e.status||502})}
+  }else if(url.pathname==='/api/channel'){
    if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['content-type']!=='application/json'){res.writeHead(403);return res.end()}
    try{result=Response.json(await exchangeChannel(await readJson(req,45000)))}
    catch(e){result=Response.json({error:e.message},{status:400})}

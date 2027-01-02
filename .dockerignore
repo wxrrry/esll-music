@@ -1,6 +1,19 @@
 *
 !*.mjs
 !package.json
+!package-lock.json
+!discord/
+!discord/audio.mjs
+!discord/audius-match.mjs
+!discord/audius-source.mjs
+!discord/auth.mjs
+!discord/jam.mjs
+!discord/library.mjs
+!discord/now-playing.mjs
+!discord/router.mjs
+!discord/runtime.mjs
+!discord/session.mjs
+!discord/voice.mjs
 !web/
 !web/**
 !drizzle/
@@ -9,3 +22,5 @@
 !scripts/
 scripts/*
 !scripts/check-vps.mjs
+
+!discord/preload.mjs

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -12,6 +12,7 @@ import { exchangeChannel, publishProfileCard, fetchProfileCard } from './friends
 import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair, resilientFetch } from './esll-id.mjs'
 import { createRoomRelay, joinRoomRelay, syncRoomRelay, getRoomRelay, leaveRoomRelay } from './party.mjs'
 import { resolveYoutubeAudio, streamYoutubeAudio } from './ytstream.mjs'
+import { createDiscordRuntime } from './discord/runtime.mjs'
 import { verifyTelegramInitData, createSessionCookie, readSessionCookie } from './telegram-auth.mjs'
 
 const HOST = process.env.HOST || '0.0.0.0'
@@ -23,9 +24,20 @@ const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || ''
 const TELEGRAM_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || ''
 const TELEGRAM_API_BASE = String(process.env.TELEGRAM_API_BASE || 'https://api.telegram.org').replace(/\/+$/, '')
 const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+$/, '')
+// The ephemeral local proof key is needed only by this host. Do not retain it
+// in the process environment inherited by FFmpeg or other child processes.
+const LOCAL_HOST_PROOF_KEY = process.env.ESLL_LOCAL_HOST_PROOF_KEY || ''
+delete process.env.ESLL_LOCAL_HOST_PROOF_KEY
 const APP_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '3.1.8') } catch { return '3.1.8' }
 })()
+// Feature branch assets differ from the last published version; keep the
+// existing release number but invalidate immutable HTTP assets by content.
+const assetHash=crypto.createHash('sha256')
+for(const name of readdirSync(new URL('./web/',import.meta.url)).filter(n=>/\.(?:js|css|html)$/.test(n)).sort()){
+  assetHash.update(name).update(readFileSync(new URL('./web/'+name,import.meta.url)))
+}
+const ASSET_REV=assetHash.digest('hex').slice(0,12)
 const staticAssetCache = new Map()
 const avatarCache = new Map()
 const AVATAR_CACHE_TTL = 30 * 60 * 1000
@@ -393,9 +405,10 @@ function sendJson(res, data, status = 200) {
   res.end(JSON.stringify(data))
 }
 
-createServer(async (req, res) => {
+const discordRuntime=createDiscordRuntime({dataDir:DATA_DIR,getSid,ensureToken:ensureUserEsllToken,issuer:ESLL_ID_URL})
+const httpServer=createServer(async (req, res) => {
   try {
-    if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
+    if ((!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(req.method) && !(req.method==='DELETE' && req.url.startsWith('/api/discord/'))) || !req.url.startsWith('/') || req.url.startsWith('//')) {
       res.writeHead(400)
       return res.end()
     }
@@ -422,6 +435,21 @@ createServer(async (req, res) => {
     if (req.method==='POST' && req.headers.origin && req.headers.origin!==new URL(base).origin && req.headers.cookie) {
       return sendJson(res,{error:'Origin mismatch'},403)
     }
+    if (url.pathname === '/api/discord/local-proof') {
+      // Only the explicit app-owned same-machine sidecar can prove its
+      // identity. Never expose a proof oracle on a shared/public server.
+      const key = LOCAL_HOST_PROOF_KEY
+      const nonce = url.searchParams.get('nonce') || ''
+      if (HOST !== '127.0.0.1' || PORT !== 8080 || process.env.NODE_ENV === 'production' ||
+          process.env.PUBLIC_URL !== 'http://127.0.0.1:8080' ||
+          req.socket.remoteAddress !== '127.0.0.1' || req.headers.host !== '127.0.0.1:8080' ||
+          req.method !== 'GET' || !/^[0-9a-f]{64}$/.test(key) ||
+          !/^[0-9a-f]{64}$/.test(nonce) || url.searchParams.size !== 1) {
+        return sendJson(res, {error:'Not found'},404)
+      }
+      return sendJson(res, {proof:crypto.createHmac('sha256',Buffer.from(key,'hex')).update(nonce,'ascii').digest('hex')})
+    }
+    if (url.pathname.startsWith('/api/discord/')) return discordRuntime.handle(req,res,url)
     if (url.pathname === '/healthz') {
       return sendJson(res, { ok: true, mode: 'web' })
     }
@@ -1100,8 +1128,8 @@ createServer(async (req, res) => {
       const html = buf.toString()
         .replace('<html lang="ru">', '<html lang="ru" data-web>')
         .replace('<!--telegram-sdk-->', sdk)
-        .replace(/href="([a-z0-9_-]+\.css)"/gi, `href="$1?v=${APP_VERSION}"`)
-        .replace(/src="([a-z0-9_-]+\.js)"/gi, `src="$1?v=${APP_VERSION}"`)
+        .replace(/href="([a-z0-9_-]+\.css)"/gi, `href="$1?v=${APP_VERSION}-${ASSET_REV}"`)
+        .replace(/src="([a-z0-9_-]+\.js)"/gi, `src="$1?v=${APP_VERSION}-${ASSET_REV}"`)
       buf = Buffer.from(html)
       res.setHeader('Cache-Control', 'no-store')
     } else if (name === 'sw.js') {
@@ -1141,3 +1169,17 @@ createServer(async (req, res) => {
   console.log(`esll-music web server listening on http://${HOST}:${PORT}`)
   startTelegramPolling()
 })
+
+let stopping=false
+export async function stopServer(){
+  if(stopping)return
+  stopping=true
+  const deadline=setTimeout(()=>process.exit(1),10000)
+  deadline.unref()
+  httpServer.close()
+  try{await discordRuntime.close()}finally{clearTimeout(deadline);process.exit(0)}
+}
+if(process.env.DISCORD_ENABLED==='true'){
+  process.once('SIGINT',stopServer)
+  process.once('SIGTERM',stopServer)
+}

@@ -43,6 +43,61 @@ fn database(path:&str)->rusqlite::Result<Connection>{
 }
 struct Catalog(Child);
 impl Drop for Catalog{fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+const LOCAL_DISCORD_ORIGIN:&str="http://127.0.0.1:8080";
+// No executable path or command is taken from the marker. Only the fixed,
+// separately provisioned per-user Discord Host is eligible to start.
+fn local_discord_requested()->bool{
+    if std::env::var_os("DISCORD_SERVER_URL").is_some(){return false}
+    let Ok(raw)=std::fs::read_to_string("private-data/discord-desktop.json") else{return false};
+    let Ok(config)=serde_json::from_str::<Value>(&raw) else{return false};
+    config.as_object().is_some_and(|o|o.len()==2)&&
+        config["mode"]=="local-test"&&config["origin"]==LOCAL_DISCORD_ORIGIN
+}
+struct LocalDiscordHost(Child);
+impl Drop for LocalDiscordHost{
+    fn drop(&mut self){
+        // Closing the owned stdin triggers graceful shutdown in the adapter.
+        drop(self.0.stdin.take());
+        // server.mjs has a 10-second graceful-shutdown deadline.
+        // Leave time for its own cleanup before terminating the owned child.
+        let end=std::time::Instant::now()+std::time::Duration::from_secs(12);
+        while std::time::Instant::now()<end{
+            match self.0.try_wait(){Ok(Some(_))=>return,Err(_)=>break,_=>{}}
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _=self.0.kill();
+        let _=self.0.wait();
+    }
+}
+fn local_discord_ready(raw:&str)->Option<String>{
+    let ready:Value=serde_json::from_str(raw).ok()?;
+    if ready["type"]!="esll-local-host-ready"||ready["origin"]!=LOCAL_DISCORD_ORIGIN{return None}
+    let key=ready["proofKey"].as_str()?;
+    if key.len()!=64||!key.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return None}
+    Some(key.to_owned())
+}
+fn launch_local_discord()->Option<(LocalDiscordHost,String)>{
+    if !local_discord_requested(){return None}
+    let root=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("ESLL").join("DiscordHost");
+    if !root.is_absolute(){return None}
+    let app=root.join("app");
+    let node=root.join("node.exe");
+    let script=app.join("scripts").join("local-discord-host.mjs");
+    if !node.is_file()||!script.is_file(){return None}
+    let mut cmd=Command::new(node);
+    #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+    let mut host=LocalDiscordHost(cmd.arg(script).current_dir(app).env_remove("NODE_OPTIONS").env_remove("NODE_PATH").env_remove("ESLL_LOCAL_HOST_PROOF_KEY").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?);
+    let stdout=host.0.stdout.take()?;
+    let (tx,rx)=std::sync::mpsc::channel();
+    std::thread::spawn(move||{
+        let mut line=String::new();
+        // Bound both the length and lifetime of the private readiness pipe.
+        let _=BufReader::new(stdout.take(1024)).read_line(&mut line);
+        let _=tx.send(local_discord_ready(&line));
+    });
+    let key=rx.recv_timeout(std::time::Duration::from_secs(15)).ok()??;
+    Some((host,key))
+}
 #[cfg(feature="desktop")]
 fn load_window_state()->Option<(f64,f64,Option<(f64,f64)>,bool)>{
     let raw=std::fs::read_to_string("private-data/window.json").ok()?;
@@ -137,6 +192,12 @@ fn main(){
     let token=format!("{:x}{:x}",secret.hash_one(0),secret.hash_one(1));
     let mut cmd=Command::new(if std::path::Path::new("node.exe").exists(){"./node.exe"}else{"node"});
     #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+    // The centrally configured build origin is public deployment metadata,
+    // never a token. Explicit local-test mode instead launches its own host.
+    let local_discord=launch_local_discord();
+    cmd.env("ESLL_DESKTOP_DISCORD_ORIGIN",option_env!("ESLL_DISCORD_SERVER_URL").unwrap_or(""));
+    cmd.env_remove("ESLL_LOCAL_HOST_PROOF_KEY");
+    if let Some((_,key))=local_discord.as_ref(){cmd.env("ESLL_LOCAL_HOST_PROOF_KEY",key);}
     let mut child=Catalog(cmd.arg("local.mjs").env("PORT",&port).env("ESLL_ENGINE",&addr).env("ESLL_TOKEN",&token).stdout(Stdio::piped()).stdin(Stdio::piped()).spawn().expect("Node.js 24+"));
     #[cfg(feature="desktop")]
     let win_slot:std::sync::Arc<std::sync::Mutex<Option<tauri::WebviewWindow>>>=std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -254,4 +315,17 @@ fn cache_orders_records_and_expires(){
     assert_eq!(result["items"][2]["video"],true);
     assert_eq!(result,lookup(&db,json!({"key":"test"}),2).unwrap());
     assert!(lookup(&db,json!({"key":"test"}),86401).unwrap().is_null());
+}
+
+#[test]
+fn local_discord_ready_requires_exact_origin_and_key(){
+    let key="a".repeat(64);
+    let valid=json!({"type":"esll-local-host-ready","origin":LOCAL_DISCORD_ORIGIN,"proofKey":key});
+    assert_eq!(local_discord_ready(&valid.to_string()),Some("a".repeat(64)));
+    for invalid in [
+        json!({"type":"esll-local-host-ready","origin":"http://127.0.0.1:5195","proofKey":"a".repeat(64)}),
+        json!({"type":"other","origin":LOCAL_DISCORD_ORIGIN,"proofKey":"a".repeat(64)}),
+        json!({"type":"esll-local-host-ready","origin":LOCAL_DISCORD_ORIGIN,"proofKey":"g".repeat(64)}),
+        json!({"type":"esll-local-host-ready","origin":LOCAL_DISCORD_ORIGIN,"proofKey":"a".repeat(63)}),
+    ]{assert!(local_discord_ready(&invalid.to_string()).is_none());}
 }
