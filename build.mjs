@@ -5,6 +5,8 @@ const serve=`
 export default {async fetch(request,env){
  const path=new URL(request.url).pathname
  if(path==='/api/account')return account(request,env.DB,request.headers.get('oai-authenticated-user-id'))
+ if(path==='/api/discord/status')return Response.json({enabled:false,account:null})
+ if(path.startsWith('/api/discord/'))return Response.json({error:'Discord Connect недоступен'}, {status:503})
  if(path.startsWith('/api/'))return api(request,env)
  const name=path==='/'?'/index.html':path
  if(!Object.hasOwn(assets,name))return new Response('Not found',{status:404})

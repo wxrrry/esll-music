@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -12,6 +12,7 @@ import { exchangeChannel, publishProfileCard, fetchProfileCard } from './friends
 import { DEFAULT_ESLL_ID_URL, ESLL_MUSIC_CLIENT_ID, pkcePair, resilientFetch } from './esll-id.mjs'
 import { createRoomRelay, joinRoomRelay, syncRoomRelay, getRoomRelay, leaveRoomRelay } from './party.mjs'
 import { resolveYoutubeAudio, streamYoutubeAudio } from './ytstream.mjs'
+import { createDiscordRuntime } from './discord/runtime.mjs'
 import { verifyTelegramInitData, createSessionCookie, readSessionCookie } from './telegram-auth.mjs'
 
 const HOST = process.env.HOST || '0.0.0.0'
@@ -26,6 +27,13 @@ const CATALOG_UPSTREAM = String(process.env.CATALOG_UPSTREAM || '').replace(/\/+
 const APP_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '3.1.8') } catch { return '3.1.8' }
 })()
+// Feature branch assets differ from the last published version; keep the
+// existing release number but invalidate immutable HTTP assets by content.
+const assetHash=crypto.createHash('sha256')
+for(const name of readdirSync(new URL('./web/',import.meta.url)).filter(n=>/\.(?:js|css|html)$/.test(n)).sort()){
+  assetHash.update(name).update(readFileSync(new URL('./web/'+name,import.meta.url)))
+}
+const ASSET_REV=assetHash.digest('hex').slice(0,12)
 const staticAssetCache = new Map()
 const avatarCache = new Map()
 const AVATAR_CACHE_TTL = 30 * 60 * 1000
@@ -393,9 +401,10 @@ function sendJson(res, data, status = 200) {
   res.end(JSON.stringify(data))
 }
 
-createServer(async (req, res) => {
+const discordRuntime=createDiscordRuntime({dataDir:DATA_DIR,getSid,ensureToken:ensureUserEsllToken,issuer:ESLL_ID_URL})
+const httpServer=createServer(async (req, res) => {
   try {
-    if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(req.method) || !req.url.startsWith('/') || req.url.startsWith('//')) {
+    if ((!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(req.method) && !(req.method==='DELETE' && req.url.startsWith('/api/discord/'))) || !req.url.startsWith('/') || req.url.startsWith('//')) {
       res.writeHead(400)
       return res.end()
     }
@@ -422,6 +431,7 @@ createServer(async (req, res) => {
     if (req.method==='POST' && req.headers.origin && req.headers.origin!==new URL(base).origin && req.headers.cookie) {
       return sendJson(res,{error:'Origin mismatch'},403)
     }
+    if (url.pathname.startsWith('/api/discord/')) return discordRuntime.handle(req,res,url)
     if (url.pathname === '/healthz') {
       return sendJson(res, { ok: true, mode: 'web' })
     }
@@ -1100,8 +1110,8 @@ createServer(async (req, res) => {
       const html = buf.toString()
         .replace('<html lang="ru">', '<html lang="ru" data-web>')
         .replace('<!--telegram-sdk-->', sdk)
-        .replace(/href="([a-z0-9_-]+\.css)"/gi, `href="$1?v=${APP_VERSION}"`)
-        .replace(/src="([a-z0-9_-]+\.js)"/gi, `src="$1?v=${APP_VERSION}"`)
+        .replace(/href="([a-z0-9_-]+\.css)"/gi, `href="$1?v=${APP_VERSION}-${ASSET_REV}"`)
+        .replace(/src="([a-z0-9_-]+\.js)"/gi, `src="$1?v=${APP_VERSION}-${ASSET_REV}"`)
       buf = Buffer.from(html)
       res.setHeader('Cache-Control', 'no-store')
     } else if (name === 'sw.js') {
@@ -1141,3 +1151,17 @@ createServer(async (req, res) => {
   console.log(`esll-music web server listening on http://${HOST}:${PORT}`)
   startTelegramPolling()
 })
+
+if(process.env.DISCORD_ENABLED==='true'){
+  let stopping=false
+  const stop=async()=>{
+    if(stopping)return
+    stopping=true
+    const deadline=setTimeout(()=>process.exit(1),10000)
+    deadline.unref()
+    httpServer.close()
+    try{await discordRuntime.close()}finally{clearTimeout(deadline);process.exit(0)}
+  }
+  process.once('SIGINT',stop)
+  process.once('SIGTERM',stop)
+}
